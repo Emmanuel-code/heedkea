@@ -5,6 +5,7 @@ import { useColors } from "@/hooks/useColors";
 interface RiskGaugeProps {
   riskLevel: number;
   compact?: boolean;
+  accentColor?: string;
 }
 
 function getRiskLabel(level: number): { label: string; colorKey: string } {
@@ -14,11 +15,11 @@ function getRiskLabel(level: number): { label: string; colorKey: string } {
   return { label: "High Risk", colorKey: "critical" };
 }
 
-export function RiskGauge({ riskLevel, compact = false }: RiskGaugeProps) {
+export function RiskGauge({ riskLevel, compact = false, accentColor }: RiskGaugeProps) {
   const colors = useColors();
   const animatedWidth = useRef(new Animated.Value(0)).current;
   const { label, colorKey } = getRiskLabel(riskLevel);
-  const barColor = (colors as any)[colorKey];
+  const barColor = accentColor && riskLevel < 25 ? accentColor : (colors as any)[colorKey];
 
   useEffect(() => {
     Animated.spring(animatedWidth, {

@@ -21,25 +21,30 @@ SplashScreen.preventAutoHideAsync();
 const queryClient = new QueryClient();
 
 function RootLayoutNav() {
-  const { isOnboarded, isAuthenticated } = useApp();
+  const { isOnboarded, isAuthenticated, condition, isLoading } = useApp();
 
   useEffect(() => {
+    if (isLoading) return;
     if (!isOnboarded) {
       router.replace("/onboarding");
     } else if (!isAuthenticated) {
       router.replace("/auth");
+    } else if (!condition) {
+      router.replace("/condition-select");
     } else {
       router.replace("/(tabs)");
     }
-  }, [isOnboarded, isAuthenticated]);
+  }, [isOnboarded, isAuthenticated, condition, isLoading]);
 
   return (
-    <Stack screenOptions={{ headerBackTitle: "Back", headerShown: false }}>
-      <Stack.Screen name="onboarding" options={{ headerShown: false, gestureEnabled: false }} />
-      <Stack.Screen name="auth" options={{ headerShown: false, gestureEnabled: false }} />
-      <Stack.Screen name="setup" options={{ headerShown: false }} />
-      <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
-      <Stack.Screen name="log-glucose" options={{ headerShown: false, presentation: "modal" }} />
+    <Stack screenOptions={{ headerShown: false }}>
+      <Stack.Screen name="onboarding" options={{ gestureEnabled: false }} />
+      <Stack.Screen name="auth" options={{ gestureEnabled: false }} />
+      <Stack.Screen name="condition-select" options={{ gestureEnabled: false }} />
+      <Stack.Screen name="setup" options={{ gestureEnabled: false }} />
+      <Stack.Screen name="(tabs)" />
+      <Stack.Screen name="log-glucose" options={{ presentation: "modal" }} />
+      <Stack.Screen name="log-bp" options={{ presentation: "modal" }} />
     </Stack>
   );
 }

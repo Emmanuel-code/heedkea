@@ -108,26 +108,51 @@ const AI_INSIGHTS = [
   "Weekend readings show more variability. Monitor meals carefully on weekends.",
 ];
 
+const BP_INSIGHTS = [
+  "Morning BP is often higher — try measuring at the same time each day for consistency.",
+  "Your evening readings show improvement. Keep up your medication routine!",
+  "Stress and caffeine can raise BP by 5–10 points. Try noting these in your logs.",
+  "Your 7-day average is trending in the right direction. Great progress!",
+  "Deep breathing exercises for 5 minutes can reduce systolic BP by up to 8 points.",
+];
+
 export default function HistoryScreen() {
   const colors = useColors();
   const insets = useSafeAreaInsets();
-  const { glucoseReadings } = useApp();
+  const { glucoseReadings, bpReadings, condition, getConditionConfig, profile } = useApp();
+  const condConfig = getConditionConfig();
   const [period, setPeriod] = useState<Period>("daily");
 
+  const isBP = condition === "hypertension" || condition === "hypotension";
+  const accentColor = condConfig.accentColor;
+
   const chartData = useMemo(() => {
+    if (isBP) {
+      if (period === "daily") {
+        return bpReadings.slice(0, 10).map((r) => r.systolic).reverse();
+      } else {
+        const days: number[] = [];
+        for (let d = 6; d >= 0; d--) {
+          const dayStart = Date.now() - d * 86400000;
+          const dayEnd = dayStart + 86400000;
+          const dayR = bpReadings.filter((r) => r.timestamp >= dayStart && r.timestamp < dayEnd);
+          if (dayR.length > 0) {
+            days.push(Math.round(dayR.reduce((s, r) => s + r.systolic, 0) / dayR.length));
+          } else {
+            days.push(0);
+          }
+        }
+        return days.filter((v) => v > 0);
+      }
+    }
     if (period === "daily") {
-      return glucoseReadings
-        .slice(0, 10)
-        .map((r) => r.value)
-        .reverse();
+      return glucoseReadings.slice(0, 10).map((r) => r.value).reverse();
     } else {
       const days: number[] = [];
       for (let d = 6; d >= 0; d--) {
         const dayStart = Date.now() - d * 86400000;
         const dayEnd = dayStart + 86400000;
-        const dayReadings = glucoseReadings.filter(
-          (r) => r.timestamp >= dayStart && r.timestamp < dayEnd
-        );
+        const dayReadings = glucoseReadings.filter((r) => r.timestamp >= dayStart && r.timestamp < dayEnd);
         if (dayReadings.length > 0) {
           days.push(Math.round(dayReadings.reduce((s, r) => s + r.value, 0) / dayReadings.length));
         } else {
@@ -136,19 +161,32 @@ export default function HistoryScreen() {
       }
       return days.filter((v) => v > 0);
     }
-  }, [glucoseReadings, period]);
+  }, [glucoseReadings, bpReadings, isBP, period]);
 
   const stats = useMemo(() => {
+    if (isBP) {
+      const readings = bpReadings.slice(0, period === "daily" ? 10 : 50);
+      if (!readings.length) return { avg: 0, min: 0, max: 0, inRange: 0 };
+      const sysList = readings.map((r) => r.systolic);
+      const avg = Math.round(sysList.reduce((s, v) => s + v, 0) / sysList.length);
+      const min = Math.min(...sysList);
+      const max = Math.max(...sysList);
+      const inRange = Math.round(
+        (readings.filter((r) => r.systolic < profile.bpSystolicTarget && r.diastolic < profile.bpDiastolicTarget).length / readings.length) * 100
+      );
+      return { avg, min, max, inRange };
+    }
     const vals = glucoseReadings.slice(0, period === "daily" ? 10 : 50).map((r) => r.value);
     if (!vals.length) return { avg: 0, min: 0, max: 0, inRange: 0 };
     const avg = Math.round(vals.reduce((s, v) => s + v, 0) / vals.length);
     const min = Math.min(...vals);
     const max = Math.max(...vals);
-    const inRange = Math.round((vals.filter((v) => v >= 70 && v <= 180).length / vals.length) * 100);
+    const inRange = Math.round((vals.filter((v) => v >= profile.lowThreshold && v <= profile.highThreshold).length / vals.length) * 100);
     return { avg, min, max, inRange };
-  }, [glucoseReadings, period]);
+  }, [glucoseReadings, bpReadings, isBP, period, profile]);
 
-  const insight = AI_INSIGHTS[Math.floor(Date.now() / 3600000) % AI_INSIGHTS.length];
+  const INSIGHTS = isBP ? BP_INSIGHTS : AI_INSIGHTS;
+  const insight = INSIGHTS[Math.floor(Date.now() / 3600000) % INSIGHTS.length];
   const topPad = Platform.OS === "web" ? 67 : 0;
 
   return (

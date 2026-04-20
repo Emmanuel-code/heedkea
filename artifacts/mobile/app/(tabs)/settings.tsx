@@ -60,13 +60,45 @@ function SettingRow({ label, value, onPress, rightElement, icon, iconColor, dang
 export default function SettingsScreen() {
   const colors = useColors();
   const insets = useSafeAreaInsets();
-  const { profile, updateProfile, logout, phoneNumber } = useApp();
+  const { profile, updateProfile, logout, phoneNumber, condition, resetSetup, getConditionConfig } = useApp();
+  const condConfig = getConditionConfig();
   const [editingName, setEditingName] = useState(false);
   const [tempName, setTempName] = useState(profile.name);
 
   const topPad = Platform.OS === "web" ? 67 : 0;
 
   const sections = [
+    {
+      title: "Your Condition",
+      items: [
+        {
+          label: condConfig.label,
+          value: condConfig.tagline,
+          icon: condConfig.icon,
+          iconColor: condConfig.accentColor,
+        },
+        {
+          label: "Change Condition",
+          value: "Retake condition setup",
+          icon: "swap-horizontal",
+          iconColor: "#6366F1",
+          onPress: () => {
+            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+            Alert.alert(
+              "Change Condition",
+              "This will reset your condition selection and sample data. Continue?",
+              [
+                { text: "Cancel", style: "cancel" },
+                {
+                  text: "Change",
+                  onPress: () => resetSetup(),
+                },
+              ]
+            );
+          },
+        },
+      ],
+    },
     {
       title: "Profile",
       items: [

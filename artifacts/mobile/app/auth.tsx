@@ -95,11 +95,6 @@ export default function AuthScreen() {
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       await new Promise((r) => setTimeout(r, 1200));
       setAuthenticated(true);
-      if (!profile.name) {
-        router.replace("/setup");
-      } else {
-        router.replace("/(tabs)");
-      }
     } else {
       setError("Invalid code. Try 123456 for demo.");
       setOtp(["", "", "", "", "", ""]);

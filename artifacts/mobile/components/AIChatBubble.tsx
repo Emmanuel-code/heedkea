@@ -34,7 +34,7 @@ interface Message {
 export function AIChatBubble() {
   const colors = useColors();
   const insets = useSafeAreaInsets();
-  const { glucoseReadings, getMedicationAdherence, getRiskLevel } = useApp();
+  const { glucoseReadings, bpReadings, condition, getMedicationAdherence, getPrimaryRiskLevel, getConditionConfig } = useApp();
   const [isOpen, setIsOpen] = useState(false);
   const [messages, setMessages] = useState<Message[]>([]);
   const [pulseAnim] = useState(new Animated.Value(1));
@@ -52,12 +52,16 @@ export function AIChatBubble() {
 
   const openChat = () => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-    const risk = getRiskLevel();
+    const risk = getPrimaryRiskLevel();
     const adherence = getMedicationAdherence();
+    const condConfig = getConditionConfig();
+    const isBP = condition === "hypertension" || condition === "hypotension";
     const nudge = risk > 60
-      ? "Your glucose risk is elevated. Consider checking your levels and staying hydrated."
+      ? isBP
+        ? "Your blood pressure risk is elevated. Sit quietly, take a deep breath, and consider logging a new reading."
+        : "Your glucose risk is elevated. Consider checking your levels and staying hydrated."
       : adherence < 70
-      ? "Your medication adherence is lower than usual this week. Set a reminder to stay on track."
+      ? "Your medication adherence is lower than usual. Set a reminder to stay on track."
       : NUDGES[Math.floor(Math.random() * NUDGES.length)];
 
     setMessages([
@@ -80,19 +84,33 @@ export function AIChatBubble() {
       timestamp: Date.now(),
     };
 
+    const isBP = condition === "hypertension" || condition === "hypotension";
     let response = "";
+
     if (question.includes("trend")) {
-      const recent = glucoseReadings.slice(0, 3);
-      const avg = recent.length ? recent.reduce((s, r) => s + r.value, 0) / recent.length : 120;
-      response = `Your recent average glucose is ${Math.round(avg)} mg/dL. ${avg > 140 ? "This is slightly elevated. Try to limit high-carb foods." : "This looks within a manageable range. Keep monitoring."}`;
+      if (isBP) {
+        const recent = bpReadings.slice(0, 3);
+        const avgSys = recent.length ? Math.round(recent.reduce((s, r) => s + r.systolic, 0) / recent.length) : 0;
+        const avgDia = recent.length ? Math.round(recent.reduce((s, r) => s + r.diastolic, 0) / recent.length) : 0;
+        response = avgSys > 0
+          ? `Your recent average BP is ${avgSys}/${avgDia} mmHg. ${avgSys > 140 ? "This is elevated — discuss with your doctor if it stays high." : "This is within a manageable range. Keep monitoring consistently."}`
+          : "Log your first reading to start tracking your BP trends.";
+      } else {
+        const recent = glucoseReadings.slice(0, 3);
+        const avg = recent.length ? recent.reduce((s, r) => s + r.value, 0) / recent.length : 120;
+        response = `Your recent average glucose is ${Math.round(avg)} mg/dL. ${avg > 140 ? "This is slightly elevated. Try to limit high-carb foods." : "This looks within a manageable range. Keep monitoring."}`;
+      }
     } else if (question.includes("medication")) {
       const adherence = getMedicationAdherence();
-      response = `Your medication adherence today is ${adherence}%. ${adherence >= 80 ? "Excellent work!" : "Try to take your medications at consistent times for best results."}`;
+      response = `Your medication adherence today is ${adherence}%. ${adherence >= 80 ? "Excellent work! Consistency is key to managing your condition." : "Try to take your medications at consistent times each day for best results."}`;
     } else if (question.includes("risk")) {
-      const risk = getRiskLevel();
-      response = `Your current spike risk is ${risk}%. ${risk < 30 ? "Low risk — keep up the good habits!" : risk < 60 ? "Moderate risk — stay hydrated and monitor after meals." : "Elevated risk — consider checking your glucose more frequently."}`;
+      const risk = getPrimaryRiskLevel();
+      const metric = isBP ? "BP spike" : "glucose spike";
+      response = `Your current ${metric} risk is ${risk}%. ${risk < 30 ? "Low risk — keep up the good habits!" : risk < 60 ? "Moderate risk — stay hydrated and follow your plan." : "Elevated risk — consider measuring now and contacting your doctor if concerned."}`;
     } else {
-      response = "I'm here to help you understand your glucose patterns and maintain healthy habits. Ask me about your trends, medication, or risk levels!";
+      response = isBP
+        ? "I'm here to help you manage your blood pressure. Ask me about your readings, trends, medication adherence, or risk level!"
+        : "I'm here to help you understand your glucose patterns. Ask me about your trends, medication, or risk levels!";
     }
 
     setMessages((prev) => [

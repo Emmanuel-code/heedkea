@@ -7,9 +7,15 @@ import React, {
   useRef,
   useState,
 } from "react";
+import { ConditionType, getConditionConfig } from "@/constants/conditions";
 
 export type AlertLevel = "low" | "medium" | "critical" | "normal";
-export type TrendDirection = "rising" | "falling" | "stable" | "rising_fast" | "falling_fast";
+export type TrendDirection =
+  | "rising"
+  | "falling"
+  | "stable"
+  | "rising_fast"
+  | "falling_fast";
 
 export interface GlucoseReading {
   id: string;
@@ -17,6 +23,27 @@ export interface GlucoseReading {
   timestamp: number;
   notes?: string;
   mealContext?: "before_meal" | "after_meal" | "fasting" | "bedtime";
+  insulinDose?: number;
+  carbsGrams?: number;
+}
+
+export interface BPReading {
+  id: string;
+  systolic: number;
+  diastolic: number;
+  pulse?: number;
+  timestamp: number;
+  notes?: string;
+  arm?: "left" | "right";
+  position?: "sitting" | "standing" | "lying";
+}
+
+export interface SymptomEntry {
+  id: string;
+  symptoms: string[];
+  severity: 1 | 2 | 3;
+  timestamp: number;
+  notes?: string;
 }
 
 export interface Medication {
@@ -26,6 +53,7 @@ export interface Medication {
   frequency: string;
   times: string[];
   taken: { [date: string]: boolean[] };
+  type?: "insulin" | "oral_diabetes" | "bp_med" | "other";
 }
 
 export interface Alert {
@@ -35,6 +63,8 @@ export interface Alert {
   timestamp: number;
   read: boolean;
   glucoseValue?: number;
+  systolic?: number;
+  diastolic?: number;
 }
 
 export interface UserProfile {
@@ -42,49 +72,89 @@ export interface UserProfile {
   age: number;
   weight: number;
   height: number;
+  diagnosisYear?: number;
+  // Glucose thresholds
   glucoseBaseline: number;
   lowThreshold: number;
   highThreshold: number;
+  // BP thresholds
+  bpSystolicTarget: number;
+  bpDiastolicTarget: number;
+  // Alert settings
   alertSensitivity: "low" | "medium" | "high";
+  // Caregiver
   caregiverName: string;
   caregiverPhone: string;
   doctorName: string;
+  // Condition-specific answers
+  conditionAnswers: Record<string, string | string[]>;
+  // App settings
   pinEnabled: boolean;
   pin?: string;
   notificationsEnabled: boolean;
-  darkMode: boolean;
 }
 
 interface AppState {
   isOnboarded: boolean;
   isAuthenticated: boolean;
+  condition: ConditionType | null;
   phoneNumber: string;
   profile: UserProfile;
   glucoseReadings: GlucoseReading[];
+  bpReadings: BPReading[];
+  symptomEntries: SymptomEntry[];
   medications: Medication[];
   alerts: Alert[];
   isOffline: boolean;
   isSyncing: boolean;
   pendingSyncCount: number;
+  isLoading: boolean;
 }
 
 interface AppContextType extends AppState {
   setOnboarded: (v: boolean) => void;
   setAuthenticated: (v: boolean) => void;
+  setCondition: (c: ConditionType) => void;
   setPhoneNumber: (v: string) => void;
   updateProfile: (updates: Partial<UserProfile>) => void;
-  addGlucoseReading: (value: number, mealContext?: GlucoseReading["mealContext"], notes?: string) => void;
+  // Glucose
+  addGlucoseReading: (
+    value: number,
+    mealContext?: GlucoseReading["mealContext"],
+    notes?: string,
+    insulinDose?: number,
+    carbsGrams?: number
+  ) => void;
   getLatestGlucose: () => GlucoseReading | null;
-  getTrend: () => TrendDirection;
-  getRiskLevel: () => number;
-  getAlertLevel: (value: number) => AlertLevel;
+  getGlucoseTrend: () => TrendDirection;
+  getGlucoseRiskLevel: () => number;
+  getGlucoseAlertLevel: (value: number) => AlertLevel;
+  // BP
+  addBPReading: (
+    systolic: number,
+    diastolic: number,
+    pulse?: number,
+    notes?: string
+  ) => void;
+  getLatestBP: () => BPReading | null;
+  getBPTrend: () => TrendDirection;
+  getBPRiskLevel: () => number;
+  getBPAlertLevel: (systolic: number, diastolic: number) => AlertLevel;
+  // Symptoms
+  addSymptomEntry: (symptoms: string[], severity: 1 | 2 | 3, notes?: string) => void;
+  // Alerts
   addAlert: (alert: Omit<Alert, "id" | "timestamp" | "read">) => void;
   markAlertRead: (id: string) => void;
   clearAlerts: () => void;
+  // Medications
   addMedication: (med: Omit<Medication, "id" | "taken">) => void;
   toggleMedicationTaken: (medId: string, date: string, index: number) => void;
   getMedicationAdherence: () => number;
+  // Utils
+  getPrimaryRiskLevel: () => number;
+  getConditionConfig: () => ReturnType<typeof getConditionConfig>;
   logout: () => void;
+  resetSetup: () => void;
 }
 
 const defaultProfile: UserProfile = {
@@ -95,32 +165,40 @@ const defaultProfile: UserProfile = {
   glucoseBaseline: 120,
   lowThreshold: 70,
   highThreshold: 180,
+  bpSystolicTarget: 130,
+  bpDiastolicTarget: 80,
   alertSensitivity: "medium",
   caregiverName: "",
   caregiverPhone: "",
   doctorName: "",
+  conditionAnswers: {},
   pinEnabled: false,
   notificationsEnabled: true,
-  darkMode: false,
 };
 
 const AppContext = createContext<AppContextType | null>(null);
+
+function generateId() {
+  return Date.now().toString() + Math.random().toString(36).substr(2, 9);
+}
 
 export function AppProvider({ children }: { children: React.ReactNode }) {
   const [state, setState] = useState<AppState>({
     isOnboarded: false,
     isAuthenticated: false,
+    condition: null,
     phoneNumber: "",
     profile: defaultProfile,
     glucoseReadings: [],
+    bpReadings: [],
+    symptomEntries: [],
     medications: [],
     alerts: [],
     isOffline: false,
     isSyncing: false,
     pendingSyncCount: 0,
+    isLoading: true,
   });
-
-  const isInitialized = useRef(false);
 
   useEffect(() => {
     loadFromStorage();
@@ -128,308 +206,394 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const loadFromStorage = async () => {
     try {
-      const [
-        onboarded,
-        authenticated,
-        phone,
-        profileData,
-        readingsData,
-        medsData,
-        alertsData,
-      ] = await Promise.all([
-        AsyncStorage.getItem("isOnboarded"),
-        AsyncStorage.getItem("isAuthenticated"),
-        AsyncStorage.getItem("phoneNumber"),
-        AsyncStorage.getItem("profile"),
-        AsyncStorage.getItem("glucoseReadings"),
-        AsyncStorage.getItem("medications"),
-        AsyncStorage.getItem("alerts"),
-      ]);
+      const keys = [
+        "isOnboarded",
+        "isAuthenticated",
+        "condition",
+        "phoneNumber",
+        "profile",
+        "glucoseReadings",
+        "bpReadings",
+        "symptomEntries",
+        "medications",
+        "alerts",
+      ];
+      const results = await AsyncStorage.multiGet(keys);
+      const data: Record<string, string | null> = {};
+      results.forEach(([k, v]) => { data[k] = v; });
 
-      const updates: Partial<AppState> = {};
-      if (onboarded) updates.isOnboarded = JSON.parse(onboarded);
-      if (authenticated) updates.isAuthenticated = JSON.parse(authenticated);
-      if (phone) updates.phoneNumber = phone;
-      if (profileData) updates.profile = { ...defaultProfile, ...JSON.parse(profileData) };
-      if (readingsData) updates.glucoseReadings = JSON.parse(readingsData);
-      if (medsData) updates.medications = JSON.parse(medsData);
-      if (alertsData) updates.alerts = JSON.parse(alertsData);
+      const updates: Partial<AppState> = { isLoading: false };
+      if (data.isOnboarded) updates.isOnboarded = JSON.parse(data.isOnboarded);
+      if (data.isAuthenticated) updates.isAuthenticated = JSON.parse(data.isAuthenticated);
+      if (data.condition) updates.condition = JSON.parse(data.condition);
+      if (data.phoneNumber) updates.phoneNumber = data.phoneNumber;
+      if (data.profile) updates.profile = { ...defaultProfile, ...JSON.parse(data.profile) };
+      if (data.glucoseReadings) updates.glucoseReadings = JSON.parse(data.glucoseReadings);
+      if (data.bpReadings) updates.bpReadings = JSON.parse(data.bpReadings);
+      if (data.symptomEntries) updates.symptomEntries = JSON.parse(data.symptomEntries);
+      if (data.medications) updates.medications = JSON.parse(data.medications);
+      if (data.alerts) updates.alerts = JSON.parse(data.alerts);
 
       setState((prev) => ({ ...prev, ...updates }));
-      isInitialized.current = true;
 
-      if (!readingsData) {
-        generateSampleData();
+      // Seed sample data for demo if no readings exist
+      if (!data.glucoseReadings && !data.bpReadings) {
+        const condition: ConditionType = data.condition
+          ? JSON.parse(data.condition)
+          : "type2_diabetes";
+        seedSampleData(condition);
       }
-    } catch (e) {
-      isInitialized.current = true;
+    } catch {
+      setState((prev) => ({ ...prev, isLoading: false }));
     }
   };
 
-  const generateSampleData = () => {
+  const seedSampleData = (condition: ConditionType) => {
     const now = Date.now();
-    const readings: GlucoseReading[] = [];
-    const baseValues = [110, 125, 145, 132, 118, 155, 142, 128, 115, 138, 162, 148, 122, 135, 119, 145, 158, 133, 121, 140];
-    
-    baseValues.forEach((val, i) => {
-      readings.push({
-        id: `sample_${i}`,
+
+    if (condition === "hypertension" || condition === "hypotension") {
+      const bpBase = condition === "hypertension"
+        ? [145, 138, 152, 141, 135, 148, 142, 136, 150, 144, 137, 155, 140, 133, 147]
+        : [88, 92, 85, 94, 90, 87, 95, 82, 88, 91, 85, 93, 86, 89, 84];
+      const diaBase = condition === "hypertension"
+        ? [92, 88, 95, 90, 85, 93, 89, 84, 94, 91, 86, 96, 88, 82, 92]
+        : [58, 62, 55, 64, 60, 57, 65, 52, 58, 61, 55, 63, 56, 59, 54];
+
+      const readings: BPReading[] = bpBase.map((sys, i) => ({
+        id: generateId(),
+        systolic: sys + Math.floor(Math.random() * 6 - 3),
+        diastolic: diaBase[i] + Math.floor(Math.random() * 4 - 2),
+        pulse: 68 + Math.floor(Math.random() * 16),
+        timestamp: now - (bpBase.length - i) * 6 * 3600000,
+        position: "sitting",
+      }));
+
+      setState((prev) => ({ ...prev, bpReadings: readings }));
+      AsyncStorage.setItem("bpReadings", JSON.stringify(readings));
+    } else {
+      const baseVals = [110, 125, 145, 132, 118, 155, 142, 128, 115, 138, 162, 148, 122, 135, 119];
+      const readings: GlucoseReading[] = baseVals.map((val, i) => ({
+        id: generateId(),
         value: val + Math.floor(Math.random() * 10 - 5),
-        timestamp: now - (baseValues.length - i) * 3.5 * 60 * 60 * 1000,
-        mealContext: i % 4 === 0 ? "fasting" : i % 4 === 1 ? "before_meal" : i % 4 === 2 ? "after_meal" : "bedtime",
-      });
-    });
+        timestamp: now - (baseVals.length - i) * 3.5 * 3600000,
+        mealContext: (["fasting", "before_meal", "after_meal", "bedtime"] as const)[i % 4],
+      }));
 
-    const sampleMeds: Medication[] = [
-      {
-        id: "med_1",
-        name: "Metformin",
-        dosage: "500mg",
-        frequency: "Twice daily",
-        times: ["08:00", "20:00"],
-        taken: {},
-      },
-      {
-        id: "med_2",
-        name: "Glipizide",
-        dosage: "5mg",
-        frequency: "Once daily",
-        times: ["07:00"],
-        taken: {},
-      },
-    ];
+      setState((prev) => ({ ...prev, glucoseReadings: readings }));
+      AsyncStorage.setItem("glucoseReadings", JSON.stringify(readings));
+    }
 
-    setState((prev) => ({
-      ...prev,
-      glucoseReadings: readings,
-      medications: sampleMeds,
-    }));
+    const sampleMeds: Medication[] = condition === "hypertension"
+      ? [{ id: generateId(), name: "Lisinopril", dosage: "10mg", frequency: "Once daily", times: ["08:00"], taken: {}, type: "bp_med" }]
+      : condition === "hypotension"
+      ? [{ id: generateId(), name: "Fludrocortisone", dosage: "0.1mg", frequency: "Once daily", times: ["08:00"], taken: {}, type: "other" }]
+      : condition === "type1_diabetes"
+      ? [
+          { id: generateId(), name: "Humalog (Bolus)", dosage: "Per meal", frequency: "3x daily", times: ["07:30", "12:30", "18:30"], taken: {}, type: "insulin" },
+          { id: generateId(), name: "Lantus (Basal)", dosage: "20 units", frequency: "Once daily", times: ["22:00"], taken: {}, type: "insulin" },
+        ]
+      : [
+          { id: generateId(), name: "Metformin", dosage: "500mg", frequency: "Twice daily", times: ["08:00", "20:00"], taken: {}, type: "oral_diabetes" },
+        ];
 
-    AsyncStorage.setItem("glucoseReadings", JSON.stringify(readings));
+    setState((prev) => ({ ...prev, medications: sampleMeds }));
     AsyncStorage.setItem("medications", JSON.stringify(sampleMeds));
   };
 
-  const saveToStorage = useCallback(async (key: string, value: unknown) => {
+  const save = useCallback(async (key: string, value: unknown) => {
     try {
       await AsyncStorage.setItem(key, JSON.stringify(value));
-    } catch (e) {}
+    } catch {}
   }, []);
 
   const setOnboarded = useCallback((v: boolean) => {
-    setState((prev) => ({ ...prev, isOnboarded: v }));
-    saveToStorage("isOnboarded", v);
-  }, [saveToStorage]);
+    setState((p) => ({ ...p, isOnboarded: v }));
+    save("isOnboarded", v);
+  }, [save]);
 
   const setAuthenticated = useCallback((v: boolean) => {
-    setState((prev) => ({ ...prev, isAuthenticated: v }));
-    saveToStorage("isAuthenticated", v);
-  }, [saveToStorage]);
+    setState((p) => ({ ...p, isAuthenticated: v }));
+    save("isAuthenticated", v);
+  }, [save]);
+
+  const setCondition = useCallback((c: ConditionType) => {
+    setState((p) => ({ ...p, condition: c }));
+    save("condition", c);
+    // Re-seed data for the new condition
+    seedSampleData(c);
+  }, [save]);
 
   const setPhoneNumber = useCallback((v: string) => {
-    setState((prev) => ({ ...prev, phoneNumber: v }));
+    setState((p) => ({ ...p, phoneNumber: v }));
     AsyncStorage.setItem("phoneNumber", v);
   }, []);
 
   const updateProfile = useCallback((updates: Partial<UserProfile>) => {
-    setState((prev) => {
-      const newProfile = { ...prev.profile, ...updates };
-      saveToStorage("profile", newProfile);
-      return { ...prev, profile: newProfile };
+    setState((p) => {
+      const newProfile = { ...p.profile, ...updates };
+      save("profile", newProfile);
+      return { ...p, profile: newProfile };
     });
-  }, [saveToStorage]);
+  }, [save]);
 
-  const getAlertLevel = useCallback((value: number): AlertLevel => {
+  // ---- Glucose ----
+  const getGlucoseAlertLevel = useCallback((value: number): AlertLevel => {
     const { lowThreshold, highThreshold, alertSensitivity } = state.profile;
-    const sensitivity = alertSensitivity === "high" ? 10 : alertSensitivity === "low" ? 20 : 15;
-
-    if (value < lowThreshold - 10) return "critical";
+    const pad = alertSensitivity === "high" ? 10 : alertSensitivity === "low" ? 25 : 15;
+    if (value < lowThreshold - 15) return "critical";
     if (value < lowThreshold) return "low";
-    if (value > highThreshold + sensitivity * 2) return "critical";
-    if (value > highThreshold + sensitivity) return "medium";
+    if (value > highThreshold + pad * 2) return "critical";
+    if (value > highThreshold + pad) return "medium";
     if (value > highThreshold) return "low";
     return "normal";
   }, [state.profile]);
 
   const addGlucoseReading = useCallback(
-    (value: number, mealContext?: GlucoseReading["mealContext"], notes?: string) => {
+    (value: number, mealContext?: GlucoseReading["mealContext"], notes?: string, insulinDose?: number, carbsGrams?: number) => {
       const reading: GlucoseReading = {
-        id: Date.now().toString() + Math.random().toString(36).substr(2, 9),
-        value,
-        timestamp: Date.now(),
-        mealContext,
-        notes,
+        id: generateId(), value, timestamp: Date.now(), mealContext, notes, insulinDose, carbsGrams,
       };
-
-      setState((prev) => {
-        const newReadings = [reading, ...prev.glucoseReadings];
-        saveToStorage("glucoseReadings", newReadings);
-        return { ...prev, glucoseReadings: newReadings };
+      setState((p) => {
+        const next = [reading, ...p.glucoseReadings];
+        save("glucoseReadings", next);
+        return { ...p, glucoseReadings: next };
       });
 
-      const alertLevel = getAlertLevel(value);
-      if (alertLevel !== "normal") {
-        const messages: Record<Exclude<AlertLevel, "normal">, string> = {
-          low: `Glucose at ${value} mg/dL — monitor closely`,
+      const level = getGlucoseAlertLevel(value);
+      if (level !== "normal") {
+        const msg: Record<Exclude<AlertLevel, "normal">, string> = {
+          low: `Glucose at ${value} mg/dL — outside target range`,
           medium: `Glucose elevated at ${value} mg/dL`,
-          critical: value < 70 ? `CRITICAL: Low glucose ${value} mg/dL — take action immediately` : `CRITICAL: High glucose ${value} mg/dL — seek medical attention`,
+          critical: value < 70
+            ? `CRITICAL: Low glucose ${value} mg/dL — act immediately`
+            : `CRITICAL: High glucose ${value} mg/dL — seek attention`,
         };
-        
         const newAlert: Alert = {
-          id: Date.now().toString(),
-          level: alertLevel,
-          message: messages[alertLevel],
-          timestamp: Date.now(),
-          read: false,
-          glucoseValue: value,
+          id: generateId(), level, message: msg[level], timestamp: Date.now(), read: false, glucoseValue: value,
         };
-
-        setState((prev) => {
-          const newAlerts = [newAlert, ...prev.alerts];
-          saveToStorage("alerts", newAlerts);
-          return { ...prev, alerts: newAlerts };
+        setState((p) => {
+          const next = [newAlert, ...p.alerts];
+          save("alerts", next);
+          return { ...p, alerts: next };
         });
       }
     },
-    [getAlertLevel, saveToStorage]
+    [getGlucoseAlertLevel, save]
   );
 
-  const getLatestGlucose = useCallback((): GlucoseReading | null => {
-    return state.glucoseReadings[0] ?? null;
-  }, [state.glucoseReadings]);
+  const getLatestGlucose = useCallback((): GlucoseReading | null =>
+    state.glucoseReadings[0] ?? null, [state.glucoseReadings]);
 
-  const getTrend = useCallback((): TrendDirection => {
+  const getGlucoseTrend = useCallback((): TrendDirection => {
     if (state.glucoseReadings.length < 2) return "stable";
-    const latest = state.glucoseReadings[0].value;
-    const prev2 = state.glucoseReadings[1].value;
-    const diff = latest - prev2;
-    if (diff > 20) return "rising_fast";
-    if (diff > 8) return "rising";
-    if (diff < -20) return "falling_fast";
-    if (diff < -8) return "falling";
+    const d = state.glucoseReadings[0].value - state.glucoseReadings[1].value;
+    if (d > 20) return "rising_fast";
+    if (d > 8) return "rising";
+    if (d < -20) return "falling_fast";
+    if (d < -8) return "falling";
     return "stable";
   }, [state.glucoseReadings]);
 
-  const getRiskLevel = useCallback((): number => {
-    if (state.glucoseReadings.length === 0) return 0;
+  const getGlucoseRiskLevel = useCallback((): number => {
+    if (!state.glucoseReadings.length) return 0;
     const recent = state.glucoseReadings.slice(0, 5);
-    const avg = recent.reduce((sum, r) => sum + r.value, 0) / recent.length;
-    const trend = getTrend();
+    const avg = recent.reduce((s, r) => s + r.value, 0) / recent.length;
+    const trend = getGlucoseTrend();
     const { highThreshold } = state.profile;
-
     let risk = 0;
     if (avg > highThreshold) risk += 40;
     else if (avg > highThreshold * 0.9) risk += 20;
-
     if (trend === "rising_fast") risk += 35;
     else if (trend === "rising") risk += 20;
     else if (trend === "falling_fast") risk += 25;
-
-    const variance = recent.reduce((sum, r) => sum + Math.abs(r.value - avg), 0) / recent.length;
+    const variance = recent.reduce((s, r) => s + Math.abs(r.value - avg), 0) / recent.length;
     if (variance > 30) risk += 25;
     else if (variance > 15) risk += 10;
-
     return Math.min(risk, 100);
-  }, [state.glucoseReadings, getTrend, state.profile]);
+  }, [state.glucoseReadings, getGlucoseTrend, state.profile]);
 
-  const addAlert = useCallback((alertData: Omit<Alert, "id" | "timestamp" | "read">) => {
-    const newAlert: Alert = {
-      ...alertData,
-      id: Date.now().toString() + Math.random().toString(36).substr(2, 9),
-      timestamp: Date.now(),
-      read: false,
-    };
-    setState((prev) => {
-      const newAlerts = [newAlert, ...prev.alerts];
-      saveToStorage("alerts", newAlerts);
-      return { ...prev, alerts: newAlerts };
+  // ---- BP ----
+  const getBPAlertLevel = useCallback((systolic: number, diastolic: number): AlertLevel => {
+    const { bpSystolicTarget, bpDiastolicTarget } = state.profile;
+    const cond = state.condition;
+    if (cond === "hypotension") {
+      if (systolic < 80 || diastolic < 50) return "critical";
+      if (systolic < 90 || diastolic < 60) return "medium";
+      return "normal";
+    }
+    if (systolic >= 180 || diastolic >= 120) return "critical";
+    if (systolic >= bpSystolicTarget + 20 || diastolic >= bpDiastolicTarget + 15) return "medium";
+    if (systolic >= bpSystolicTarget || diastolic >= bpDiastolicTarget) return "low";
+    return "normal";
+  }, [state.profile, state.condition]);
+
+  const addBPReading = useCallback(
+    (systolic: number, diastolic: number, pulse?: number, notes?: string) => {
+      const reading: BPReading = {
+        id: generateId(), systolic, diastolic, pulse, timestamp: Date.now(), notes, position: "sitting",
+      };
+      setState((p) => {
+        const next = [reading, ...p.bpReadings];
+        save("bpReadings", next);
+        return { ...p, bpReadings: next };
+      });
+
+      const level = getBPAlertLevel(systolic, diastolic);
+      if (level !== "normal") {
+        const cond = state.condition;
+        const isLow = cond === "hypotension";
+        const newAlert: Alert = {
+          id: generateId(),
+          level,
+          message: level === "critical"
+            ? isLow
+              ? `CRITICAL: Very low BP ${systolic}/${diastolic} — seek assistance`
+              : `CRITICAL: Hypertensive crisis ${systolic}/${diastolic} — call emergency services`
+            : isLow
+            ? `Low BP reading: ${systolic}/${diastolic} mmHg`
+            : `Elevated BP: ${systolic}/${diastolic} mmHg`,
+          timestamp: Date.now(),
+          read: false,
+          systolic,
+          diastolic,
+        };
+        setState((p) => {
+          const next = [newAlert, ...p.alerts];
+          save("alerts", next);
+          return { ...p, alerts: next };
+        });
+      }
+    },
+    [getBPAlertLevel, save, state.condition]
+  );
+
+  const getLatestBP = useCallback((): BPReading | null =>
+    state.bpReadings[0] ?? null, [state.bpReadings]);
+
+  const getBPTrend = useCallback((): TrendDirection => {
+    if (state.bpReadings.length < 2) return "stable";
+    const d = state.bpReadings[0].systolic - state.bpReadings[1].systolic;
+    if (d > 15) return "rising_fast";
+    if (d > 5) return "rising";
+    if (d < -15) return "falling_fast";
+    if (d < -5) return "falling";
+    return "stable";
+  }, [state.bpReadings]);
+
+  const getBPRiskLevel = useCallback((): number => {
+    if (!state.bpReadings.length) return 0;
+    const recent = state.bpReadings.slice(0, 5);
+    const avgSys = recent.reduce((s, r) => s + r.systolic, 0) / recent.length;
+    const { bpSystolicTarget } = state.profile;
+    const trend = getBPTrend();
+    let risk = 0;
+    if (avgSys > bpSystolicTarget + 20) risk += 50;
+    else if (avgSys > bpSystolicTarget) risk += 25;
+    if (trend === "rising_fast") risk += 35;
+    else if (trend === "rising") risk += 20;
+    return Math.min(risk, 100);
+  }, [state.bpReadings, getBPTrend, state.profile]);
+
+  // ---- Symptoms ----
+  const addSymptomEntry = useCallback((symptoms: string[], severity: 1 | 2 | 3, notes?: string) => {
+    const entry: SymptomEntry = { id: generateId(), symptoms, severity, timestamp: Date.now(), notes };
+    setState((p) => {
+      const next = [entry, ...p.symptomEntries];
+      save("symptomEntries", next);
+      return { ...p, symptomEntries: next };
     });
-  }, [saveToStorage]);
+  }, [save]);
+
+  // ---- Alerts ----
+  const addAlert = useCallback((alertData: Omit<Alert, "id" | "timestamp" | "read">) => {
+    const newAlert: Alert = { ...alertData, id: generateId(), timestamp: Date.now(), read: false };
+    setState((p) => {
+      const next = [newAlert, ...p.alerts];
+      save("alerts", next);
+      return { ...p, alerts: next };
+    });
+  }, [save]);
 
   const markAlertRead = useCallback((id: string) => {
-    setState((prev) => {
-      const newAlerts = prev.alerts.map((a) => (a.id === id ? { ...a, read: true } : a));
-      saveToStorage("alerts", newAlerts);
-      return { ...prev, alerts: newAlerts };
+    setState((p) => {
+      const next = p.alerts.map((a) => (a.id === id ? { ...a, read: true } : a));
+      save("alerts", next);
+      return { ...p, alerts: next };
     });
-  }, [saveToStorage]);
+  }, [save]);
 
   const clearAlerts = useCallback(() => {
-    setState((prev) => {
-      saveToStorage("alerts", []);
-      return { ...prev, alerts: [] };
-    });
-  }, [saveToStorage]);
+    setState((p) => { save("alerts", []); return { ...p, alerts: [] }; });
+  }, [save]);
 
+  // ---- Medications ----
   const addMedication = useCallback((med: Omit<Medication, "id" | "taken">) => {
-    const newMed: Medication = {
-      ...med,
-      id: Date.now().toString() + Math.random().toString(36).substr(2, 9),
-      taken: {},
-    };
-    setState((prev) => {
-      const newMeds = [...prev.medications, newMed];
-      saveToStorage("medications", newMeds);
-      return { ...prev, medications: newMeds };
+    const newMed: Medication = { ...med, id: generateId(), taken: {} };
+    setState((p) => {
+      const next = [...p.medications, newMed];
+      save("medications", next);
+      return { ...p, medications: next };
     });
-  }, [saveToStorage]);
+  }, [save]);
 
   const toggleMedicationTaken = useCallback((medId: string, date: string, index: number) => {
-    setState((prev) => {
-      const newMeds = prev.medications.map((med) => {
+    setState((p) => {
+      const next = p.medications.map((med) => {
         if (med.id !== medId) return med;
-        const dateTaken = med.taken[date] ?? new Array(med.times.length).fill(false);
-        dateTaken[index] = !dateTaken[index];
-        return { ...med, taken: { ...med.taken, [date]: dateTaken } };
+        const arr = med.taken[date] ?? new Array(med.times.length).fill(false);
+        arr[index] = !arr[index];
+        return { ...med, taken: { ...med.taken, [date]: [...arr] } };
       });
-      saveToStorage("medications", newMeds);
-      return { ...prev, medications: newMeds };
+      save("medications", next);
+      return { ...p, medications: next };
     });
-  }, [saveToStorage]);
+  }, [save]);
 
   const getMedicationAdherence = useCallback((): number => {
-    if (state.medications.length === 0) return 100;
+    if (!state.medications.length) return 100;
     const today = new Date().toISOString().split("T")[0];
-    let total = 0;
-    let taken = 0;
+    let total = 0, taken = 0;
     state.medications.forEach((med) => {
       total += med.times.length;
-      const dateTaken = med.taken[today] ?? [];
-      taken += dateTaken.filter(Boolean).length;
+      taken += (med.taken[today] ?? []).filter(Boolean).length;
     });
     return total === 0 ? 100 : Math.round((taken / total) * 100);
   }, [state.medications]);
 
+  // ---- Utils ----
+  const getPrimaryRiskLevel = useCallback((): number => {
+    const cond = state.condition;
+    if (!cond) return 0;
+    if (cond === "hypertension" || cond === "hypotension") return getBPRiskLevel();
+    return getGlucoseRiskLevel();
+  }, [state.condition, getBPRiskLevel, getGlucoseRiskLevel]);
+
+  const getConditionConfigMemo = useCallback(() => {
+    return getConditionConfig(state.condition ?? "type2_diabetes");
+  }, [state.condition]);
+
   const logout = useCallback(async () => {
-    await AsyncStorage.multiRemove(["isAuthenticated", "isOnboarded"]);
-    setState((prev) => ({
-      ...prev,
-      isAuthenticated: false,
-      isOnboarded: false,
-    }));
+    await AsyncStorage.multiRemove(["isAuthenticated", "isOnboarded", "condition"]);
+    setState((p) => ({ ...p, isAuthenticated: false, isOnboarded: false, condition: null }));
+  }, []);
+
+  const resetSetup = useCallback(async () => {
+    await AsyncStorage.removeItem("condition");
+    setState((p) => ({ ...p, condition: null }));
   }, []);
 
   return (
-    <AppContext.Provider
-      value={{
-        ...state,
-        setOnboarded,
-        setAuthenticated,
-        setPhoneNumber,
-        updateProfile,
-        addGlucoseReading,
-        getLatestGlucose,
-        getTrend,
-        getRiskLevel,
-        getAlertLevel,
-        addAlert,
-        markAlertRead,
-        clearAlerts,
-        addMedication,
-        toggleMedicationTaken,
-        getMedicationAdherence,
-        logout,
-      }}
-    >
+    <AppContext.Provider value={{
+      ...state,
+      setOnboarded, setAuthenticated, setCondition, setPhoneNumber, updateProfile,
+      addGlucoseReading, getLatestGlucose, getGlucoseTrend, getGlucoseRiskLevel, getGlucoseAlertLevel,
+      addBPReading, getLatestBP, getBPTrend, getBPRiskLevel, getBPAlertLevel,
+      addSymptomEntry,
+      addAlert, markAlertRead, clearAlerts,
+      addMedication, toggleMedicationTaken, getMedicationAdherence,
+      getPrimaryRiskLevel, getConditionConfig: getConditionConfigMemo,
+      logout, resetSetup,
+    }}>
       {children}
     </AppContext.Provider>
   );
