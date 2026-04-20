@@ -1,0 +1,8 @@
+uploads = []
+outputs = []
+
+[[generated]]
+id = "Cmp7gNLyKhmnUZuG-xiE5"
+uri = "file://artifacts/mobile/assets/images/icon.png"
+type = "image"
+title = "PulseGuard app icon shield pulse"
