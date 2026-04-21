@@ -390,7 +390,7 @@ export default function DashboardScreen() {
         <GradientCard style={{}} padding={20}>
           <Text style={[styles.cardTitle, { color: colors.foreground }]}>Daily Summary</Text>
           <View style={styles.statsGrid}>
-            {isBP
+            {(isBP
               ? [
                   { label: "In Target", value: `${inBPPct}%`, icon: "checkmark-circle", color: "#10B981" },
                   { label: "Avg Systolic", value: avgSystolic ? `${avgSystolic}` : "--", icon: "heart", color: accentColor },
@@ -405,14 +405,14 @@ export default function DashboardScreen() {
                       const d = new Date(r.timestamp);
                       return d.toDateString() === new Date().toDateString();
                     }).length}`, icon: "list", color: "#6366F1" },
-                ]}
-              .map((stat) => (
-                <View key={stat.label} style={[styles.statBox, { backgroundColor: colors.muted }]}>
-                  <Ionicons name={stat.icon as any} size={20} color={stat.color} />
-                  <Text style={[styles.statVal, { color: colors.foreground }]}>{stat.value}</Text>
-                  <Text style={[styles.statLabel, { color: colors.mutedForeground }]}>{stat.label}</Text>
-                </View>
-              ))}
+                ]
+            ).map((stat) => (
+              <View key={stat.label} style={[styles.statBox, { backgroundColor: colors.muted }]}>
+                <Ionicons name={stat.icon as any} size={20} color={stat.color} />
+                <Text style={[styles.statVal, { color: colors.foreground }]}>{stat.value}</Text>
+                <Text style={[styles.statLabel, { color: colors.mutedForeground }]}>{stat.label}</Text>
+              </View>
+            ))}
           </View>
         </GradientCard>
 

@@ -229,15 +229,17 @@ export default function HistoryScreen() {
           </Text>
           <View style={styles.chartContainer}>
             {Platform.OS === "web" ? (
-              <MiniChart data={chartData} color={colors.primary} />
+              <MiniChart data={chartData} color={accentColor} />
             ) : (
-              <NativeChart data={chartData} color={colors.primary} />
+              <NativeChart data={chartData} color={accentColor} />
             )}
           </View>
           <View style={styles.chartLegend}>
             <View style={styles.legendItem}>
               <View style={[styles.legendDot, { backgroundColor: colors.critical }]} />
-              <Text style={[styles.legendText, { color: colors.mutedForeground }]}>Low (&lt;70)</Text>
+              <Text style={[styles.legendText, { color: colors.mutedForeground }]}>
+                {isBP ? "Low (<90)" : "Low (<70)"}
+              </Text>
             </View>
             <View style={styles.legendItem}>
               <View style={[styles.legendDot, { backgroundColor: colors.success }]} />
@@ -245,17 +247,19 @@ export default function HistoryScreen() {
             </View>
             <View style={styles.legendItem}>
               <View style={[styles.legendDot, { backgroundColor: colors.warning }]} />
-              <Text style={[styles.legendText, { color: colors.mutedForeground }]}>High (&gt;180)</Text>
+              <Text style={[styles.legendText, { color: colors.mutedForeground }]}>
+                {isBP ? "High (>140)" : "High (>180)"}
+              </Text>
             </View>
           </View>
         </GradientCard>
 
         <View style={styles.statsRow}>
           {[
-            { label: "Average", value: `${stats.avg}`, unit: "mg/dL", color: colors.primary },
+            { label: "Average", value: `${stats.avg}`, unit: isBP ? "mmHg" : "mg/dL", color: accentColor },
             { label: "In Range", value: `${stats.inRange}%`, unit: "", color: colors.success },
-            { label: "Highest", value: `${stats.max}`, unit: "mg/dL", color: colors.warning },
-            { label: "Lowest", value: `${stats.min}`, unit: "mg/dL", color: colors.critical },
+            { label: "Highest", value: `${stats.max}`, unit: isBP ? "mmHg" : "mg/dL", color: colors.warning },
+            { label: "Lowest", value: `${stats.min}`, unit: isBP ? "mmHg" : "mg/dL", color: colors.critical },
           ].map((s) => (
             <View key={s.label} style={[styles.statCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
               <Text style={[styles.statValue, { color: s.color }]}>{s.value}</Text>
@@ -280,7 +284,40 @@ export default function HistoryScreen() {
 
         <GradientCard padding={16}>
           <Text style={[styles.listTitle, { color: colors.foreground }]}>All Readings</Text>
-          {glucoseReadings.length === 0 ? (
+          {isBP ? (
+            bpReadings.length === 0 ? (
+              <View style={styles.emptyState}>
+                <Ionicons name="heart" size={40} color={colors.mutedForeground} />
+                <Text style={[styles.emptyText, { color: colors.mutedForeground }]}>No readings yet</Text>
+                <Text style={[styles.emptySubtext, { color: colors.mutedForeground }]}>Log your first BP reading</Text>
+              </View>
+            ) : (
+              bpReadings.map((reading) => {
+                const isHigh = reading.systolic >= 140 || reading.diastolic >= 90;
+                const isLow = reading.systolic < 90 || reading.diastolic < 60;
+                const dotColor = isLow ? colors.critical : isHigh ? colors.warning : colors.success;
+                const date = new Date(reading.timestamp);
+                return (
+                  <View key={reading.id} style={[styles.readingRow, { borderBottomColor: colors.border }]}>
+                    <View style={[styles.readingDot, { backgroundColor: dotColor }]} />
+                    <View style={styles.readingInfo}>
+                      <Text style={[styles.readingValue, { color: colors.foreground }]}>
+                        {reading.systolic}/{reading.diastolic} <Text style={{ color: colors.mutedForeground, fontSize: 12 }}>mmHg</Text>
+                      </Text>
+                      <Text style={[styles.readingContext, { color: colors.mutedForeground }]}>
+                        Pulse {reading.pulse} bpm
+                      </Text>
+                    </View>
+                    <Text style={[styles.readingDate, { color: colors.mutedForeground }]}>
+                      {date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+                      {"\n"}
+                      {date.toLocaleDateString([], { month: "short", day: "numeric" })}
+                    </Text>
+                  </View>
+                );
+              })
+            )
+          ) : glucoseReadings.length === 0 ? (
             <View style={styles.emptyState}>
               <Ionicons name="pulse" size={40} color={colors.mutedForeground} />
               <Text style={[styles.emptyText, { color: colors.mutedForeground }]}>No readings yet</Text>
