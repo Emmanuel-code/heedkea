@@ -9,6 +9,19 @@ import React, {
 } from "react";
 import { ConditionType, getConditionConfig } from "@/constants/conditions";
 import { askAI as askAIService, AIResponse, ApiMode } from "@/services/aiService";
+import { supabase } from "@/lib/supabase";
+import {
+  fetchAllUserData,
+  insertGlucoseReading,
+  insertBPReading,
+  insertSymptomEntry,
+  insertAlert,
+  markAlertReadDB,
+  clearAlertsDB,
+  upsertMedications,
+  deleteMedication,
+  upsertProfile,
+} from "@/services/db";
 
 export type UserRole = "user" | "agent" | "admin";
 export type CaregiverContactMethod = "sms" | "call" | "both" | "in_app";
@@ -183,6 +196,7 @@ interface AppContextType extends AppState {
   clearAlerts: () => void;
   // Medications
   addMedication: (med: Omit<Medication, "id" | "taken">) => void;
+  removeMedication: (medId: string) => void;
   toggleMedicationTaken: (medId: string, date: string, index: number) => void;
   getMedicationAdherence: () => number;
   // Utils
@@ -208,7 +222,7 @@ interface AppContextType extends AppState {
   setCloudUserId: (id: string) => void;
   setSyncEnabled: (enabled: boolean) => void;
   syncToCloud: () => Promise<{ ok: boolean; message: string }>;
-  restoreFromCloud: (userId: string) => Promise<{ ok: boolean; message: string }>;
+  restoreFromCloud: (userId?: string) => Promise<{ ok: boolean; message: string }>;
 }
 
 const defaultProfile: UserProfile = {
@@ -277,7 +291,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         "apiMode", "apiKey", "tourCompleted", "userRole", "agents",
         "authMode", "cloudUserId", "lastSyncedAt", "syncEnabled",
       ];
-      const results = await AsyncStorage.multiGet(keys);
+      // Load local cache + check Supabase session in parallel
+      const [results, { data: sessionData }] = await Promise.all([
+        AsyncStorage.multiGet(keys),
+        supabase.auth.getSession(),
+      ]);
       const data: Record<string, string | null> = {};
       results.forEach(([k, v]) => { data[k] = v; });
 
@@ -302,13 +320,47 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       if (data.lastSyncedAt) updates.lastSyncedAt = JSON.parse(data.lastSyncedAt);
       if (data.syncEnabled) updates.syncEnabled = JSON.parse(data.syncEnabled);
 
+      // If there's an active Supabase session, restore from cloud and mark authenticated
+      if (sessionData.session?.user) {
+        const userId = sessionData.session.user.id;
+        updates.cloudUserId = userId;
+        updates.isAuthenticated = true;
+        updates.authMode = "account";
+        updates.syncEnabled = true;
+
+        // Fetch all cloud data in background — apply on top of local cache
+        fetchAllUserData().then(({ profileRes, glucose, bp, symptoms, meds, alerts }) => {
+          setState((prev) => {
+            const next: Partial<AppState> = { lastSyncedAt: Date.now() };
+            if (profileRes) {
+              next.condition = (profileRes.condition as ConditionType) ?? prev.condition;
+              next.profile = { ...defaultProfile, ...prev.profile, ...profileRes.profile };
+            }
+            if (glucose.length) next.glucoseReadings = glucose;
+            if (bp.length) next.bpReadings = bp;
+            if (symptoms.length) next.symptomEntries = symptoms;
+            if (meds.length) next.medications = meds;
+            if (alerts.length) next.alerts = alerts;
+            // Persist cloud data locally
+            const pairs: [string, string][] = [
+              ["lastSyncedAt", JSON.stringify(Date.now())],
+              ["cloudUserId", userId],
+            ];
+            if (next.condition) pairs.push(["condition", JSON.stringify(next.condition)]);
+            if (next.glucoseReadings) pairs.push(["glucoseReadings", JSON.stringify(next.glucoseReadings)]);
+            if (next.bpReadings) pairs.push(["bpReadings", JSON.stringify(next.bpReadings)]);
+            if (next.medications) pairs.push(["medications", JSON.stringify(next.medications)]);
+            AsyncStorage.multiSet(pairs);
+            return { ...prev, ...next };
+          });
+        }).catch(() => {});
+      }
+
       setState((prev) => ({ ...prev, ...updates }));
 
-      // Seed sample data for demo if no readings exist
-      if (!data.glucoseReadings && !data.bpReadings) {
-        const condition: ConditionType = data.condition
-          ? JSON.parse(data.condition)
-          : "type2_diabetes";
+      // Seed sample data only for local-mode new users with no data
+      if (!sessionData.session && !data.glucoseReadings && !data.bpReadings) {
+        const condition: ConditionType = data.condition ? JSON.parse(data.condition) : "type2_diabetes";
         seedSampleData(condition);
       }
     } catch {
@@ -400,6 +452,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setState((p) => {
       const newProfile = { ...p.profile, ...updates };
       save("profile", newProfile);
+      upsertProfile(newProfile, p.condition).catch(() => {});
       return { ...p, profile: newProfile };
     });
   }, [save]);
@@ -426,6 +479,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         save("glucoseReadings", next);
         return { ...p, glucoseReadings: next };
       });
+      insertGlucoseReading(reading).catch(() => {});
 
       const level = getGlucoseAlertLevel(value);
       if (level !== "normal") {
@@ -444,6 +498,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           save("alerts", next);
           return { ...p, alerts: next };
         });
+        insertAlert(newAlert).catch(() => {});
       }
     },
     [getGlucoseAlertLevel, save]
@@ -505,6 +560,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         save("bpReadings", next);
         return { ...p, bpReadings: next };
       });
+      insertBPReading(reading).catch(() => {});
 
       const level = getBPAlertLevel(systolic, diastolic);
       if (level !== "normal") {
@@ -530,6 +586,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           save("alerts", next);
           return { ...p, alerts: next };
         });
+        insertAlert(newAlert).catch(() => {});
       }
     },
     [getBPAlertLevel, save, state.condition]
@@ -570,6 +627,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       save("symptomEntries", next);
       return { ...p, symptomEntries: next };
     });
+    insertSymptomEntry(entry).catch(() => {});
   }, [save]);
 
   // ---- Alerts ----
@@ -580,6 +638,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       save("alerts", next);
       return { ...p, alerts: next };
     });
+    insertAlert(newAlert).catch(() => {});
   }, [save]);
 
   const markAlertRead = useCallback((id: string) => {
@@ -588,10 +647,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       save("alerts", next);
       return { ...p, alerts: next };
     });
+    markAlertReadDB(id).catch(() => {});
   }, [save]);
 
   const clearAlerts = useCallback(() => {
     setState((p) => { save("alerts", []); return { ...p, alerts: [] }; });
+    clearAlertsDB().catch(() => {});
   }, [save]);
 
   // ---- Medications ----
@@ -600,6 +661,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setState((p) => {
       const next = [...p.medications, newMed];
       save("medications", next);
+      upsertMedications([newMed]).catch(() => {});
+      return { ...p, medications: next };
+    });
+  }, [save]);
+
+  const removeMedication = useCallback((medId: string) => {
+    setState((p) => {
+      const next = p.medications.filter((m) => m.id !== medId);
+      save("medications", next);
+      deleteMedication(medId).catch(() => {});
       return { ...p, medications: next };
     });
   }, [save]);
@@ -613,6 +684,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         return { ...med, taken: { ...med.taken, [date]: [...arr] } };
       });
       save("medications", next);
+      const updated = next.find((m) => m.id === medId);
+      if (updated) upsertMedications([updated]).catch(() => {});
       return { ...p, medications: next };
     });
   }, [save]);
@@ -674,70 +747,54 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, [save]);
 
   const syncToCloud = useCallback(async (): Promise<{ ok: boolean; message: string }> => {
-    const userId = state.cloudUserId;
-    if (!userId) return { ok: false, message: "No cloud account linked" };
+    const { data: sessionData } = await supabase.auth.getSession();
+    if (!sessionData.session) return { ok: false, message: "No cloud account linked" };
     setState((p) => ({ ...p, isSyncing: true }));
     try {
-      const payload = {
-        condition: state.condition,
-        profile: state.profile,
-        glucoseReadings: state.glucoseReadings,
-        bpReadings: state.bpReadings,
-        medications: state.medications,
-        symptomEntries: state.symptomEntries,
-        alerts: state.alerts,
-      };
-      const domain = process.env.EXPO_PUBLIC_DOMAIN ?? "";
-      const baseUrl = domain ? `https://${domain}` : "";
-      const resp = await fetch(`${baseUrl}/api/sync/push`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ userId, payload }),
-      });
-      if (!resp.ok) throw new Error("Server error");
+      await Promise.all([
+        upsertProfile(state.profile, state.condition),
+        upsertMedications(state.medications),
+      ]);
       const now = Date.now();
       setState((p) => ({ ...p, isSyncing: false, lastSyncedAt: now }));
       save("lastSyncedAt", now);
-      return { ok: true, message: "Data synced successfully" };
-    } catch (e) {
+      return { ok: true, message: "Data synced to Supabase" };
+    } catch {
       setState((p) => ({ ...p, isSyncing: false }));
       return { ok: false, message: "Sync failed — check connection" };
     }
   }, [state, save]);
 
-  const restoreFromCloud = useCallback(async (userId: string): Promise<{ ok: boolean; message: string }> => {
+  const restoreFromCloud = useCallback(async (_userId?: string): Promise<{ ok: boolean; message: string }> => {
     setState((p) => ({ ...p, isSyncing: true }));
     try {
-      const domain = process.env.EXPO_PUBLIC_DOMAIN ?? "";
-      const baseUrl = domain ? `https://${domain}` : "";
-      const resp = await fetch(`${baseUrl}/api/sync/pull`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ userId }),
-      });
-      if (resp.status === 404) { setState((p) => ({ ...p, isSyncing: false })); return { ok: false, message: "No cloud data found" }; }
-      if (!resp.ok) throw new Error("Server error");
-      const { payload, syncedAt } = await resp.json() as { payload: any; syncedAt: number };
+      const { profileRes, glucose, bp, symptoms, meds, alerts } = await fetchAllUserData();
+      if (!profileRes && !glucose.length && !bp.length) {
+        setState((p) => ({ ...p, isSyncing: false }));
+        return { ok: false, message: "No cloud data found" };
+      }
+      const now = Date.now();
       setState((p) => ({
-        ...p, isSyncing: false, lastSyncedAt: syncedAt, cloudUserId: userId,
-        condition: payload.condition ?? p.condition,
-        profile: { ...defaultProfile, ...p.profile, ...payload.profile },
-        glucoseReadings: payload.glucoseReadings ?? p.glucoseReadings,
-        bpReadings: payload.bpReadings ?? p.bpReadings,
-        medications: payload.medications ?? p.medications,
-        symptomEntries: payload.symptomEntries ?? p.symptomEntries,
-        alerts: payload.alerts ?? p.alerts,
+        ...p,
+        isSyncing: false,
+        lastSyncedAt: now,
+        ...(profileRes ? {
+          condition: (profileRes.condition as ConditionType) ?? p.condition,
+          profile: { ...defaultProfile, ...p.profile, ...profileRes.profile },
+        } : {}),
+        ...(glucose.length ? { glucoseReadings: glucose } : {}),
+        ...(bp.length ? { bpReadings: bp } : {}),
+        ...(symptoms.length ? { symptomEntries: symptoms } : {}),
+        ...(meds.length ? { medications: meds } : {}),
+        ...(alerts.length ? { alerts } : {}),
       }));
-      await AsyncStorage.multiSet([
-        ["cloudUserId", userId],
-        ["lastSyncedAt", JSON.stringify(syncedAt)],
-        ["condition", JSON.stringify(payload.condition)],
-        ["profile", JSON.stringify(payload.profile)],
-        ["glucoseReadings", JSON.stringify(payload.glucoseReadings)],
-        ["bpReadings", JSON.stringify(payload.bpReadings)],
-        ["medications", JSON.stringify(payload.medications)],
-      ]);
-      return { ok: true, message: "Data restored from cloud" };
+      const pairs: [string, string][] = [["lastSyncedAt", JSON.stringify(now)]];
+      if (profileRes?.condition) pairs.push(["condition", JSON.stringify(profileRes.condition)]);
+      if (glucose.length) pairs.push(["glucoseReadings", JSON.stringify(glucose)]);
+      if (bp.length) pairs.push(["bpReadings", JSON.stringify(bp)]);
+      if (meds.length) pairs.push(["medications", JSON.stringify(meds)]);
+      await AsyncStorage.multiSet(pairs);
+      return { ok: true, message: "Data restored from Supabase" };
     } catch {
       setState((p) => ({ ...p, isSyncing: false }));
       return { ok: false, message: "Restore failed — check connection" };
@@ -745,8 +802,21 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const logout = useCallback(async () => {
-    await AsyncStorage.multiRemove(["isAuthenticated", "isOnboarded", "condition"]);
-    setState((p) => ({ ...p, isAuthenticated: false, isOnboarded: false, condition: null }));
+    await supabase.auth.signOut().catch(() => {});
+    await AsyncStorage.multiRemove([
+      "isAuthenticated", "isOnboarded", "condition", "cloudUserId",
+      "syncEnabled", "lastSyncedAt", "authMode",
+    ]);
+    setState((p) => ({
+      ...p,
+      isAuthenticated: false,
+      isOnboarded: false,
+      condition: null,
+      cloudUserId: null,
+      syncEnabled: false,
+      lastSyncedAt: null,
+      authMode: "local",
+    }));
   }, []);
 
   const resetSetup = useCallback(async () => {
@@ -835,7 +905,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       addBPReading, getLatestBP, getBPTrend, getBPRiskLevel, getBPAlertLevel,
       addSymptomEntry,
       addAlert, markAlertRead, clearAlerts,
-      addMedication, toggleMedicationTaken, getMedicationAdherence,
+      addMedication, removeMedication, toggleMedicationTaken, getMedicationAdherence,
       getPrimaryRiskLevel, getConditionConfig: getConditionConfigMemo,
       logout, resetSetup,
       setApiMode, setApiKey, completeTour, resetTour, setUserRole,

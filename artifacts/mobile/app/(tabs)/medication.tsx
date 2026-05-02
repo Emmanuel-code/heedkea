@@ -2,6 +2,7 @@ import { Ionicons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
 import React, { useState } from "react";
 import {
+  Alert,
   Modal,
   Platform,
   ScrollView,
@@ -19,7 +20,7 @@ import { useColors } from "@/hooks/useColors";
 export default function MedicationScreen() {
   const colors = useColors();
   const insets = useSafeAreaInsets();
-  const { medications, toggleMedicationTaken, getMedicationAdherence, addMedication } = useApp();
+  const { medications, toggleMedicationTaken, getMedicationAdherence, addMedication, removeMedication } = useApp();
   const [showAddModal, setShowAddModal] = useState(false);
   const [newMedName, setNewMedName] = useState("");
   const [newMedDosage, setNewMedDosage] = useState("");
@@ -114,6 +115,24 @@ export default function MedicationScreen() {
                       <Text style={[styles.completedText, { color: colors.success }]}>Done</Text>
                     </View>
                   )}
+                  <TouchableOpacity
+                    onPress={() => {
+                      Alert.alert("Remove Medication", `Remove ${med.name}?`, [
+                        { text: "Cancel", style: "cancel" },
+                        {
+                          text: "Remove", style: "destructive",
+                          onPress: () => {
+                            removeMedication(med.id);
+                            Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+                          },
+                        },
+                      ]);
+                    }}
+                    style={{ padding: 6 }}
+                    hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                  >
+                    <Ionicons name="trash-outline" size={18} color={colors.destructive} />
+                  </TouchableOpacity>
                 </View>
 
                 <View style={styles.doseList}>

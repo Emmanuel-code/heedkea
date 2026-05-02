@@ -1,7 +1,6 @@
 import { Ionicons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
 import { LinearGradient } from "expo-linear-gradient";
-import { router } from "expo-router";
 import React, { useRef, useState } from "react";
 import {
   ActivityIndicator,
@@ -19,6 +18,7 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useColors } from "@/hooks/useColors";
 import { useApp, AuthMode } from "@/context/AppContext";
+import { supabase } from "@/lib/supabase";
 
 type Step = "choose" | "pin_setup" | "pin_confirm" | "phone" | "otp" | "success";
 
@@ -80,8 +80,7 @@ export default function AuthScreen() {
     if (confirmVal !== pin) {
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
       setError("PINs don't match. Try again.");
-      setPinState("");
-      setPinConfirm("");
+      setPinState(""); setPinConfirm("");
       setStep("pin_setup");
       return;
     }
@@ -100,7 +99,7 @@ export default function AuthScreen() {
     setTimeout(() => setAuthenticated(true), 1000);
   };
 
-  /* ─── OTP flow ─── */
+  /* ─── Phone / OTP flow via Supabase ─── */
   const handlePhoneChange = (text: string) => {
     const digits = text.replace(/\D/g, "");
     if (digits.length <= 10) { setPhone(formatPhone(text)); setError(""); }
@@ -114,19 +113,27 @@ export default function AuthScreen() {
       return;
     }
     setIsLoading(true);
+    setError("");
     try {
-      const domain = process.env.EXPO_PUBLIC_DOMAIN ?? "";
-      const baseUrl = domain ? `https://${domain}` : "";
-      await fetch(`${baseUrl}/api/auth/otp/request`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ phone: digits }),
-      });
-    } catch {}
+      const intlPhone = `+1${digits}`;
+      const { error: authError } = await supabase.auth.signInWithOtp({ phone: intlPhone });
+      if (authError) {
+        // Supabase phone auth requires carrier config — fall back gracefully
+        if (authError.message.includes("not enabled") || authError.message.includes("provider")) {
+          setError("SMS auth not enabled in your Supabase project — enable Phone provider in Authentication → Providers.");
+        } else {
+          setError(authError.message);
+        }
+        setIsLoading(false);
+        return;
+      }
+      setPhoneNumber(digits);
+      setStep("otp");
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+    } catch (e: any) {
+      setError("Failed to send code. Check your connection.");
+    }
     setIsLoading(false);
-    setPhoneNumber(digits);
-    setStep("otp");
-    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
   };
 
   const handleOTPChange = (text: string, index: number) => {
@@ -136,7 +143,7 @@ export default function AuthScreen() {
     setOtp(newOtp);
     setError("");
     if (digit && index < 5) otpRefs.current[index + 1]?.focus();
-    if (newOtp.every((d) => d !== "") && newOtp.join("").length === 6) {
+    if (newOtp.every((d) => d !== "")) {
       Keyboard.dismiss();
       setTimeout(() => verifyOTP(newOtp.join("")), 300);
     }
@@ -148,32 +155,35 @@ export default function AuthScreen() {
 
   const verifyOTP = async (code: string) => {
     setIsLoading(true);
+    setError("");
     try {
       const digits = phone.replace(/\D/g, "");
-      const domain = process.env.EXPO_PUBLIC_DOMAIN ?? "";
-      const baseUrl = domain ? `https://${domain}` : "";
-      const resp = await fetch(`${baseUrl}/api/auth/otp/verify`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ phone: digits, otp: code }),
+      const intlPhone = `+1${digits}`;
+      const { data, error: verifyError } = await supabase.auth.verifyOtp({
+        phone: intlPhone,
+        token: code,
+        type: "sms",
       });
-      const data = await resp.json() as { ok: boolean; userId?: string };
-      if (data.ok && data.userId) {
-        setCloudUserId(data.userId);
+      if (verifyError) {
+        setError("Invalid code. Please try again.");
+        setOtp(["", "", "", "", "", ""]);
+        otpRefs.current[0]?.focus();
+        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
+        setIsLoading(false);
+        return;
+      }
+      if (data.user?.id) {
+        setCloudUserId(data.user.id);
         setSyncEnabled(true);
       }
-    } catch {}
-    setIsLoading(false);
-    if (code.length === 6) {
       setStep("success");
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       setTimeout(() => setAuthenticated(true), 1200);
-    } else {
-      setError("Invalid code. Try any 6 digits for demo.");
-      setOtp(["", "", "", "", "", ""]);
-      otpRefs.current[0]?.focus();
+    } catch {
+      setError("Verification failed. Check your connection.");
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
     }
+    setIsLoading(false);
   };
 
   return (
@@ -194,7 +204,7 @@ export default function AuthScreen() {
               <Text style={[styles.tagline, { color: colors.mutedForeground }]}>Predict. Prevent. Protect.</Text>
             </View>
 
-            {/* ── Step: Choose mode ── */}
+            {/* ── Choose mode ── */}
             {step === "choose" && (
               <View style={styles.formArea}>
                 <Text style={[styles.stepTitle, { color: colors.foreground }]}>How do you want to use PulseGuard?</Text>
@@ -204,8 +214,7 @@ export default function AuthScreen() {
 
                 <TouchableOpacity
                   style={[styles.modeCard, { backgroundColor: colors.card, borderColor: colors.primary, borderWidth: 2 }]}
-                  onPress={() => chooseMode("local")}
-                  activeOpacity={0.85}
+                  onPress={() => chooseMode("local")} activeOpacity={0.85}
                 >
                   <LinearGradient colors={[colors.primary + "15", "transparent"]} style={styles.modeGrad}>
                     <View style={[styles.modeIcon, { backgroundColor: colors.primary + "20" }]}>
@@ -230,8 +239,7 @@ export default function AuthScreen() {
 
                 <TouchableOpacity
                   style={[styles.modeCard, { backgroundColor: colors.card, borderColor: colors.accent, borderWidth: 2 }]}
-                  onPress={() => chooseMode("account")}
-                  activeOpacity={0.85}
+                  onPress={() => chooseMode("account")} activeOpacity={0.85}
                 >
                   <LinearGradient colors={[colors.accent + "15", "transparent"]} style={styles.modeGrad}>
                     <View style={[styles.modeIcon, { backgroundColor: colors.accent + "20" }]}>
@@ -255,12 +263,12 @@ export default function AuthScreen() {
                 </TouchableOpacity>
 
                 <Text style={[styles.privacyNote, { color: colors.mutedForeground }]}>
-                  🔒 Either way, your data is never sold or shared with advertisers.
+                  🔒 Your data is never sold or shared with advertisers.
                 </Text>
               </View>
             )}
 
-            {/* ── Step: PIN setup ── */}
+            {/* ── PIN setup ── */}
             {(step === "pin_setup" || step === "pin_confirm") && (
               <View style={styles.formArea}>
                 <TouchableOpacity onPress={() => { setStep("choose"); setPinState(""); setPinConfirm(""); setError(""); }} style={styles.backBtn}>
@@ -275,27 +283,18 @@ export default function AuthScreen() {
                     ? "This 6-digit PIN locks your health data when you leave the app."
                     : "Enter the same PIN again to confirm."}
                 </Text>
-
-                {/* PIN dots */}
                 <View style={styles.pinDots}>
                   {Array.from({ length: 6 }).map((_, i) => {
                     const cur = step === "pin_confirm" ? pinConfirm : pin;
-                    const filled = i < cur.length;
                     return (
-                      <View
-                        key={i}
-                        style={[
-                          styles.pinDot,
-                          { backgroundColor: filled ? colors.primary : "transparent", borderColor: filled ? colors.primary : colors.border },
-                        ]}
-                      />
+                      <View key={i} style={[styles.pinDot, {
+                        backgroundColor: i < cur.length ? colors.primary : "transparent",
+                        borderColor: i < cur.length ? colors.primary : colors.border,
+                      }]} />
                     );
                   })}
                 </View>
-
                 {error ? <Text style={[styles.errorText, { color: colors.destructive }]}>{error}</Text> : null}
-
-                {/* Number pad */}
                 <View style={styles.numPad}>
                   {["1","2","3","4","5","6","7","8","9","","0","⌫"].map((k) => {
                     const isConfirm = step === "pin_confirm";
@@ -316,16 +315,15 @@ export default function AuthScreen() {
                     );
                   })}
                 </View>
-
                 {step === "pin_setup" && (
                   <TouchableOpacity onPress={skipPin} style={styles.skipBtn}>
-                    <Text style={[styles.skipText, { color: colors.mutedForeground }]}>Skip PIN — use biometrics or no lock</Text>
+                    <Text style={[styles.skipText, { color: colors.mutedForeground }]}>Skip — use biometrics or no lock</Text>
                   </TouchableOpacity>
                 )}
               </View>
             )}
 
-            {/* ── Step: Phone ── */}
+            {/* ── Phone entry ── */}
             {step === "phone" && (
               <View style={styles.formArea}>
                 <TouchableOpacity onPress={() => setStep("choose")} style={styles.backBtn}>
@@ -334,10 +332,10 @@ export default function AuthScreen() {
                 </TouchableOpacity>
                 <Text style={[styles.stepTitle, { color: colors.foreground }]}>Enter your phone</Text>
                 <Text style={[styles.stepSubtitle, { color: colors.mutedForeground }]}>
-                  We'll send a verification code. No spam — ever.
+                  We'll send a one-time verification code via SMS.
                 </Text>
                 <View style={[styles.inputWrapper, { borderColor: error ? colors.destructive : colors.border, backgroundColor: colors.card }]}>
-                  <Text style={[styles.flagEmoji]}>+1</Text>
+                  <Text style={[styles.countryCode, { color: colors.mutedForeground }]}>+1</Text>
                   <TextInput
                     style={[styles.phoneInput, { color: colors.foreground }]}
                     placeholder="(555) 000-0000"
@@ -350,22 +348,26 @@ export default function AuthScreen() {
                   />
                 </View>
                 {error ? <Text style={[styles.errorText, { color: colors.destructive }]}>{error}</Text> : null}
-                <TouchableOpacity style={[styles.primaryBtn, { backgroundColor: colors.primary }]} onPress={sendOTP} disabled={isLoading} activeOpacity={0.85}>
-                  {isLoading ? <ActivityIndicator color="#fff" /> : (
-                    <><Text style={styles.primaryBtnText}>Send Code</Text><Ionicons name="arrow-forward" size={20} color="#fff" /></>
-                  )}
+                <TouchableOpacity
+                  style={[styles.primaryBtn, { backgroundColor: colors.primary, opacity: isLoading ? 0.7 : 1 }]}
+                  onPress={sendOTP} disabled={isLoading} activeOpacity={0.85}
+                >
+                  {isLoading
+                    ? <ActivityIndicator color="#fff" />
+                    : <><Text style={styles.primaryBtnText}>Send Code</Text><Ionicons name="arrow-forward" size={20} color="#fff" /></>
+                  }
                 </TouchableOpacity>
               </View>
             )}
 
-            {/* ── Step: OTP ── */}
+            {/* ── OTP entry ── */}
             {step === "otp" && (
               <View style={styles.formArea}>
                 <TouchableOpacity onPress={() => { setStep("phone"); setOtp(["", "", "", "", "", ""]); }} style={styles.backBtn}>
                   <Ionicons name="arrow-back" size={20} color={colors.primary} />
                   <Text style={[styles.backText, { color: colors.primary }]}>Back</Text>
                 </TouchableOpacity>
-                <Text style={[styles.stepTitle, { color: colors.foreground }]}>Verify your number</Text>
+                <Text style={[styles.stepTitle, { color: colors.foreground }]}>Check your messages</Text>
                 <Text style={[styles.stepSubtitle, { color: colors.mutedForeground }]}>
                   Enter the 6-digit code sent to {phone}
                 </Text>
@@ -374,7 +376,11 @@ export default function AuthScreen() {
                     <TextInput
                       key={i}
                       ref={(r) => { otpRefs.current[i] = r; }}
-                      style={[styles.otpBox, { backgroundColor: colors.card, borderColor: digit ? colors.primary : colors.border, color: colors.foreground }]}
+                      style={[styles.otpBox, {
+                        backgroundColor: colors.card,
+                        borderColor: digit ? colors.primary : colors.border,
+                        color: colors.foreground,
+                      }]}
                       value={digit}
                       onChangeText={(t) => handleOTPChange(t, i)}
                       onKeyPress={({ nativeEvent }) => handleOTPKeyPress(nativeEvent.key, i)}
@@ -392,10 +398,9 @@ export default function AuthScreen() {
                     <Text style={[styles.loadingText, { color: colors.mutedForeground }]}>Verifying...</Text>
                   </View>
                 )}
-                <TouchableOpacity onPress={sendOTP} style={styles.resendBtn}>
+                <TouchableOpacity onPress={sendOTP} style={styles.resendBtn} disabled={isLoading}>
                   <Text style={[styles.resendText, { color: colors.primary }]}>Resend code</Text>
                 </TouchableOpacity>
-                <Text style={[styles.demoHint, { color: colors.mutedForeground }]}>Demo: any 6 digits work</Text>
               </View>
             )}
 
@@ -411,7 +416,7 @@ export default function AuthScreen() {
                 <Text style={[styles.successSub, { color: colors.mutedForeground }]}>
                   {chosenMode === "local"
                     ? "Your data stays private on this device."
-                    : "Cloud sync is enabled. Setting up your profile..."}
+                    : "Cloud sync is enabled. Your data is backed up securely."}
                 </Text>
               </View>
             )}
@@ -434,7 +439,6 @@ const styles = StyleSheet.create({
   formArea: { gap: 20 },
   stepTitle: { fontSize: 24, fontFamily: "Inter_700Bold" },
   stepSubtitle: { fontSize: 14, fontFamily: "Inter_400Regular", lineHeight: 21, marginTop: -8 },
-
   modeCard: { borderRadius: 20, overflow: "hidden" },
   modeGrad: { flexDirection: "row", gap: 14, padding: 18 },
   modeIcon: { width: 52, height: 52, borderRadius: 26, alignItems: "center", justifyContent: "center" },
@@ -444,24 +448,18 @@ const styles = StyleSheet.create({
   modeBulletRow: { flexDirection: "row", alignItems: "center", gap: 6 },
   modeBulletText: { fontSize: 12, fontFamily: "Inter_400Regular" },
   privacyNote: { fontSize: 12, fontFamily: "Inter_400Regular", textAlign: "center" },
-
   pinDots: { flexDirection: "row", justifyContent: "center", gap: 14, marginVertical: 8 },
   pinDot: { width: 18, height: 18, borderRadius: 9, borderWidth: 2 },
   numPad: { flexDirection: "row", flexWrap: "wrap", gap: 12, justifyContent: "center", marginTop: 8 },
-  numKey: {
-    width: 80, height: 72, borderRadius: 16, borderWidth: 1,
-    alignItems: "center", justifyContent: "center",
-  },
+  numKey: { width: 80, height: 72, borderRadius: 16, borderWidth: 1, alignItems: "center", justifyContent: "center" },
   numKeyText: { fontSize: 24, fontFamily: "Inter_600SemiBold" },
   skipBtn: { alignItems: "center", paddingTop: 4 },
   skipText: { fontSize: 13, fontFamily: "Inter_400Regular" },
-
   inputWrapper: { flexDirection: "row", alignItems: "center", borderWidth: 1.5, borderRadius: 14, paddingHorizontal: 16, paddingVertical: 14, gap: 12 },
-  flagEmoji: { fontSize: 16, fontFamily: "Inter_600SemiBold", color: "#64748B" },
+  countryCode: { fontSize: 16, fontFamily: "Inter_600SemiBold" },
   phoneInput: { flex: 1, fontSize: 18, fontFamily: "Inter_500Medium" },
   otpContainer: { flexDirection: "row", gap: 10, justifyContent: "center" },
   otpBox: { width: 48, height: 56, borderWidth: 1.5, borderRadius: 12, fontSize: 22, fontFamily: "Inter_700Bold" },
-
   errorText: { fontSize: 13, fontFamily: "Inter_400Regular" },
   primaryBtn: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 10, paddingVertical: 18, borderRadius: 14 },
   primaryBtnText: { color: "#fff", fontSize: 17, fontFamily: "Inter_600SemiBold" },
@@ -471,7 +469,6 @@ const styles = StyleSheet.create({
   loadingText: { fontSize: 14, fontFamily: "Inter_400Regular" },
   resendBtn: { alignItems: "center", paddingVertical: 4 },
   resendText: { fontSize: 14, fontFamily: "Inter_500Medium" },
-  demoHint: { textAlign: "center", fontSize: 12, fontFamily: "Inter_400Regular" },
   successArea: { alignItems: "center", gap: 20 },
   successCircle: { width: 100, height: 100, borderRadius: 50, alignItems: "center", justifyContent: "center" },
   successText: { fontSize: 28, fontFamily: "Inter_700Bold" },
