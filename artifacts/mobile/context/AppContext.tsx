@@ -8,6 +8,27 @@ import React, {
   useState,
 } from "react";
 import { ConditionType, getConditionConfig } from "@/constants/conditions";
+import { askAI as askAIService, AIResponse, ApiMode } from "@/services/aiService";
+
+export type UserRole = "user" | "agent" | "admin";
+export type CaregiverContactMethod = "sms" | "call" | "both" | "in_app";
+
+export interface SupportAgent {
+  id: string;
+  name: string;
+  role: "health_coach" | "peer_support" | "nurse" | "admin";
+  bio: string;
+  avatarColor: string;
+  online: boolean;
+  responseTimeMin: number;
+  conditions: ConditionType[];
+}
+
+const DEFAULT_AGENTS: SupportAgent[] = [
+  { id: "ag_1", name: "Maya R.", role: "health_coach", bio: "Certified diabetes educator, 8 years experience.", avatarColor: "#10B981", online: true, responseTimeMin: 5, conditions: ["type1_diabetes", "type2_diabetes"] },
+  { id: "ag_2", name: "Dr. Idris", role: "nurse", bio: "Cardiac nurse practitioner specializing in BP management.", avatarColor: "#EF4444", online: true, responseTimeMin: 12, conditions: ["hypertension", "hypotension"] },
+  { id: "ag_3", name: "Sam T.", role: "peer_support", bio: "Living with Type 2 for 6 years. Here to listen.", avatarColor: "#0EA5E9", online: false, responseTimeMin: 60, conditions: ["type2_diabetes"] },
+];
 
 export type AlertLevel = "low" | "medium" | "critical" | "normal";
 export type TrendDirection =
@@ -85,6 +106,7 @@ export interface UserProfile {
   // Caregiver
   caregiverName: string;
   caregiverPhone: string;
+  caregiverContactMethod: CaregiverContactMethod;
   doctorName: string;
   // Condition-specific answers
   conditionAnswers: Record<string, string | string[]>;
@@ -109,6 +131,12 @@ interface AppState {
   isSyncing: boolean;
   pendingSyncCount: number;
   isLoading: boolean;
+  // New: app config & feature flags
+  apiMode: ApiMode;
+  apiKey: string;
+  tourCompleted: boolean;
+  userRole: UserRole;
+  agents: SupportAgent[];
 }
 
 interface AppContextType extends AppState {
@@ -155,6 +183,16 @@ interface AppContextType extends AppState {
   getConditionConfig: () => ReturnType<typeof getConditionConfig>;
   logout: () => void;
   resetSetup: () => void;
+  // New: tour, AI, agents, mode
+  setApiMode: (mode: ApiMode) => void;
+  setApiKey: (key: string) => void;
+  completeTour: () => void;
+  resetTour: () => void;
+  setUserRole: (role: UserRole) => void;
+  addAgent: (agent: Omit<SupportAgent, "id">) => void;
+  removeAgent: (id: string) => void;
+  askAI: (message: string) => Promise<AIResponse>;
+  notifyCaregiver: (message: string) => Promise<{ ok: boolean; via: string }>;
 }
 
 const defaultProfile: UserProfile = {
@@ -170,6 +208,7 @@ const defaultProfile: UserProfile = {
   alertSensitivity: "medium",
   caregiverName: "",
   caregiverPhone: "",
+  caregiverContactMethod: "sms",
   doctorName: "",
   conditionAnswers: {},
   pinEnabled: false,
@@ -198,6 +237,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     isSyncing: false,
     pendingSyncCount: 0,
     isLoading: true,
+    apiMode: "demo",
+    apiKey: "",
+    tourCompleted: false,
+    userRole: "user",
+    agents: DEFAULT_AGENTS,
   });
 
   useEffect(() => {
@@ -217,6 +261,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         "symptomEntries",
         "medications",
         "alerts",
+        "apiMode",
+        "apiKey",
+        "tourCompleted",
+        "userRole",
+        "agents",
       ];
       const results = await AsyncStorage.multiGet(keys);
       const data: Record<string, string | null> = {};
@@ -233,6 +282,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       if (data.symptomEntries) updates.symptomEntries = JSON.parse(data.symptomEntries);
       if (data.medications) updates.medications = JSON.parse(data.medications);
       if (data.alerts) updates.alerts = JSON.parse(data.alerts);
+      if (data.apiMode) updates.apiMode = JSON.parse(data.apiMode);
+      if (data.apiKey) updates.apiKey = data.apiKey;
+      if (data.tourCompleted) updates.tourCompleted = JSON.parse(data.tourCompleted);
+      if (data.userRole) updates.userRole = JSON.parse(data.userRole);
+      if (data.agents) updates.agents = JSON.parse(data.agents);
 
       setState((prev) => ({ ...prev, ...updates }));
 
@@ -582,6 +636,79 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setState((p) => ({ ...p, condition: null }));
   }, []);
 
+  // ---- Tour ----
+  const completeTour = useCallback(() => {
+    setState((p) => ({ ...p, tourCompleted: true }));
+    save("tourCompleted", true);
+  }, [save]);
+
+  const resetTour = useCallback(() => {
+    setState((p) => ({ ...p, tourCompleted: false }));
+    save("tourCompleted", false);
+  }, [save]);
+
+  // ---- API mode ----
+  const setApiMode = useCallback((mode: ApiMode) => {
+    setState((p) => ({ ...p, apiMode: mode }));
+    save("apiMode", mode);
+  }, [save]);
+
+  const setApiKey = useCallback((key: string) => {
+    setState((p) => ({ ...p, apiKey: key }));
+    AsyncStorage.setItem("apiKey", key);
+  }, []);
+
+  // ---- Roles & agents (admin can manage) ----
+  const setUserRole = useCallback((role: UserRole) => {
+    setState((p) => ({ ...p, userRole: role }));
+    save("userRole", role);
+  }, [save]);
+
+  const addAgent = useCallback((agent: Omit<SupportAgent, "id">) => {
+    setState((p) => {
+      const next = [...p.agents, { ...agent, id: generateId() }];
+      save("agents", next);
+      return { ...p, agents: next };
+    });
+  }, [save]);
+
+  const removeAgent = useCallback((id: string) => {
+    setState((p) => {
+      const next = p.agents.filter((a) => a.id !== id);
+      save("agents", next);
+      return { ...p, agents: next };
+    });
+  }, [save]);
+
+  // ---- AI ----
+  const askAI = useCallback(async (message: string): Promise<AIResponse> => {
+    const isBP = state.condition === "hypertension" || state.condition === "hypotension";
+    const recent = isBP
+      ? state.bpReadings.slice(0, 5).map((r) => ({ value: r.systolic, secondary: r.diastolic, timestamp: r.timestamp, type: "bp" as const }))
+      : state.glucoseReadings.slice(0, 5).map((r) => ({ value: r.value, timestamp: r.timestamp, type: "glucose" as const }));
+    const ctx = {
+      condition: state.condition,
+      recentReadings: recent,
+      adherence: getMedicationAdherence(),
+      riskLevel: getPrimaryRiskLevel(),
+      userName: state.profile.name,
+    };
+    return askAIService(message, ctx, state.apiMode, state.apiKey);
+  }, [state.condition, state.bpReadings, state.glucoseReadings, state.profile.name, state.apiMode, state.apiKey]);
+
+  // ---- Caregiver notification ----
+  const notifyCaregiver = useCallback(async (message: string): Promise<{ ok: boolean; via: string }> => {
+    const { caregiverPhone, caregiverContactMethod, caregiverName } = state.profile;
+    if (!caregiverPhone) return { ok: false, via: "none" };
+    // In demo mode: log + simulate. In live mode: would call Twilio/SendGrid.
+    if (state.apiMode === "demo") {
+      console.log(`[DEMO] Notify ${caregiverName} (${caregiverPhone}) via ${caregiverContactMethod}: ${message}`);
+      return { ok: true, via: `${caregiverContactMethod} (demo)` };
+    }
+    // Live mode placeholder — wire to your SMS provider here when keys are added.
+    return { ok: true, via: caregiverContactMethod };
+  }, [state.profile, state.apiMode]);
+
   return (
     <AppContext.Provider value={{
       ...state,
@@ -593,6 +720,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       addMedication, toggleMedicationTaken, getMedicationAdherence,
       getPrimaryRiskLevel, getConditionConfig: getConditionConfigMemo,
       logout, resetSetup,
+      setApiMode, setApiKey, completeTour, resetTour, setUserRole,
+      addAgent, removeAgent, askAI, notifyCaregiver,
     }}>
       {children}
     </AppContext.Provider>

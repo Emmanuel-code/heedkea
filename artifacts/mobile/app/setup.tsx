@@ -55,12 +55,33 @@ const PERSONAL_QUESTIONS: SetupQuestion[] = [
     placeholder: "170",
   },
   {
+    id: "caregiver_name",
+    question: "Who should we contact in an emergency?",
+    subtitle: "A trusted person we can notify on your behalf",
+    type: "text_input",
+    key: "caregiverName",
+    placeholder: "Their name (optional)",
+  },
+  {
     id: "caregiver_phone",
-    question: "Emergency contact number",
-    subtitle: "Critical alerts will be sent via SMS. Optional but recommended.",
+    question: "Their phone number",
+    subtitle: "Critical alerts will reach them. Optional but recommended.",
     type: "text_input",
     key: "caregiverPhone",
     placeholder: "+1 555 000 0000",
+  },
+  {
+    id: "caregiver_method",
+    question: "How should we contact them?",
+    subtitle: "Choose what feels right for your loved one",
+    type: "single_choice",
+    key: "caregiverContactMethod",
+    options: [
+      { value: "sms", label: "Text message (SMS)", subtitle: "Most reliable for quick alerts", icon: "chatbox" },
+      { value: "call", label: "Phone call", subtitle: "Auto-dial for critical alerts", icon: "call" },
+      { value: "both", label: "Both — text & call", subtitle: "Maximum coverage", icon: "alert-circle" },
+      { value: "in_app", label: "In-app only", subtitle: "Don't notify externally", icon: "phone-portrait" },
+    ],
   },
 ];
 
@@ -189,6 +210,7 @@ export default function SetupScreen() {
     if (finalAnswers.weight) u.weight = parseInt(finalAnswers.weight as string);
     if (finalAnswers.caregiverPhone) u.caregiverPhone = finalAnswers.caregiverPhone as string;
     if (finalAnswers.caregiverName) u.caregiverName = finalAnswers.caregiverName as string;
+    if (finalAnswers.caregiverContactMethod) u.caregiverContactMethod = finalAnswers.caregiverContactMethod as string;
     if (finalAnswers.diagnosisYear) u.diagnosisYear = parseInt(finalAnswers.diagnosisYear as string);
     if (finalAnswers.bpTarget === "130_80") { u.bpSystolicTarget = 130; u.bpDiastolicTarget = 80; }
     else if (finalAnswers.bpTarget === "140_90") { u.bpSystolicTarget = 140; u.bpDiastolicTarget = 90; }

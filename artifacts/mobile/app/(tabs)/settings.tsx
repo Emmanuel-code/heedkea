@@ -1,8 +1,10 @@
 import { Ionicons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
+import { router } from "expo-router";
 import React, { useState } from "react";
 import {
   Alert,
+  Modal,
   Platform,
   ScrollView,
   StyleSheet,
@@ -14,7 +16,7 @@ import {
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { GradientCard } from "@/components/GradientCard";
-import { useApp } from "@/context/AppContext";
+import { useApp, CaregiverContactMethod } from "@/context/AppContext";
 import { useColors } from "@/hooks/useColors";
 
 interface SettingRowProps {
@@ -60,10 +62,23 @@ function SettingRow({ label, value, onPress, rightElement, icon, iconColor, dang
 export default function SettingsScreen() {
   const colors = useColors();
   const insets = useSafeAreaInsets();
-  const { profile, updateProfile, logout, phoneNumber, condition, resetSetup, getConditionConfig } = useApp();
+  const {
+    profile, updateProfile, logout, phoneNumber, condition, resetSetup, getConditionConfig,
+    apiMode, apiKey, setApiMode, setApiKey, resetTour, userRole, setUserRole, agents,
+  } = useApp();
   const condConfig = getConditionConfig();
   const [editingName, setEditingName] = useState(false);
   const [tempName, setTempName] = useState(profile.name);
+  const [showApiKey, setShowApiKey] = useState(false);
+  const [tempApiKey, setTempApiKey] = useState(apiKey);
+  const [showContactPicker, setShowContactPicker] = useState(false);
+
+  const contactMethodLabel: Record<CaregiverContactMethod, string> = {
+    sms: "Text message",
+    call: "Phone call",
+    both: "Text & call",
+    in_app: "In-app only",
+  };
 
   const topPad = Platform.OS === "web" ? 67 : 0;
 
@@ -174,10 +189,56 @@ export default function SettingsScreen() {
           iconColor: colors.success,
         },
         {
+          label: "Contact Method",
+          value: contactMethodLabel[profile.caregiverContactMethod] ?? "Text message",
+          icon: "send",
+          iconColor: colors.primary,
+          onPress: () => {
+            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+            setShowContactPicker(true);
+          },
+        },
+        {
           label: "Doctor",
           value: profile.doctorName || "Not set",
           icon: "medical",
           iconColor: colors.accent,
+        },
+      ],
+    },
+    {
+      title: "Learn & Support",
+      items: [
+        {
+          label: "Treatment Guide",
+          value: `Meds, diet, exercise for ${condConfig.label}`,
+          icon: "library",
+          iconColor: condConfig.accentColor,
+          onPress: () => {
+            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+            router.push("/learn");
+          },
+        },
+        {
+          label: "Talk to a Coach",
+          value: `${agents.filter((a) => a.online).length} online now`,
+          icon: "chatbubbles",
+          iconColor: "#10B981",
+          onPress: () => {
+            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+            router.push("/live-chat");
+          },
+        },
+        {
+          label: "Replay App Tour",
+          value: "Take the welcome walkthrough again",
+          icon: "play-circle",
+          iconColor: "#8B5CF6",
+          onPress: () => {
+            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+            resetTour();
+            Alert.alert("Tour reset", "Open the Home tab to take it again.");
+          },
         },
       ],
     },
@@ -215,6 +276,64 @@ export default function SettingsScreen() {
               thumbColor={profile.pinEnabled ? colors.primary : colors.mutedForeground}
             />
           ),
+        },
+      ],
+    },
+    {
+      title: "Developer",
+      items: [
+        {
+          label: "API Mode",
+          value: apiMode === "live" ? "Live (using your key)" : "Demo (built-in responses)",
+          icon: apiMode === "live" ? "cloud" : "construct",
+          iconColor: apiMode === "live" ? "#10B981" : "#F59E0B",
+          rightElement: (
+            <Switch
+              value={apiMode === "live"}
+              onValueChange={(v) => {
+                if (v && !apiKey) {
+                  Alert.alert(
+                    "API Key Required",
+                    "Add an API key first to enable Live mode.",
+                    [{ text: "OK" }]
+                  );
+                  return;
+                }
+                setApiMode(v ? "live" : "demo");
+                Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+              }}
+              trackColor={{ false: colors.muted, true: colors.primary + "80" }}
+              thumbColor={apiMode === "live" ? colors.primary : colors.mutedForeground}
+            />
+          ),
+        },
+        {
+          label: "AI API Key",
+          value: apiKey ? "•••• " + apiKey.slice(-4) : "Not set",
+          icon: "key",
+          iconColor: "#6366F1",
+          onPress: () => {
+            setTempApiKey(apiKey);
+            setShowApiKey(true);
+          },
+        },
+        {
+          label: "Role",
+          value: userRole.charAt(0).toUpperCase() + userRole.slice(1),
+          icon: "shield",
+          iconColor: userRole === "admin" ? "#DC2626" : colors.mutedForeground,
+          onPress: () => {
+            Alert.alert(
+              "Switch Role",
+              "Pick your role in the platform.",
+              [
+                { text: "User", onPress: () => setUserRole("user") },
+                { text: "Agent", onPress: () => setUserRole("agent") },
+                { text: "Admin", onPress: () => setUserRole("admin") },
+                { text: "Cancel", style: "cancel" },
+              ]
+            );
+          },
         },
       ],
     },
@@ -321,6 +440,86 @@ export default function SettingsScreen() {
           PulseGuard v1.0.0 · "We don't just track — we help you stay ahead."
         </Text>
       </ScrollView>
+
+      {/* API Key modal */}
+      <Modal visible={showApiKey} transparent animationType="slide" presentationStyle="overFullScreen">
+        <View style={styles.modalOverlay}>
+          <View style={[styles.modalCard, { backgroundColor: colors.card, paddingBottom: insets.bottom + 20 }]}>
+            <Text style={[styles.modalTitle, { color: colors.foreground }]}>AI API Key</Text>
+            <Text style={[styles.modalHint, { color: colors.mutedForeground }]}>
+              Paste your OpenAI or Anthropic key. Stored locally on your device only.
+            </Text>
+            <TextInput
+              value={tempApiKey}
+              onChangeText={setTempApiKey}
+              placeholder="sk-..."
+              placeholderTextColor={colors.mutedForeground}
+              autoCapitalize="none"
+              autoCorrect={false}
+              secureTextEntry
+              style={[styles.modalInput, { backgroundColor: colors.muted, borderColor: colors.border, color: colors.foreground }]}
+            />
+            <View style={styles.modalRow}>
+              <TouchableOpacity
+                style={[styles.modalBtn, { backgroundColor: colors.muted, flex: 1 }]}
+                onPress={() => setShowApiKey(false)}
+              >
+                <Text style={[styles.modalBtnText, { color: colors.foreground }]}>Cancel</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.modalBtn, { backgroundColor: colors.primary, flex: 1 }]}
+                onPress={() => {
+                  setApiKey(tempApiKey.trim());
+                  setShowApiKey(false);
+                  Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+                }}
+              >
+                <Text style={[styles.modalBtnText, { color: "#fff" }]}>Save</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Contact method picker */}
+      <Modal visible={showContactPicker} transparent animationType="slide" presentationStyle="overFullScreen">
+        <View style={styles.modalOverlay}>
+          <View style={[styles.modalCard, { backgroundColor: colors.card, paddingBottom: insets.bottom + 20 }]}>
+            <Text style={[styles.modalTitle, { color: colors.foreground }]}>Contact Method</Text>
+            <Text style={[styles.modalHint, { color: colors.mutedForeground }]}>
+              How should we reach your caregiver in an emergency?
+            </Text>
+            {(["sms", "call", "both", "in_app"] as CaregiverContactMethod[]).map((m) => (
+              <TouchableOpacity
+                key={m}
+                style={[
+                  styles.contactOption,
+                  {
+                    backgroundColor: profile.caregiverContactMethod === m ? colors.primary + "15" : colors.muted,
+                    borderColor: profile.caregiverContactMethod === m ? colors.primary : colors.border,
+                  },
+                ]}
+                onPress={() => {
+                  updateProfile({ caregiverContactMethod: m });
+                  setShowContactPicker(false);
+                  Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                }}
+              >
+                <Text style={[styles.modalBtnText, { color: colors.foreground }]}>{contactMethodLabel[m]}</Text>
+                {profile.caregiverContactMethod === m && (
+                  <Ionicons name="checkmark-circle" size={20} color={colors.primary} />
+                )}
+              </TouchableOpacity>
+            ))}
+            <TouchableOpacity
+              style={[styles.modalBtn, { backgroundColor: colors.muted, marginTop: 8 }]}
+              onPress={() => setShowContactPicker(false)}
+            >
+              <Text style={[styles.modalBtnText, { color: colors.foreground }]}>Close</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
     </View>
   );
 }
@@ -366,4 +565,19 @@ const styles = StyleSheet.create({
   },
   logoutText: { fontSize: 16, fontFamily: "Inter_600SemiBold" },
   version: { fontSize: 12, fontFamily: "Inter_400Regular", textAlign: "center", paddingVertical: 8 },
+  modalOverlay: { flex: 1, justifyContent: "flex-end", backgroundColor: "rgba(0,0,0,0.5)" },
+  modalCard: { borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: 20, gap: 12 },
+  modalTitle: { fontSize: 20, fontFamily: "Inter_700Bold" },
+  modalHint: { fontSize: 13, fontFamily: "Inter_400Regular", lineHeight: 18 },
+  modalInput: {
+    borderRadius: 12, borderWidth: 1, paddingHorizontal: 14, paddingVertical: 12,
+    fontSize: 14, fontFamily: "Inter_400Regular",
+  },
+  modalRow: { flexDirection: "row", gap: 10, marginTop: 4 },
+  modalBtn: { paddingVertical: 14, borderRadius: 12, alignItems: "center" },
+  modalBtnText: { fontSize: 15, fontFamily: "Inter_600SemiBold" },
+  contactOption: {
+    flexDirection: "row", alignItems: "center", justifyContent: "space-between",
+    paddingHorizontal: 16, paddingVertical: 14, borderRadius: 12, borderWidth: 1.5,
+  },
 });
