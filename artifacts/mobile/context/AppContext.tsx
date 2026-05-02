@@ -12,6 +12,7 @@ import { askAI as askAIService, AIResponse, ApiMode } from "@/services/aiService
 
 export type UserRole = "user" | "agent" | "admin";
 export type CaregiverContactMethod = "sms" | "call" | "both" | "in_app";
+export type AuthMode = "local" | "account";
 
 export interface SupportAgent {
   id: string;
@@ -131,12 +132,18 @@ interface AppState {
   isSyncing: boolean;
   pendingSyncCount: number;
   isLoading: boolean;
-  // New: app config & feature flags
   apiMode: ApiMode;
   apiKey: string;
   tourCompleted: boolean;
   userRole: UserRole;
   agents: SupportAgent[];
+  // Auth & security
+  authMode: AuthMode;
+  isLocked: boolean;
+  // Cloud sync
+  cloudUserId: string | null;
+  lastSyncedAt: number | null;
+  syncEnabled: boolean;
 }
 
 interface AppContextType extends AppState {
@@ -183,7 +190,6 @@ interface AppContextType extends AppState {
   getConditionConfig: () => ReturnType<typeof getConditionConfig>;
   logout: () => void;
   resetSetup: () => void;
-  // New: tour, AI, agents, mode
   setApiMode: (mode: ApiMode) => void;
   setApiKey: (key: string) => void;
   completeTour: () => void;
@@ -193,6 +199,16 @@ interface AppContextType extends AppState {
   removeAgent: (id: string) => void;
   askAI: (message: string) => Promise<AIResponse>;
   notifyCaregiver: (message: string) => Promise<{ ok: boolean; via: string }>;
+  // Auth & security
+  setAuthMode: (mode: AuthMode) => void;
+  setPin: (pin: string) => void;
+  lock: () => void;
+  unlock: () => void;
+  // Cloud sync
+  setCloudUserId: (id: string) => void;
+  setSyncEnabled: (enabled: boolean) => void;
+  syncToCloud: () => Promise<{ ok: boolean; message: string }>;
+  restoreFromCloud: (userId: string) => Promise<{ ok: boolean; message: string }>;
 }
 
 const defaultProfile: UserProfile = {
@@ -242,6 +258,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     tourCompleted: false,
     userRole: "user",
     agents: DEFAULT_AGENTS,
+    authMode: "local",
+    isLocked: false,
+    cloudUserId: null,
+    lastSyncedAt: null,
+    syncEnabled: false,
   });
 
   useEffect(() => {
@@ -251,21 +272,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const loadFromStorage = async () => {
     try {
       const keys = [
-        "isOnboarded",
-        "isAuthenticated",
-        "condition",
-        "phoneNumber",
-        "profile",
-        "glucoseReadings",
-        "bpReadings",
-        "symptomEntries",
-        "medications",
-        "alerts",
-        "apiMode",
-        "apiKey",
-        "tourCompleted",
-        "userRole",
-        "agents",
+        "isOnboarded", "isAuthenticated", "condition", "phoneNumber", "profile",
+        "glucoseReadings", "bpReadings", "symptomEntries", "medications", "alerts",
+        "apiMode", "apiKey", "tourCompleted", "userRole", "agents",
+        "authMode", "cloudUserId", "lastSyncedAt", "syncEnabled",
       ];
       const results = await AsyncStorage.multiGet(keys);
       const data: Record<string, string | null> = {};
@@ -287,6 +297,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       if (data.tourCompleted) updates.tourCompleted = JSON.parse(data.tourCompleted);
       if (data.userRole) updates.userRole = JSON.parse(data.userRole);
       if (data.agents) updates.agents = JSON.parse(data.agents);
+      if (data.authMode) updates.authMode = JSON.parse(data.authMode);
+      if (data.cloudUserId) updates.cloudUserId = data.cloudUserId;
+      if (data.lastSyncedAt) updates.lastSyncedAt = JSON.parse(data.lastSyncedAt);
+      if (data.syncEnabled) updates.syncEnabled = JSON.parse(data.syncEnabled);
 
       setState((prev) => ({ ...prev, ...updates }));
 
@@ -626,6 +640,110 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     return getConditionConfig(state.condition ?? "type2_diabetes");
   }, [state.condition]);
 
+  // ---- Auth & security ----
+  const setAuthMode = useCallback((mode: AuthMode) => {
+    setState((p) => ({ ...p, authMode: mode }));
+    save("authMode", mode);
+  }, [save]);
+
+  const setPin = useCallback((pin: string) => {
+    setState((p) => {
+      const newProfile = { ...p.profile, pin, pinEnabled: !!pin };
+      save("profile", newProfile);
+      return { ...p, profile: newProfile };
+    });
+  }, [save]);
+
+  const lock = useCallback(() => {
+    setState((p) => ({ ...p, isLocked: true }));
+  }, []);
+
+  const unlock = useCallback(() => {
+    setState((p) => ({ ...p, isLocked: false }));
+  }, []);
+
+  // ---- Cloud sync ----
+  const setCloudUserId = useCallback((id: string) => {
+    setState((p) => ({ ...p, cloudUserId: id }));
+    AsyncStorage.setItem("cloudUserId", id);
+  }, []);
+
+  const setSyncEnabled = useCallback((enabled: boolean) => {
+    setState((p) => ({ ...p, syncEnabled: enabled }));
+    save("syncEnabled", enabled);
+  }, [save]);
+
+  const syncToCloud = useCallback(async (): Promise<{ ok: boolean; message: string }> => {
+    const userId = state.cloudUserId;
+    if (!userId) return { ok: false, message: "No cloud account linked" };
+    setState((p) => ({ ...p, isSyncing: true }));
+    try {
+      const payload = {
+        condition: state.condition,
+        profile: state.profile,
+        glucoseReadings: state.glucoseReadings,
+        bpReadings: state.bpReadings,
+        medications: state.medications,
+        symptomEntries: state.symptomEntries,
+        alerts: state.alerts,
+      };
+      const domain = process.env.EXPO_PUBLIC_DOMAIN ?? "";
+      const baseUrl = domain ? `https://${domain}` : "";
+      const resp = await fetch(`${baseUrl}/api/sync/push`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ userId, payload }),
+      });
+      if (!resp.ok) throw new Error("Server error");
+      const now = Date.now();
+      setState((p) => ({ ...p, isSyncing: false, lastSyncedAt: now }));
+      save("lastSyncedAt", now);
+      return { ok: true, message: "Data synced successfully" };
+    } catch (e) {
+      setState((p) => ({ ...p, isSyncing: false }));
+      return { ok: false, message: "Sync failed — check connection" };
+    }
+  }, [state, save]);
+
+  const restoreFromCloud = useCallback(async (userId: string): Promise<{ ok: boolean; message: string }> => {
+    setState((p) => ({ ...p, isSyncing: true }));
+    try {
+      const domain = process.env.EXPO_PUBLIC_DOMAIN ?? "";
+      const baseUrl = domain ? `https://${domain}` : "";
+      const resp = await fetch(`${baseUrl}/api/sync/pull`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ userId }),
+      });
+      if (resp.status === 404) { setState((p) => ({ ...p, isSyncing: false })); return { ok: false, message: "No cloud data found" }; }
+      if (!resp.ok) throw new Error("Server error");
+      const { payload, syncedAt } = await resp.json() as { payload: any; syncedAt: number };
+      setState((p) => ({
+        ...p, isSyncing: false, lastSyncedAt: syncedAt, cloudUserId: userId,
+        condition: payload.condition ?? p.condition,
+        profile: { ...defaultProfile, ...p.profile, ...payload.profile },
+        glucoseReadings: payload.glucoseReadings ?? p.glucoseReadings,
+        bpReadings: payload.bpReadings ?? p.bpReadings,
+        medications: payload.medications ?? p.medications,
+        symptomEntries: payload.symptomEntries ?? p.symptomEntries,
+        alerts: payload.alerts ?? p.alerts,
+      }));
+      await AsyncStorage.multiSet([
+        ["cloudUserId", userId],
+        ["lastSyncedAt", JSON.stringify(syncedAt)],
+        ["condition", JSON.stringify(payload.condition)],
+        ["profile", JSON.stringify(payload.profile)],
+        ["glucoseReadings", JSON.stringify(payload.glucoseReadings)],
+        ["bpReadings", JSON.stringify(payload.bpReadings)],
+        ["medications", JSON.stringify(payload.medications)],
+      ]);
+      return { ok: true, message: "Data restored from cloud" };
+    } catch {
+      setState((p) => ({ ...p, isSyncing: false }));
+      return { ok: false, message: "Restore failed — check connection" };
+    }
+  }, []);
+
   const logout = useCallback(async () => {
     await AsyncStorage.multiRemove(["isAuthenticated", "isOnboarded", "condition"]);
     setState((p) => ({ ...p, isAuthenticated: false, isOnboarded: false, condition: null }));
@@ -722,6 +840,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       logout, resetSetup,
       setApiMode, setApiKey, completeTour, resetTour, setUserRole,
       addAgent, removeAgent, askAI, notifyCaregiver,
+      setAuthMode, setPin, lock, unlock,
+      setCloudUserId, setSyncEnabled, syncToCloud, restoreFromCloud,
     }}>
       {children}
     </AppContext.Provider>

@@ -1,8 +1,10 @@
 import { Ionicons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
+import * as LocalAuthentication from "expo-local-authentication";
 import { router } from "expo-router";
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
+  ActivityIndicator,
   Alert,
   Modal,
   Platform,
@@ -65,6 +67,8 @@ export default function SettingsScreen() {
   const {
     profile, updateProfile, logout, phoneNumber, condition, resetSetup, getConditionConfig,
     apiMode, apiKey, setApiMode, setApiKey, resetTour, userRole, setUserRole, agents,
+    authMode, cloudUserId, lastSyncedAt, syncEnabled, isSyncing,
+    setPin, setSyncEnabled, syncToCloud, lock,
   } = useApp();
   const condConfig = getConditionConfig();
   const [editingName, setEditingName] = useState(false);
@@ -72,6 +76,62 @@ export default function SettingsScreen() {
   const [showApiKey, setShowApiKey] = useState(false);
   const [tempApiKey, setTempApiKey] = useState(apiKey);
   const [showContactPicker, setShowContactPicker] = useState(false);
+  const [showPinSetup, setShowPinSetup] = useState(false);
+  const [newPin, setNewPin] = useState("");
+  const [confirmPin, setConfirmPin] = useState("");
+  const [pinStep, setPinStep] = useState<"enter" | "confirm">("enter");
+  const [biometricAvail, setBiometricAvail] = useState(false);
+
+  useEffect(() => {
+    LocalAuthentication.hasHardwareAsync().then((h) =>
+      LocalAuthentication.isEnrolledAsync().then((e) => setBiometricAvail(h && e))
+    );
+  }, []);
+
+  const handlePinDigit = (digit: string) => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    if (pinStep === "enter") {
+      const next = (newPin + digit).slice(0, 6);
+      setNewPin(next);
+      if (next.length === 6) setTimeout(() => setPinStep("confirm"), 200);
+    } else {
+      const next = (confirmPin + digit).slice(0, 6);
+      setConfirmPin(next);
+      if (next.length === 6) {
+        setTimeout(() => {
+          if (next === newPin) {
+            setPin(next);
+            updateProfile({ pinEnabled: true });
+            setShowPinSetup(false);
+            setNewPin(""); setConfirmPin(""); setPinStep("enter");
+            Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+            Alert.alert("PIN Set", "Your new PIN is active.");
+          } else {
+            Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
+            Alert.alert("Mismatch", "PINs don't match. Try again.");
+            setNewPin(""); setConfirmPin(""); setPinStep("enter");
+          }
+        }, 150);
+      }
+    }
+  };
+
+  const handlePinBack = () => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    if (pinStep === "confirm") setConfirmPin((p) => p.slice(0, -1));
+    else setNewPin((p) => p.slice(0, -1));
+  };
+
+  const formatSyncTime = (ts: number | null) => {
+    if (!ts) return "Never";
+    const d = new Date(ts);
+    const now = new Date();
+    const diffM = Math.floor((now.getTime() - ts) / 60000);
+    if (diffM < 1) return "Just now";
+    if (diffM < 60) return `${diffM}m ago`;
+    if (d.toDateString() === now.toDateString()) return `Today ${d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`;
+    return d.toLocaleDateString();
+  };
 
   const contactMethodLabel: Record<CaregiverContactMethod, string> = {
     sms: "Text message",
@@ -243,6 +303,125 @@ export default function SettingsScreen() {
       ],
     },
     {
+      title: "Security & Privacy",
+      items: [
+        {
+          label: "PIN Lock",
+          icon: "lock-closed",
+          iconColor: "#F59E0B",
+          rightElement: (
+            <Switch
+              value={profile.pinEnabled}
+              onValueChange={(v) => {
+                if (v && !profile.pin) {
+                  setShowPinSetup(true);
+                } else {
+                  updateProfile({ pinEnabled: v });
+                  Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                }
+              }}
+              trackColor={{ false: colors.muted, true: colors.primary + "80" }}
+              thumbColor={profile.pinEnabled ? colors.primary : colors.mutedForeground}
+            />
+          ),
+        },
+        ...(profile.pinEnabled ? [{
+          label: "Change PIN",
+          icon: "keypad",
+          iconColor: "#F59E0B",
+          onPress: () => {
+            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+            setNewPin(""); setConfirmPin(""); setPinStep("enter");
+            setShowPinSetup(true);
+          },
+        }] : []),
+        {
+          label: "Face ID / Biometrics",
+          icon: "finger-print",
+          iconColor: "#6366F1",
+          value: biometricAvail ? "Available" : "Not enrolled on device",
+          rightElement: biometricAvail ? (
+            <Switch
+              value={!!profile.pinEnabled}
+              onValueChange={(v) => {
+                updateProfile({ pinEnabled: v });
+                Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+              }}
+              trackColor={{ false: colors.muted, true: colors.primary + "80" }}
+              thumbColor={profile.pinEnabled ? colors.primary : colors.mutedForeground}
+            />
+          ) : undefined,
+        },
+        {
+          label: "Lock Now",
+          icon: "shield-checkmark",
+          iconColor: "#10B981",
+          onPress: () => {
+            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+            lock();
+          },
+        },
+      ],
+    },
+    {
+      title: "Cloud Sync",
+      items: [
+        {
+          label: "Sync Mode",
+          icon: authMode === "account" ? "cloud" : "phone-portrait",
+          iconColor: authMode === "account" ? "#6366F1" : colors.primary,
+          value: authMode === "account" ? "Account (cloud)" : "Local only",
+        },
+        ...(authMode === "account" ? [
+          {
+            label: "Sync Status",
+            icon: "sync",
+            iconColor: colors.success,
+            value: cloudUserId ? `Last synced ${formatSyncTime(lastSyncedAt)}` : "Not linked",
+            rightElement: (
+              <Switch
+                value={syncEnabled}
+                onValueChange={(v) => {
+                  setSyncEnabled(v);
+                  Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                }}
+                trackColor={{ false: colors.muted, true: colors.primary + "80" }}
+                thumbColor={syncEnabled ? colors.primary : colors.mutedForeground}
+              />
+            ),
+          },
+          {
+            label: isSyncing ? "Syncing..." : "Sync Now",
+            icon: "cloud-upload",
+            iconColor: "#6366F1",
+            onPress: isSyncing ? undefined : () => {
+              Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+              syncToCloud().then(({ ok, message }) => {
+                Alert.alert(ok ? "Sync Complete" : "Sync Failed", message);
+              });
+            },
+          },
+        ] : [
+          {
+            label: "Enable Cloud Sync",
+            value: "Create account for multi-device access",
+            icon: "cloud-upload",
+            iconColor: "#6366F1",
+            onPress: () => {
+              Alert.alert(
+                "Enable Cloud Sync",
+                "Sign out and create an account to enable cloud sync. Your local data will be preserved.",
+                [
+                  { text: "Cancel", style: "cancel" },
+                  { text: "Set Up Account", onPress: logout },
+                ]
+              );
+            },
+          },
+        ]),
+      ],
+    },
+    {
       title: "Preferences",
       items: [
         {
@@ -258,22 +437,6 @@ export default function SettingsScreen() {
               }}
               trackColor={{ false: colors.muted, true: colors.primary + "80" }}
               thumbColor={profile.notificationsEnabled ? colors.primary : colors.mutedForeground}
-            />
-          ),
-        },
-        {
-          label: "PIN Lock",
-          icon: "lock-closed",
-          iconColor: colors.warning,
-          rightElement: (
-            <Switch
-              value={profile.pinEnabled}
-              onValueChange={(v) => {
-                updateProfile({ pinEnabled: v });
-                Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-              }}
-              trackColor={{ false: colors.muted, true: colors.primary + "80" }}
-              thumbColor={profile.pinEnabled ? colors.primary : colors.mutedForeground}
             />
           ),
         },
@@ -441,6 +604,50 @@ export default function SettingsScreen() {
         </Text>
       </ScrollView>
 
+      {/* PIN Setup Modal */}
+      <Modal visible={showPinSetup} animationType="slide" presentationStyle="pageSheet" onRequestClose={() => setShowPinSetup(false)}>
+        <View style={[styles.modalContainer, { backgroundColor: colors.background }]}>
+          <View style={styles.modalHeader}>
+            <TouchableOpacity onPress={() => { setShowPinSetup(false); setNewPin(""); setConfirmPin(""); setPinStep("enter"); }}>
+              <Ionicons name="close" size={22} color={colors.mutedForeground} />
+            </TouchableOpacity>
+            <Text style={[styles.modalTitle, { color: colors.foreground }]}>
+              {pinStep === "enter" ? "Set New PIN" : "Confirm PIN"}
+            </Text>
+            <View style={{ width: 22 }} />
+          </View>
+          <Text style={[styles.modalSubtitle, { color: colors.mutedForeground }]}>
+            {pinStep === "enter"
+              ? "Enter a 6-digit PIN to protect your health data."
+              : "Enter the same PIN again to confirm."}
+          </Text>
+          <View style={styles.pinDots}>
+            {Array.from({ length: 6 }).map((_, i) => {
+              const cur = pinStep === "confirm" ? confirmPin : newPin;
+              const filled = i < cur.length;
+              return (
+                <View key={i} style={[styles.pinDot, { backgroundColor: filled ? colors.primary : "transparent", borderColor: filled ? colors.primary : colors.border }]} />
+              );
+            })}
+          </View>
+          <View style={styles.numPad}>
+            {["1","2","3","4","5","6","7","8","9","","0","⌫"].map((k) => {
+              if (k === "") return <View key="empty" style={styles.numKey} />;
+              return (
+                <TouchableOpacity
+                  key={k}
+                  style={[styles.numKey, { backgroundColor: colors.card, borderColor: colors.border }]}
+                  onPress={() => k === "⌫" ? handlePinBack() : handlePinDigit(k)}
+                  activeOpacity={0.7}
+                >
+                  <Text style={[styles.numKeyText, { color: k === "⌫" ? colors.mutedForeground : colors.foreground }]}>{k}</Text>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+        </View>
+      </Modal>
+
       {/* API Key modal */}
       <Modal visible={showApiKey} transparent animationType="slide" presentationStyle="overFullScreen">
         <View style={styles.modalOverlay}>
@@ -580,4 +787,19 @@ const styles = StyleSheet.create({
     flexDirection: "row", alignItems: "center", justifyContent: "space-between",
     paddingHorizontal: 16, paddingVertical: 14, borderRadius: 12, borderWidth: 1.5,
   },
+  modalContainer: {
+    flex: 1, alignItems: "center", paddingHorizontal: 24, paddingTop: 24, gap: 24,
+  },
+  modalHeader: {
+    flexDirection: "row", alignItems: "center", justifyContent: "space-between", width: "100%",
+  },
+  modalSubtitle: { fontSize: 14, fontFamily: "Inter_400Regular", textAlign: "center", lineHeight: 20 },
+  pinDots: { flexDirection: "row", gap: 14 },
+  pinDot: { width: 18, height: 18, borderRadius: 9, borderWidth: 2 },
+  numPad: { flexDirection: "row", flexWrap: "wrap", gap: 12, justifyContent: "center", width: 280 },
+  numKey: {
+    width: 80, height: 72, borderRadius: 16, borderWidth: 1,
+    alignItems: "center", justifyContent: "center",
+  },
+  numKeyText: { fontSize: 24, fontFamily: "Inter_600SemiBold" },
 });
