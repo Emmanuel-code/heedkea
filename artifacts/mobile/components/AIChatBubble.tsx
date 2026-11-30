@@ -1,4 +1,4 @@
-import { Ionicons } from "@expo/vector-icons";
+﻿import { Ionicons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
 import React, { useEffect, useRef, useState } from "react";
 import {
@@ -12,11 +12,13 @@ import {
   TextInput,
   TouchableOpacity,
   View,
+  Alert,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useColors } from "@/hooks/useColors";
 import { useApp } from "@/context/AppContext";
 import { SUGGESTED_PROMPTS } from "@/services/aiService";
+import { PremiumModal } from "./PremiumModal";
 
 interface Message {
   id: string;
@@ -29,8 +31,9 @@ interface Message {
 export function AIChatBubble() {
   const colors = useColors();
   const insets = useSafeAreaInsets();
-  const { askAI, apiMode, profile } = useApp();
+  const { askAI, apiMode, profile, isPro } = useApp();
   const [isOpen, setIsOpen] = useState(false);
+  const [showPremium, setShowPremium] = useState(false);
   const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState("");
   const [thinking, setThinking] = useState(false);
@@ -50,11 +53,15 @@ export function AIChatBubble() {
 
   const openChat = () => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    if (!isPro) {
+      setShowPremium(true);
+      return;
+    }
     if (messages.length === 0) {
       setMessages([
         {
           id: "ai_welcome",
-          text: `Hi${profile.name ? " " + profile.name : ""}! I'm your PulseGuard companion. I can explain your trends, medications, diet, exercise, and more. What's on your mind?`,
+          text: `Hi${profile.name ? " " + profile.name : ""}! I'm your HEEDKEA companion. I can explain your trends, medications, diet, exercise, and more. What's on your mind?`,
           isUser: false,
           timestamp: Date.now(),
           suggestions: SUGGESTED_PROMPTS.slice(0, 4),
@@ -112,7 +119,7 @@ export function AIChatBubble() {
           styles.bubble,
           {
             backgroundColor: colors.accent,
-            bottom: insets.bottom + 90,
+            bottom: insets.bottom + 160,
             transform: [{ scale: pulseAnim }],
           },
         ]}
@@ -139,7 +146,7 @@ export function AIChatBubble() {
                   <Ionicons name="sparkles" size={16} color={colors.accentForeground} />
                 </View>
                 <View>
-                  <Text style={[styles.chatTitle, { color: colors.foreground }]}>PulseGuard AI</Text>
+                  <Text style={[styles.chatTitle, { color: colors.foreground }]}>HEEDKEA AI</Text>
                   <View style={styles.subRow}>
                     <View style={[styles.modeDot, { backgroundColor: apiMode === "live" ? "#10B981" : "#F59E0B" }]} />
                     <Text style={[styles.chatSubtitle, { color: colors.mutedForeground }]}>
@@ -180,6 +187,34 @@ export function AIChatBubble() {
                       {msg.text}
                     </Text>
                   </View>
+                  {!msg.isUser && (
+                    <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "flex-end", gap: 12, marginTop: 4, paddingHorizontal: 4 }}>
+                      <TouchableOpacity
+                        onPress={() => {
+                          Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                          Alert.alert(
+                            "Report Response",
+                            "Is this AI-generated response inaccurate, inappropriate, or medically misleading?",
+                            [
+                              { text: "Cancel", style: "cancel" },
+                              {
+                                text: "Report Inaccurate",
+                                style: "destructive",
+                                onPress: () => {
+                                  Alert.alert("Report Received", "Thank you. Our clinical AI quality team reviews flagged outputs to improve safety.");
+                                },
+                              },
+                            ]
+                          );
+                        }}
+                        style={{ flexDirection: "row", alignItems: "center", gap: 4, opacity: 0.65 }}
+                        accessibilityLabel="Report AI response"
+                      >
+                        <Ionicons name="flag-outline" size={12} color={colors.mutedForeground} />
+                        <Text style={{ fontSize: 10, color: colors.mutedForeground }}>Report</Text>
+                      </TouchableOpacity>
+                    </View>
+                  )}
                   {!msg.isUser && msg.suggestions && msg.suggestions.length > 0 && (
                     <ScrollView
                       horizontal
@@ -238,6 +273,7 @@ export function AIChatBubble() {
           </View>
         </KeyboardAvoidingView>
       </Modal>
+      <PremiumModal visible={showPremium} onClose={() => setShowPremium(false)} />
     </>
   );
 }

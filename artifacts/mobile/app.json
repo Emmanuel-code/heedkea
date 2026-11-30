@@ -1,38 +1,90 @@
-{
+﻿{
   "expo": {
-    "name": "PulseGuard",
-    "slug": "mobile",
+    "name": "HEEDKEA",
+    "slug": "heedkea-health",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
-    "scheme": "mobile",
+    "scheme": "HEEDKEA",
     "userInterfaceStyle": "automatic",
     "newArchEnabled": true,
     "splash": {
-      "image": "./assets/images/icon.png",
+      "image": "./assets/images/splash.png",
       "resizeMode": "contain",
-      "backgroundColor": "#F0F7FF"
+      "backgroundColor": "#0A0F1E"
     },
     "ios": {
-      "supportsTablet": false
+      "supportsTablet": true,
+      "bundleIdentifier": "com.heedkea.app",
+      "buildNumber": "1",
+      "infoPlist": {
+        "NSHealthShareUsageDescription": "HEEDKEA requires access to sync your CGM and Blood Pressure data from HealthKit.",
+        "NSHealthUpdateUsageDescription": "HEEDKEA will save your blood sugar logs to the Health app.",
+        "NSMicrophoneUsageDescription": "Required for the AI Voice Logging feature to transcribe spoken health notes.",
+        "NSCameraUsageDescription": "Required for the AI Meal Scanner to identify food items and for Lab Result document scanning.",
+        "NSPhotoLibraryUsageDescription": "Required to upload photos of your lab results and meal images for AI nutritional analysis.",
+        "NSLocationWhenInUseUsageDescription": "HEEDKEA requires your location only during an SOS emergency event to share your coordinates with your designated emergency caregivers.",
+        "NSContactsUsageDescription": "Optional: allows you to quickly add caregivers from your contacts list."
+      },
+      "entitlements": {
+        "com.apple.developer.healthkit": true,
+        "com.apple.developer.healthkit.access": []
+      }
     },
-    "android": {},
+    "android": {
+      "package": "com.heedkea.app",
+      "versionCode": 1,
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/images/icon.png",
+        "backgroundColor": "#0A0F1E"
+      },
+      "permissions": [
+        "android.permission.CAMERA",
+        "android.permission.RECORD_AUDIO",
+        "android.permission.BODY_SENSORS",
+        "android.permission.ACCESS_FINE_LOCATION",
+        "android.permission.ACCESS_COARSE_LOCATION",
+        "android.permission.READ_MEDIA_IMAGES",
+        "android.permission.health.READ_BLOOD_GLUCOSE",
+        "android.permission.health.WRITE_BLOOD_GLUCOSE",
+        "android.permission.health.READ_BLOOD_PRESSURE",
+        "android.permission.health.WRITE_BLOOD_PRESSURE"
+      ]
+    },
     "web": {
-      "favicon": "./assets/images/icon.png"
+      "favicon": "./assets/images/icon.png",
+      "bundler": "metro"
     },
     "plugins": [
+      ["expo-router", {}],
+      "expo-font",
+      "expo-web-browser",
       [
-        "expo-router",
+        "expo-notifications",
         {
-          "origin": "https://replit.com/"
+          "icon": "./assets/images/icon.png",
+          "color": "#6366F1",
+          "sounds": []
         }
       ],
-      "expo-font",
-      "expo-web-browser"
+      "expo-secure-store",
+      [
+        "expo-build-properties",
+        {
+          "ios": {
+            "deploymentTarget": "14.0"
+          }
+        }
+      ]
     ],
     "experiments": {
       "typedRoutes": true,
       "reactCompiler": true
+    },
+    "extra": {
+      "eas": {
+        "projectId": "heedkea-health"
+      }
     }
   }
 }

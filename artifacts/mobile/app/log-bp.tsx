@@ -1,270 +1,477 @@
-import { Ionicons } from "@expo/vector-icons";
-import * as Haptics from "expo-haptics";
-import { LinearGradient } from "expo-linear-gradient";
-import { router } from "expo-router";
 import React, { useState } from "react";
 import {
-  Animated,
   StyleSheet,
   Text,
-  TouchableOpacity,
   View,
+  TouchableOpacity,
+  TextInput,
+  ScrollView,
+  KeyboardAvoidingView,
+  Platform,
+  Alert,
+  Modal,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { router } from "expo-router";
+import { Ionicons } from "@expo/vector-icons";
 import { useColors } from "@/hooks/useColors";
 import { useApp } from "@/context/AppContext";
-
-type BPField = "systolic" | "diastolic" | "pulse";
-
-const KEYS = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "CLR", "0", "DEL"];
-
-function getBPCategory(sys: number, dia: number): { label: string; subtitle: string; color: string } {
-  if (sys >= 180 || dia >= 120) return { label: "Hypertensive Crisis", subtitle: "Seek emergency care immediately", color: "#DC2626" };
-  if (sys >= 160 || dia >= 100) return { label: "Stage 2 High", subtitle: "Contact your doctor today", color: "#EF4444" };
-  if (sys >= 140 || dia >= 90) return { label: "Stage 1 High", subtitle: "Schedule a checkup", color: "#F97316" };
-  if (sys >= 130 || dia >= 80) return { label: "Elevated", subtitle: "Lifestyle changes recommended", color: "#F59E0B" };
-  if (sys < 90 || dia < 60) return { label: "Low BP", subtitle: "Sit down, stay hydrated", color: "#8B5CF6" };
-  if (sys < 100 || dia < 65) return { label: "Borderline Low", subtitle: "Monitor closely", color: "#A78BFA" };
-  return { label: "Normal", subtitle: "Excellent reading!", color: "#10B981" };
-}
+import { GradientCard } from "@/components/GradientCard";
+import * as Haptics from "expo-haptics";
+import * as Linking from "expo-linking";
 
 export default function LogBPScreen() {
   const colors = useColors();
   const insets = useSafeAreaInsets();
-  const { addBPReading, getBPAlertLevel, getConditionConfig } = useApp();
-  const config = getConditionConfig();
+  const { profile, addBPReading, isPro, broadcastEmergency, medications, toggleMedicationTaken } = useApp();
+  
+  const [systolic, setSystolic] = useState("");
+  const [diastolic, setDiastolic] = useState("");
+  const [activeField, setActiveField] = useState<"sys" | "dia">("sys");
+  const [pulse, setPulse] = useState("");
+  const [notes, setNotes] = useState("");
+  const [position, setPosition] = useState<"sitting" | "standing" | "lying">("sitting");
+  const [submitting, setSubmitting] = useState(false);
+  const [showCriticalModal, setShowCriticalModal] = useState(false);
+  const [criticalType, setCriticalType] = useState<"low" | "high">("low");
+  const [showSafetyCheck, setShowSafetyCheck] = useState(false);
+  const [safetyAns1, setSafetyAns1] = useState<boolean | null>(null);
 
-  const [activeField, setActiveField] = useState<BPField>("systolic");
-  const [systolicVal, setSystolicVal] = useState("");
-  const [diastolicVal, setDiastolicVal] = useState("");
-  const [pulseVal, setPulseVal] = useState("");
-  const [logged, setLogged] = useState(false);
-  const [shakeAnim] = useState(new Animated.Value(0));
+  const handleSave = async () => {
+    const sys = parseInt(systolic);
+    const dia = parseInt(diastolic);
+    const pls = parseInt(pulse);
 
-  const sys = parseInt(systolicVal) || 0;
-  const dia = parseInt(diastolicVal) || 0;
-  const pulse = parseInt(pulseVal) || undefined;
-
-  const cat = sys > 0 && dia > 0 ? getBPCategory(sys, dia) : null;
-  const alertLevel = sys > 0 && dia > 0 ? getBPAlertLevel(sys, dia) : "normal";
-  const accentColor = config.accentColor;
-
-  const getSetter = (field: BPField) => {
-    if (field === "systolic") return setSystolicVal;
-    if (field === "diastolic") return setDiastolicVal;
-    return setPulseVal;
-  };
-
-  const getVal = (field: BPField) => {
-    if (field === "systolic") return systolicVal;
-    if (field === "diastolic") return diastolicVal;
-    return pulseVal;
-  };
-
-  const getMax = (field: BPField) => {
-    if (field === "systolic") return 300;
-    if (field === "diastolic") return 200;
-    return 250;
-  };
-
-  const handleKey = (key: string) => {
-    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-    const curr = getVal(activeField);
-    const set = getSetter(activeField);
-    const max = getMax(activeField);
-
-    if (key === "DEL") { set(curr.slice(0, -1)); return; }
-    if (key === "CLR") { set(""); return; }
-    if (curr.length >= 3) return;
-    const next = curr + key;
-    if (parseInt(next) > max) return;
-    set(next);
-
-    // Auto-advance field when complete
-    if (next.length === 3 || parseInt(next) > 99) {
-      if (activeField === "systolic") setTimeout(() => setActiveField("diastolic"), 200);
-      else if (activeField === "diastolic") setTimeout(() => setActiveField("pulse"), 200);
-    }
-  };
-
-  const handleLog = () => {
-    if (!sys || !dia || sys < 50 || sys > 300 || dia < 30 || dia > 200) {
-      Animated.sequence([
-        Animated.timing(shakeAnim, { toValue: 10, duration: 50, useNativeDriver: true }),
-        Animated.timing(shakeAnim, { toValue: -10, duration: 50, useNativeDriver: true }),
-        Animated.timing(shakeAnim, { toValue: 10, duration: 50, useNativeDriver: true }),
-        Animated.timing(shakeAnim, { toValue: 0, duration: 50, useNativeDriver: true }),
-      ]).start();
-      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
+    if (!sys || !dia || isNaN(sys) || isNaN(dia)) {
+      Alert.alert("Invalid Value", "Please enter valid systolic and diastolic numbers.");
       return;
     }
-    addBPReading(sys, dia, pulse);
+
+    setSubmitting(true);
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-    setLogged(true);
-    setTimeout(() => router.back(), 1500);
+
+    addBPReading(sys, dia, pls || undefined, notes, position);
+
+    if (isPro) {
+      if (sys >= 180 || dia >= 120) {
+        await broadcastEmergency(
+          `Hypertensive Crisis Alert (${sys}/${dia} mmHg)`,
+          `${sys}/${dia} mmHg`
+        );
+      } else if (sys < 90 || dia < 60) {
+        await broadcastEmergency(
+          `Hypotension Warning detected (${sys}/${dia} mmHg)`,
+          `${sys}/${dia} mmHg`
+        );
+      }
+    }
+
+    if (sys >= 180 || dia >= 120) {
+      setCriticalType("high");
+      setShowCriticalModal(true);
+    } else if (sys < 90 || dia < 60) {
+      setCriticalType("low");
+      setShowCriticalModal(true);
+    } else {
+      setTimeout(() => {
+        router.back();
+      }, 500);
+    }
   };
 
-  const isReady = sys > 0 && dia > 0;
-  const fieldConfig: Array<{ field: BPField; label: string; unit: string; hint: string }> = [
-    { field: "systolic", label: "Systolic", unit: "mmHg", hint: "Top number" },
-    { field: "diastolic", label: "Diastolic", unit: "mmHg", hint: "Bottom number" },
-    { field: "pulse", label: "Pulse", unit: "bpm", hint: "Optional" },
-  ];
-
   return (
-    <View style={[styles.container, { backgroundColor: colors.background }]}>
-      <View style={[styles.header, { paddingTop: insets.top + 12, borderBottomColor: colors.border }]}>
+    <KeyboardAvoidingView 
+      behavior={Platform.OS === "ios" ? "padding" : "height"}
+      style={[styles.container, { backgroundColor: colors.background }]}
+    >
+      <View style={[styles.header, { paddingTop: insets.top + 8 }]}>
         <TouchableOpacity onPress={() => router.back()} style={styles.backBtn}>
-          <Ionicons name="arrow-back" size={22} color={colors.foreground} />
+          <Ionicons name="arrow-back" size={24} color={colors.foreground} />
         </TouchableOpacity>
-        <Text style={[styles.headerTitle, { color: colors.foreground }]}>Log Blood Pressure</Text>
+        {/* ISSUE-030: Prevent title font scaling to avoid header overflow */}
+        <Text style={[styles.headerTitle, { color: colors.foreground }]} allowFontScaling={false}>Log Blood Pressure</Text>
         <View style={{ width: 40 }} />
       </View>
 
-      {logged ? (
-        <View style={styles.success}>
-          <LinearGradient colors={[accentColor, "#6366F1"]} style={styles.successCircle}>
-            <Ionicons name="checkmark" size={56} color="#fff" />
-          </LinearGradient>
-          <Text style={[styles.successTitle, { color: colors.foreground }]}>Logged!</Text>
-          <Text style={[styles.successBP, { color: accentColor }]}>
-            {sys}/{dia} <Text style={{ fontSize: 22 }}>mmHg</Text>
-          </Text>
-          {cat && (
-            <View style={[styles.catBadge, { backgroundColor: cat.color + "20" }]}>
-              <Text style={[styles.catLabel, { color: cat.color }]}>{cat.label}</Text>
-              <Text style={[styles.catSub, { color: cat.color }]}>{cat.subtitle}</Text>
-            </View>
-          )}
-          {alertLevel !== "normal" && (
-            <View style={[styles.alertRow, { backgroundColor: cat?.color + "15" }]}>
-              <Ionicons name="notifications" size={16} color={cat?.color} />
-              <Text style={[styles.alertTxt, { color: cat?.color }]}>
-                {alertLevel === "critical" ? "Critical alert — caregiver notified" : "Alert recorded"}
-              </Text>
-            </View>
-          )}
+      <ScrollView contentContainerStyle={styles.scroll}>
+        <View style={styles.inputGrid}>
+          <TouchableOpacity 
+            style={styles.inputGroup} 
+            onPress={() => setActiveField("sys")}
+            activeOpacity={0.7}
+          >
+            <Text style={[styles.label, { color: activeField === "sys" ? colors.primary : colors.mutedForeground }]} allowFontScaling={false}>SYSTOLIC</Text>
+            <Text style={[styles.mainInput, { color: systolic ? colors.foreground : colors.muted, borderBottomWidth: 2, borderBottomColor: activeField === "sys" ? colors.primary : "transparent" }]} allowFontScaling={false}>
+              {systolic || "120"}
+            </Text>
+          </TouchableOpacity>
+          <View style={styles.separator}><Text style={[styles.separatorText, { color: colors.muted }]}>/</Text></View>
+          <TouchableOpacity 
+            style={styles.inputGroup} 
+            onPress={() => setActiveField("dia")}
+            activeOpacity={0.7}
+          >
+            <Text style={[styles.label, { color: activeField === "dia" ? colors.primary : colors.mutedForeground }]} allowFontScaling={false}>DIASTOLIC</Text>
+            <Text style={[styles.mainInput, { color: diastolic ? colors.foreground : colors.muted, borderBottomWidth: 2, borderBottomColor: activeField === "dia" ? colors.primary : "transparent" }]} allowFontScaling={false}>
+              {diastolic || "80"}
+            </Text>
+          </TouchableOpacity>
         </View>
-      ) : (
-        <>
-          {/* BP Display */}
-          <View style={styles.displayArea}>
-            <Animated.View style={[styles.bpDisplay, { transform: [{ translateX: shakeAnim }] }]}>
-              {fieldConfig.map(({ field, label, unit, hint }) => (
+
+        <View style={styles.numpadContainer}>
+          {[
+            ['1', '2', '3'],
+            ['4', '5', '6'],
+            ['7', '8', '9'],
+            ['next', '0', 'del'],
+          ].map((row, i) => (
+            <View key={i} style={styles.numpadRow}>
+              {row.map((key) => (
                 <TouchableOpacity
-                  key={field}
-                  style={[
-                    styles.bpField,
-                    {
-                      backgroundColor:
-                        activeField === field
-                          ? accentColor + "12"
-                          : colors.card,
-                      borderColor: activeField === field ? accentColor : colors.border,
-                      borderWidth: activeField === field ? 2 : 1,
-                    },
-                  ]}
-                  onPress={() => setActiveField(field)}
-                  activeOpacity={0.8}
+                  key={key}
+                  style={[styles.numpadKey, { backgroundColor: colors.card, borderColor: colors.border }]}
+                  onPress={() => {
+                    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                    if (key === 'del') {
+                      if (activeField === "sys") {
+                        if (systolic === "") setActiveField("dia");
+                        else setSystolic((v) => v.slice(0, -1));
+                      } else {
+                        if (diastolic === "") setActiveField("sys");
+                        else setDiastolic((v) => v.slice(0, -1));
+                      }
+                    } else if (key === 'next') {
+                      setActiveField(activeField === "sys" ? "dia" : "sys");
+                    } else {
+                      if (activeField === "sys") {
+                        if (systolic.length < 3) setSystolic((v) => v + key);
+                        if (systolic.length === 2) setActiveField("dia"); // Auto-advance
+                      } else {
+                        if (diastolic.length < 3) setDiastolic((v) => v + key);
+                      }
+                    }
+                  }}
                 >
-                  <Text style={[styles.bpFieldLabel, { color: colors.mutedForeground }]}>{label}</Text>
-                  <Text
-                    style={[
-                      styles.bpFieldVal,
-                      {
-                        color: activeField === field ? accentColor : getVal(field) ? colors.foreground : colors.border,
-                      },
-                    ]}
-                  >
-                    {getVal(field) || "--"}
-                  </Text>
-                  <Text style={[styles.bpFieldUnit, { color: colors.mutedForeground }]}>{unit}</Text>
-                  <Text style={[styles.bpFieldHint, { color: colors.mutedForeground }]}>{hint}</Text>
+                  {key === 'del' ? (
+                    <Ionicons name="backspace-outline" size={28} color={colors.foreground} />
+                  ) : key === 'next' ? (
+                    <Ionicons name="arrow-forward-outline" size={28} color={colors.foreground} />
+                  ) : (
+                    <Text style={[styles.numpadKeyText, { color: colors.foreground }]}>{key}</Text>
+                  )}
                 </TouchableOpacity>
               ))}
-            </Animated.View>
+            </View>
+          ))}
+        </View>
 
-            {/* Category indicator */}
-            {cat && (
-              <View style={[styles.catIndicator, { backgroundColor: cat.color + "18", borderColor: cat.color + "40" }]}>
-                <View style={[styles.catDot, { backgroundColor: cat.color }]} />
-                <View>
-                  <Text style={[styles.catIndicatorLabel, { color: cat.color }]}>{cat.label}</Text>
-                  <Text style={[styles.catIndicatorSub, { color: colors.mutedForeground }]}>{cat.subtitle}</Text>
+        {/* ISSUE-012: Posture/Position Selector */}
+        <View style={styles.section}>
+          <Text style={[styles.label, { color: colors.mutedForeground }]} allowFontScaling={false}>MEASUREMENT POSTURE</Text>
+          <View style={{ flexDirection: "row", gap: 8, marginTop: 6 }}>
+            {(["sitting", "standing", "lying"] as const).map((pos) => {
+              const active = position === pos;
+              return (
+                <TouchableOpacity
+                  key={pos}
+                  style={[
+                    styles.posturePill,
+                    {
+                      backgroundColor: active ? colors.primary : colors.card,
+                      borderColor: active ? colors.primary : colors.border,
+                    },
+                  ]}
+                  onPress={() => {
+                    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                    setPosition(pos);
+                  }}
+                  accessibilityLabel={`Posture: ${pos}`}
+                  accessibilityRole="radio"
+                  accessibilityState={{ checked: active }}
+                >
+                  <Text style={{ color: active ? "#fff" : colors.foreground, fontSize: 14, fontFamily: "Inter_600SemiBold", textTransform: "capitalize" }}>
+                    {pos}
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+        </View>
+
+        <View style={styles.section}>
+          <Text style={[styles.label, { color: colors.mutedForeground }]} allowFontScaling={false}>PULSE (BPM)</Text>
+          <TextInput
+            style={[styles.pulseInput, { backgroundColor: colors.card, borderColor: colors.border, color: colors.foreground }]}
+            value={pulse}
+            onChangeText={setPulse}
+            keyboardType="number-pad"
+            placeholder="72"
+            placeholderTextColor={colors.muted}
+            allowFontScaling={false}
+          />
+        </View>
+
+        <View style={styles.section}>
+          <Text style={[styles.label, { color: colors.mutedForeground }]}>NOTES</Text>
+          <TextInput
+            style={[styles.notesInput, { backgroundColor: colors.card, borderColor: colors.border, color: colors.foreground }]}
+            value={notes}
+            onChangeText={setNotes}
+            placeholder="Feeling stressed? Just finished exercise?"
+            placeholderTextColor={colors.muted}
+            multiline
+            numberOfLines={3}
+          />
+        </View>
+
+        {isPro && (
+          <GradientCard padding={16} style={styles.proCard}>
+            <View style={styles.proHeader}>
+              <Ionicons name="shield-checkmark" size={20} color="#fff" />
+              <Text style={styles.proTitle}>PRO Safety Enabled</Text>
+            </View>
+            <Text style={styles.proDesc}>
+              Hypertensive crisis readings (180/120+) will instantly alert your emergency contacts.
+            </Text>
+          </GradientCard>
+        )}
+      </ScrollView>
+
+      <View style={[styles.footer, { paddingBottom: insets.bottom + 16 }]}>
+        <TouchableOpacity
+          style={[styles.saveBtn, { backgroundColor: colors.primary, opacity: submitting ? 0.7 : 1 }]}
+          onPress={handleSave}
+          disabled={submitting}
+        >
+          <Text style={styles.saveBtnText}>{submitting ? "Saving..." : "Save Reading"}</Text>
+        </TouchableOpacity>
+      </View>
+
+      <Modal
+        visible={showCriticalModal}
+        animationType="slide"
+        transparent={true}
+        onRequestClose={() => {
+          setShowCriticalModal(false);
+          router.back();
+        }}
+      >
+        <View style={{ flex: 1, backgroundColor: "rgba(0,0,0,0.5)", justifyContent: "flex-end" }}>
+          <View style={{ backgroundColor: colors.background, borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: 24, maxHeight: "90%", gap: 20 }}>
+            
+            {!showSafetyCheck ? (
+              <>
+                <View style={{ alignItems: "center", gap: 8 }}>
+                  <View style={{ width: 56, height: 56, borderRadius: 28, backgroundColor: colors.critical + "15", alignItems: "center", justifyContent: "center" }}>
+                    <Ionicons name="warning" size={32} color={colors.critical} />
+                  </View>
+                  <Text style={{ fontSize: 20, fontFamily: "Inter_700Bold", color: colors.foreground }}>
+                    Critical {criticalType === "low" ? "Low" : "High"} Blood Pressure!
+                  </Text>
+                  <Text style={{ fontSize: 14, fontFamily: "Inter_400Regular", color: colors.mutedForeground, textAlign: "center" }}>
+                    You logged {systolic}/{diastolic} mmHg. Please take immediate action.
+                  </Text>
                 </View>
-              </View>
+
+                <View style={{ backgroundColor: colors.card, padding: 16, borderRadius: 16, borderWidth: 1, borderColor: colors.border, gap: 8 }}>
+                  <Text style={{ fontSize: 15, fontFamily: "Inter_700Bold", color: colors.foreground }}>
+                    💡 Emergency Recommendations:
+                  </Text>
+                  <Text style={{ fontSize: 13, fontFamily: "Inter_400Regular", color: colors.foreground, lineHeight: 18 }}>
+                    {criticalType === "low"
+                      ? "Sit or lie down immediately with your legs elevated to improve blood flow. Drink a large glass of water. If you feel dizzy, fainting, or confused, trigger SOS."
+                      : "Hypertensive Crisis: Sit quietly for 5 minutes and rest. If you experience chest pain, shortness of breath, back pain, numbness, or difficulty speaking, call 911 immediately."}
+                  </Text>
+                </View>
+
+                <View style={{ gap: 10 }}>
+                  <Text style={{ fontSize: 14, fontFamily: "Inter_700Bold", color: colors.mutedForeground }}>
+                    MEDICATION CHECKLIST
+                  </Text>
+                  {medications.length === 0 ? (
+                    <Text style={{ fontSize: 13, fontFamily: "Inter_400Regular", color: colors.muted }}>
+                      No medications configured.
+                    </Text>
+                  ) : (
+                    <ScrollView style={{ maxHeight: 150 }} contentContainerStyle={{ gap: 8 }}>
+                      {medications.map((med) => {
+                        const todayDate = new Date().toISOString().split("T")[0];
+                        const takenArray = med.taken[todayDate] ?? [];
+                        const isTaken = takenArray[0] === true;
+                        return (
+                          <TouchableOpacity
+                            key={med.id}
+                            onPress={() => {
+                              toggleMedicationTaken(med.id, todayDate, 0);
+                              Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+                            }}
+                            style={{ flexDirection: "row", alignItems: "center", gap: 10, padding: 12, borderRadius: 12, backgroundColor: isTaken ? colors.success + "15" : colors.muted, borderWidth: 1, borderColor: isTaken ? colors.success : colors.border }}
+                          >
+                            <Ionicons name={isTaken ? "checkmark-circle" : "ellipse-outline"} size={20} color={isTaken ? colors.success : colors.mutedForeground} />
+                            <View style={{ flex: 1 }}>
+                              <Text style={{ fontSize: 14, fontFamily: "Inter_600SemiBold", color: colors.foreground }}>{med.name}</Text>
+                              <Text style={{ fontSize: 12, fontFamily: "Inter_400Regular", color: colors.mutedForeground }}>{med.dosage} - {med.frequency}</Text>
+                            </View>
+                          </TouchableOpacity>
+                        );
+                      })}
+                    </ScrollView>
+                  )}
+                </View>
+
+                <View style={{ flexDirection: "row", gap: 12, marginTop: 10 }}>
+                  <TouchableOpacity
+                    onPress={async () => {
+                      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy);
+                      await broadcastEmergency(
+                        `Blood pressure level critical at ${systolic}/${diastolic} mmHg! Need immediate assistance.`,
+                        `${systolic}/${diastolic} mmHg`
+                      );
+                      Alert.alert("SOS Triggered", "Emergency alert message dispatched to your emergency contacts.");
+                    }}
+                    style={{ flex: 1, height: 48, borderRadius: 12, backgroundColor: colors.critical, alignItems: "center", justifyContent: "center", flexDirection: "row", gap: 6 }}
+                  >
+                    <Ionicons name="alert-circle" size={18} color="#fff" />
+                    <Text style={{ color: "#fff", fontSize: 14, fontFamily: "Inter_700Bold" }}>Trigger SOS</Text>
+                  </TouchableOpacity>
+
+                  <TouchableOpacity
+                    onPress={() => {
+                      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+                      if (profile.doctorPhone) {
+                        Linking.openURL(`tel:${profile.doctorPhone}`);
+                      } else {
+                        Alert.alert("Error", "No doctor phone number set. Please configure in settings.");
+                      }
+                    }}
+                    style={{ flex: 1, height: 48, borderRadius: 12, borderWidth: 1.5, borderColor: colors.primary, alignItems: "center", justifyContent: "center", flexDirection: "row", gap: 6 }}
+                  >
+                    <Ionicons name="call" size={18} color={colors.primary} />
+                    <Text style={{ color: colors.primary, fontSize: 14, fontFamily: "Inter_700Bold" }}>Call Doctor</Text>
+                  </TouchableOpacity>
+                </View>
+
+                <TouchableOpacity
+                  onPress={() => {
+                    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+                    setShowSafetyCheck(true);
+                  }}
+                  style={{ height: 48, borderRadius: 12, backgroundColor: colors.muted, alignItems: "center", justifyContent: "center", marginTop: 5 }}
+                >
+                  <Text style={{ fontSize: 14, fontFamily: "Inter_600SemiBold", color: colors.foreground }}>I'm Okay, Dismiss</Text>
+                </TouchableOpacity>
+              </>
+            ) : (
+              <>
+                <View style={{ alignItems: "center", gap: 8 }}>
+                  <View style={{ width: 56, height: 56, borderRadius: 28, backgroundColor: colors.primary + "15", alignItems: "center", justifyContent: "center" }}>
+                    <Ionicons name="shield-checkmark" size={32} color={colors.primary} />
+                  </View>
+                  <Text style={{ fontSize: 20, fontFamily: "Inter_700Bold", color: colors.foreground }}>
+                    Safety Check-In
+                  </Text>
+                  <Text style={{ fontSize: 14, fontFamily: "Inter_400Regular", color: colors.mutedForeground, textAlign: "center" }}>
+                    Please answer the following questions honestly to ensure you are safe to dismiss.
+                  </Text>
+                </View>
+
+                <View style={{ gap: 16, marginVertical: 10 }}>
+                  {criticalType === "high" ? (
+                    <View style={{ gap: 8 }}>
+                      <Text style={{ fontSize: 14, fontFamily: "Inter_600SemiBold", color: colors.foreground }}>
+                        1. Do you have chest pain, shortness of breath, blurred vision, or severe numbness?
+                      </Text>
+                      <View style={{ flexDirection: "row", gap: 10 }}>
+                        <TouchableOpacity
+                          onPress={() => setSafetyAns1(true)}
+                          style={{ flex: 1, padding: 12, borderRadius: 10, borderWidth: 1.5, borderColor: safetyAns1 === true ? colors.critical : colors.border, backgroundColor: safetyAns1 === true ? colors.critical + "10" : "transparent", alignItems: "center" }}
+                        >
+                          <Text style={{ color: safetyAns1 === true ? colors.critical : colors.foreground, fontWeight: "bold" }}>Yes</Text>
+                        </TouchableOpacity>
+                        <TouchableOpacity
+                          onPress={() => setSafetyAns1(false)}
+                          style={{ flex: 1, padding: 12, borderRadius: 10, borderWidth: 1.5, borderColor: safetyAns1 === false ? colors.success : colors.border, backgroundColor: safetyAns1 === false ? colors.success + "10" : "transparent", alignItems: "center" }}
+                        >
+                          <Text style={{ color: safetyAns1 === false ? colors.success : colors.foreground, fontWeight: "bold" }}>No</Text>
+                        </TouchableOpacity>
+                      </View>
+                    </View>
+                  ) : (
+                    <View style={{ gap: 8 }}>
+                      <Text style={{ fontSize: 14, fontFamily: "Inter_600SemiBold", color: colors.foreground }}>
+                        1. Are you feeling extremely faint, dizzy, or unable to stand safely?
+                      </Text>
+                      <View style={{ flexDirection: "row", gap: 10 }}>
+                        <TouchableOpacity
+                          onPress={() => setSafetyAns1(true)}
+                          style={{ flex: 1, padding: 12, borderRadius: 10, borderWidth: 1.5, borderColor: safetyAns1 === true ? colors.critical : colors.border, backgroundColor: safetyAns1 === true ? colors.critical + "10" : "transparent", alignItems: "center" }}
+                        >
+                          <Text style={{ color: safetyAns1 === true ? colors.critical : colors.foreground, fontWeight: "bold" }}>Yes</Text>
+                        </TouchableOpacity>
+                        <TouchableOpacity
+                          onPress={() => setSafetyAns1(false)}
+                          style={{ flex: 1, padding: 12, borderRadius: 10, borderWidth: 1.5, borderColor: safetyAns1 === false ? colors.success : colors.border, backgroundColor: safetyAns1 === false ? colors.success + "10" : "transparent", alignItems: "center" }}
+                        >
+                          <Text style={{ color: safetyAns1 === false ? colors.success : colors.foreground, fontWeight: "bold" }}>No</Text>
+                        </TouchableOpacity>
+                      </View>
+                    </View>
+                  )}
+                </View>
+
+                <TouchableOpacity
+                  onPress={async () => {
+                    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy);
+                    
+                    const isFailed = safetyAns1 === true;
+
+                    if (isFailed) {
+                      Alert.alert(
+                        "⚠️ High Risk Detected!",
+                        "Your symptoms indicate high risk. We are triggering the SOS emergency alert automatically.",
+                        [
+                          {
+                            text: "OK",
+                            onPress: async () => {
+                              await broadcastEmergency(
+                                `EMERGENCY: User flagged high-risk symptoms during critical ${criticalType} blood pressure check-in (${systolic}/${diastolic} mmHg).`,
+                                `${systolic}/${diastolic} mmHg`
+                              );
+                              setShowCriticalModal(false);
+                              router.back();
+                            }
+                          }
+                        ]
+                      );
+                    } else if (safetyAns1 === null) {
+                      Alert.alert("Incomplete", "Please answer the safety check-in question first.");
+                    } else {
+                      // Safe to dismiss
+                      setShowCriticalModal(false);
+                      router.back();
+                    }
+                  }}
+                  style={{ height: 50, borderRadius: 12, backgroundColor: colors.primary, alignItems: "center", justifyContent: "center" }}
+                >
+                  <Text style={{ color: "#fff", fontSize: 15, fontFamily: "Inter_700Bold" }}>Verify & Submit</Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  onPress={() => {
+                    setShowSafetyCheck(false);
+                    setSafetyAns1(null);
+                  }}
+                  style={{ height: 48, borderRadius: 12, backgroundColor: colors.muted, alignItems: "center", justifyContent: "center" }}
+                >
+                  <Text style={{ fontSize: 14, fontFamily: "Inter_600SemiBold", color: colors.foreground }}>Go Back</Text>
+                </TouchableOpacity>
+              </>
             )}
 
-            {/* Tips */}
-            <View style={[styles.tipBox, { backgroundColor: colors.muted }]}>
-              <Ionicons name="information-circle" size={16} color={colors.mutedForeground} />
-              <Text style={[styles.tipText, { color: colors.mutedForeground }]}>
-                Sit quietly for 5 minutes before measuring. Take readings at the same time each day.
-              </Text>
-            </View>
           </View>
-
-          {/* Active field indicator */}
-          <View style={styles.fieldTabs}>
-            {fieldConfig.map(({ field, label }) => (
-              <TouchableOpacity
-                key={field}
-                style={[
-                  styles.fieldTab,
-                  {
-                    backgroundColor: activeField === field ? accentColor : colors.muted,
-                    borderColor: activeField === field ? accentColor : colors.border,
-                  },
-                ]}
-                onPress={() => setActiveField(field)}
-              >
-                <Text
-                  style={[
-                    styles.fieldTabTxt,
-                    { color: activeField === field ? "#fff" : colors.mutedForeground },
-                  ]}
-                >
-                  {label}
-                </Text>
-              </TouchableOpacity>
-            ))}
-          </View>
-
-          {/* Keypad */}
-          <View style={styles.keypad}>
-            {KEYS.map((key) => (
-              <TouchableOpacity
-                key={key}
-                style={[
-                  styles.key,
-                  { backgroundColor: key === "DEL" || key === "CLR" ? colors.muted : colors.card, borderColor: colors.border },
-                ]}
-                onPress={() => handleKey(key)}
-                activeOpacity={0.7}
-              >
-                {key === "DEL"
-                  ? <Ionicons name="backspace" size={22} color={colors.foreground} />
-                  : <Text style={[styles.keyTxt, { color: colors.foreground }]}>{key}</Text>}
-              </TouchableOpacity>
-            ))}
-          </View>
-
-          <View style={[styles.footerBtn, { paddingBottom: insets.bottom + 16 }]}>
-            <TouchableOpacity
-              style={[styles.logBtn, { backgroundColor: isReady ? accentColor : colors.muted }]}
-              onPress={handleLog}
-              disabled={!isReady}
-              activeOpacity={0.85}
-            >
-              <Ionicons name="heart" size={22} color={isReady ? "#fff" : colors.mutedForeground} />
-              <Text style={[styles.logBtnTxt, { color: isReady ? "#fff" : colors.mutedForeground }]}>
-                Log Reading
-              </Text>
-            </TouchableOpacity>
-          </View>
-        </>
-      )}
-    </View>
+        </View>
+      </Modal>
+    </KeyboardAvoidingView>
   );
 }
 
@@ -272,44 +479,64 @@ const styles = StyleSheet.create({
   container: { flex: 1 },
   header: {
     flexDirection: "row", alignItems: "center", justifyContent: "space-between",
-    paddingHorizontal: 16, paddingBottom: 12, borderBottomWidth: 1,
+    paddingHorizontal: 16, paddingBottom: 12,
   },
-  backBtn: { width: 40, height: 40, alignItems: "center", justifyContent: "center" },
-  headerTitle: { fontSize: 17, fontFamily: "Inter_600SemiBold" },
-  displayArea: { paddingHorizontal: 20, paddingVertical: 16, gap: 12 },
-  bpDisplay: { flexDirection: "row", gap: 10 },
-  bpField: {
-    flex: 1, alignItems: "center", padding: 14, borderRadius: 16, gap: 4,
+  backBtn: { width: 40, height: 40, justifyContent: "center" },
+  headerTitle: { fontSize: 18, fontFamily: "Inter_700Bold" },
+  scroll: { padding: 20, gap: 32 },
+  inputGrid: { flexDirection: "row", alignItems: "center", justifyContent: "center", marginTop: 20 },
+  inputGroup: { alignItems: "center", flex: 1 },
+  label: { fontSize: 11, fontFamily: "Inter_700Bold", letterSpacing: 1, marginBottom: 8 },
+  mainInput: { fontSize: 64, fontFamily: "Inter_800ExtraBold", textAlign: "center", width: "100%" },
+  separator: { paddingHorizontal: 10, paddingTop: 20 },
+  separatorText: { fontSize: 48, fontFamily: "Inter_300Light" },
+  contextGrid: { flexDirection: "row", flexWrap: "wrap", gap: 10 },
+  contextBtn: { paddingHorizontal: 16, paddingVertical: 10, borderRadius: 12, borderWidth: 1.5 },
+  contextLabel: { fontSize: 13, fontFamily: "Inter_600SemiBold" },
+  section: { gap: 12 },
+  pulseInput: {
+    borderRadius: 16, borderWidth: 1.5, padding: 16, fontSize: 18,
+    fontFamily: "Inter_600SemiBold", textAlign: "center",
   },
-  bpFieldLabel: { fontSize: 11, fontFamily: "Inter_500Medium", textTransform: "uppercase", letterSpacing: 0.5 },
-  bpFieldVal: { fontSize: 40, fontFamily: "Inter_700Bold", lineHeight: 48 },
-  bpFieldUnit: { fontSize: 11, fontFamily: "Inter_400Regular" },
-  bpFieldHint: { fontSize: 10, fontFamily: "Inter_400Regular" },
-  catIndicator: {
-    flexDirection: "row", alignItems: "center", gap: 12, padding: 14,
-    borderRadius: 12, borderWidth: 1,
+  notesInput: {
+    borderRadius: 16, borderWidth: 1.5, padding: 16, fontSize: 15,
+    fontFamily: "Inter_400Regular", textAlignVertical: "top", minHeight: 80,
   },
-  catDot: { width: 10, height: 10, borderRadius: 5 },
-  catIndicatorLabel: { fontSize: 15, fontFamily: "Inter_700Bold" },
-  catIndicatorSub: { fontSize: 12, fontFamily: "Inter_400Regular" },
-  tipBox: { flexDirection: "row", gap: 10, padding: 12, borderRadius: 10, alignItems: "flex-start" },
-  tipText: { fontSize: 12, fontFamily: "Inter_400Regular", flex: 1, lineHeight: 18 },
-  fieldTabs: { flexDirection: "row", paddingHorizontal: 20, gap: 8, marginBottom: 8 },
-  fieldTab: { flex: 1, alignItems: "center", paddingVertical: 10, borderRadius: 10, borderWidth: 1 },
-  fieldTabTxt: { fontSize: 13, fontFamily: "Inter_600SemiBold" },
-  keypad: { flexDirection: "row", flexWrap: "wrap", paddingHorizontal: 20, gap: 10, justifyContent: "center", flex: 1, alignContent: "center" },
-  key: { width: "28%", aspectRatio: 1.6, borderRadius: 14, alignItems: "center", justifyContent: "center", borderWidth: 1 },
-  keyTxt: { fontSize: 28, fontFamily: "Inter_400Regular" },
-  footerBtn: { paddingHorizontal: 20, paddingTop: 8 },
-  logBtn: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 10, paddingVertical: 18, borderRadius: 16 },
-  logBtnTxt: { fontSize: 17, fontFamily: "Inter_600SemiBold" },
-  success: { flex: 1, alignItems: "center", justifyContent: "center", gap: 16 },
-  successCircle: { width: 110, height: 110, borderRadius: 55, alignItems: "center", justifyContent: "center" },
-  successTitle: { fontSize: 32, fontFamily: "Inter_700Bold" },
-  successBP: { fontSize: 48, fontFamily: "Inter_700Bold" },
-  catBadge: { alignItems: "center", paddingHorizontal: 20, paddingVertical: 14, borderRadius: 16, gap: 4 },
-  catLabel: { fontSize: 18, fontFamily: "Inter_700Bold" },
-  catSub: { fontSize: 13, fontFamily: "Inter_400Regular" },
-  alertRow: { flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 16, paddingVertical: 10, borderRadius: 20 },
-  alertTxt: { fontSize: 14, fontFamily: "Inter_500Medium" },
+  proCard: { borderRadius: 16 },
+  proHeader: { flexDirection: "row", alignItems: "center", gap: 8, marginBottom: 6 },
+  proTitle: { color: "#fff", fontSize: 15, fontFamily: "Inter_700Bold" },
+  proDesc: { color: "rgba(255,255,255,0.8)", fontSize: 13, fontFamily: "Inter_400Regular", lineHeight: 18 },
+  footer: { paddingHorizontal: 20, paddingTop: 16, borderTopWidth: 1, backgroundColor: "transparent" },
+  saveBtn: { padding: 16, borderRadius: 16, alignItems: "center" },
+  saveBtnText: { color: "#fff", fontSize: 16, fontFamily: "Inter_700Bold" },
+  posturePill: {
+    flex: 1,
+    height: 48,
+    borderRadius: 12,
+    borderWidth: 1.5,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  numpadContainer: {
+    paddingHorizontal: 0,
+    paddingVertical: 16,
+    gap: 12,
+  },
+  numpadRow: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    gap: 12,
+  },
+  numpadKey: {
+    flex: 1,
+    height: 60,
+    borderRadius: 16,
+    borderWidth: 1.5,
+    justifyContent: "center",
+    alignItems: "center",
+  },
+  numpadKeyText: {
+    fontSize: 28,
+    fontFamily: "Inter_600SemiBold",
+  },
 });

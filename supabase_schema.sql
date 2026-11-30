@@ -1,4 +1,4 @@
--- PulseGuard Supabase Schema
+-- HEEDKEA Supabase Schema
 -- Run this in your Supabase SQL Editor (Dashboard → SQL Editor → New Query)
 
 -- Enable UUID extension
@@ -21,8 +21,12 @@ create table if not exists public.user_profiles (
   alert_sensitivity text default 'medium',
   caregiver_name text default '',
   caregiver_phone text default '',
+  caregiver_email text default '',
+  caregivers jsonb default '[]',
   caregiver_contact_method text default 'sms',
   doctor_name text default '',
+  doctor_phone text default '',
+  glucose_unit text default 'mg/dL',
   condition_answers jsonb default '{}',
   pin_enabled boolean default false,
   notifications_enabled boolean default true,
@@ -127,3 +131,65 @@ create policy "Users can manage own alerts"
   on public.alerts for all using (auth.uid() = user_id);
 
 create index if not exists alerts_user_timestamp on public.alerts(user_id, timestamp desc);
+
+-- ─── Marketplace: Shops (Pharmacies) ─────────────────────────────────────────
+create table if not exists public.shops (
+  id uuid primary key default uuid_generate_v4(),
+  owner_id uuid not null references auth.users(id) on delete cascade,
+  name text not null,
+  address text not null,
+  latitude numeric not null,
+  longitude numeric not null,
+  whatsapp_number text not null,
+  subscription_status text default 'inactive', -- 'active', 'inactive', 'trial'
+  subscription_expiry timestamptz,
+  created_at timestamptz default now(),
+  updated_at timestamptz default now()
+);
+
+alter table public.shops enable row level security;
+-- Anyone can view active shops
+create policy "Anyone can view active shops"
+  on public.shops for select using (subscription_status = 'active');
+-- Only owners can manage their shops
+create policy "Owners can manage own shop"
+  on public.shops for all using (auth.uid() = owner_id);
+
+-- ─── Marketplace: Master Products Catalog ────────────────────────────────────
+create table if not exists public.master_products (
+  id uuid primary key default uuid_generate_v4(),
+  name text not null,
+  category text not null, -- 'device', 'test_strips', 'medication', 'accessory'
+  condition_target text, -- 'diabetes', 'hypertension', 'general'
+  description text,
+  image_url text,
+  created_at timestamptz default now()
+);
+
+alter table public.master_products enable row level security;
+-- Anyone can view the master product list
+create policy "Anyone can view products"
+  on public.master_products for select using (true);
+
+-- ─── Marketplace: Shop Inventory ─────────────────────────────────────────────
+create table if not exists public.shop_inventory (
+  id uuid primary key default uuid_generate_v4(),
+  shop_id uuid not null references public.shops(id) on delete cascade,
+  product_id uuid not null references public.master_products(id) on delete cascade,
+  price numeric not null,
+  in_stock boolean default true,
+  last_updated timestamptz default now(),
+  unique(shop_id, product_id)
+);
+
+alter table public.shop_inventory enable row level security;
+-- Anyone can view inventory of active shops
+create policy "Anyone can view inventory"
+  on public.shop_inventory for select using (
+    exists (select 1 from public.shops where id = shop_id and subscription_status = 'active')
+  );
+-- Only shop owners can update their inventory
+create policy "Owners can manage own inventory"
+  on public.shop_inventory for all using (
+    exists (select 1 from public.shops where id = shop_id and owner_id = auth.uid())
+  );

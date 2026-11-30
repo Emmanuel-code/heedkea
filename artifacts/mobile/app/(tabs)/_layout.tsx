@@ -24,10 +24,6 @@ function NativeTabLayout() {
         <Icon sf={{ default: "pills", selected: "pills.fill" }} />
         <Label>Meds</Label>
       </NativeTabs.Trigger>
-      <NativeTabs.Trigger name="alerts">
-        <Icon sf={{ default: "bell", selected: "bell.fill" }} />
-        <Label>Alerts</Label>
-      </NativeTabs.Trigger>
       <NativeTabs.Trigger name="settings">
         <Icon sf={{ default: "gear", selected: "gear" }} />
         <Label>Settings</Label>
@@ -108,15 +104,42 @@ function ClassicTabLayout() {
         }}
       />
       <Tabs.Screen
+        name="marketplace"
+        options={{
+          title: "Hub",
+          href: null,
+          tabBarIcon: ({ color, size }) =>
+            isIOS ? (
+              <SymbolView name="cart" tintColor={color} size={size} />
+            ) : (
+              <Ionicons name="cart" size={22} color={color} />
+            ),
+        }}
+      />
+      <Tabs.Screen
         name="alerts"
         options={{
           title: "Alerts",
+          href: null,
           tabBarBadge: unreadCount > 0 ? unreadCount : undefined,
           tabBarIcon: ({ color, size }) =>
             isIOS ? (
               <SymbolView name="bell" tintColor={color} size={size} />
             ) : (
               <Ionicons name="notifications" size={22} color={color} />
+            ),
+        }}
+      />
+      <Tabs.Screen
+        name="streaks"
+        options={{
+          title: "Streaks",
+          href: null,
+          tabBarIcon: ({ color, size }) =>
+            isIOS ? (
+              <SymbolView name="trophy" tintColor={color} size={size} />
+            ) : (
+              <Ionicons name="trophy" size={22} color={color} />
             ),
         }}
       />

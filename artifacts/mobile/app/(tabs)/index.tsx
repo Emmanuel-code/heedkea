@@ -1,7 +1,8 @@
 import { Ionicons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
 import { LinearGradient } from "expo-linear-gradient";
-import { router } from "expo-router";
+import { router, useFocusEffect } from "expo-router";
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import React, { useEffect, useRef, useState } from "react";
 import {
   Animated,
@@ -11,6 +12,9 @@ import {
   Text,
   TouchableOpacity,
   View,
+  ActivityIndicator,
+  Alert,
+  Linking,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { AlertBanner } from "@/components/AlertBanner";
@@ -21,7 +25,14 @@ import { RiskGauge } from "@/components/RiskGauge";
 import { TrendArrow } from "@/components/TrendArrow";
 import { useApp } from "@/context/AppContext";
 import { useColors } from "@/hooks/useColors";
+import { AIInsightCard } from "@/components/AIInsightCard";
+import { PremiumModal } from "@/components/PremiumModal";
+import { VoiceLogModal } from "@/components/VoiceLogModal";
+import { VisualFoodModal } from "@/components/VisualFoodModal";
+import { convertToDisplay, formatGlucose } from "@/lib/units";
 import type { ConditionConfig } from "@/constants/conditions";
+import { analyzeDawnPhenomenon, DawnPhenomenonResult } from "@/services/dawnPhenomenonService";
+import { loadStreakData, StreakData } from "@/services/gamificationService";
 
 function TimeAgo({ timestamp }: { timestamp: number }) {
   const diff = Date.now() - timestamp;
@@ -48,6 +59,11 @@ function getGlucoseCategory(value: number, low: number, high: number) {
   if (value > high + 40) return { label: "Very High", color: "#DC2626" };
   if (value > high) return { label: "High", color: "#F59E0B" };
   return { label: "In Range", color: "#10B981" };
+}
+
+function DisplayGlucose({ value, unit }: { value?: number; unit: any }) {
+  if (value === undefined) return <Text>--</Text>;
+  return <Text>{convertToDisplay(value, unit)}</Text>;
 }
 
 /* ─── Glucose Hero (Type 1 & 2) ─── */
@@ -80,8 +96,10 @@ function GlucoseHeroCard({
               {config.id === "type1_diabetes" ? "Blood Glucose" : "Current Glucose"}
             </Text>
             <View style={styles.heroValueRow}>
-              <Text style={styles.heroValue}>{latestGlucose?.value ?? "--"}</Text>
-              <Text style={styles.heroUnit}>mg/dL</Text>
+              <Text style={styles.heroValue}>
+                <DisplayGlucose value={latestGlucose?.value} unit={profile.glucoseUnit} />
+              </Text>
+              <Text style={styles.heroUnit}>{profile.glucoseUnit || "mg/dL"}</Text>
             </View>
             {latestGlucose && glucoseCat && (
               <View style={styles.heroStatusRow}>
@@ -93,7 +111,7 @@ function GlucoseHeroCard({
             )}
             {config.id === "type1_diabetes" && latestGlucose && (
               <Text style={styles.heroSubNote}>
-                Target: {profile.lowThreshold}–{profile.highThreshold} mg/dL
+                Target: {formatGlucose(profile.lowThreshold, profile.glucoseUnit)}–{formatGlucose(profile.highThreshold, profile.glucoseUnit)}
               </Text>
             )}
           </View>
@@ -107,7 +125,7 @@ function GlucoseHeroCard({
         <View style={styles.heroFooter}>
           {[
             { val: `${inRangePct}%`, label: "In Range" },
-            { val: avgGlucose ? `${avgGlucose}` : "--", label: config.id === "type1_diabetes" ? "Avg mg/dL" : "Avg Today" },
+            { val: avgGlucose ? `${convertToDisplay(avgGlucose, profile.glucoseUnit)}` : "--", label: config.id === "type1_diabetes" ? `Avg ${profile.glucoseUnit}` : "Avg Today" },
             { val: `${readingCount}`, label: "Readings" },
           ].map((stat, i) => (
             <React.Fragment key={stat.label}>
@@ -266,13 +284,11 @@ function HypotensionHeroCard({ config, latestBP, bpTrend, readingCount, pulseAni
   );
 }
 
-/* ─── Wellness Hero (Other) ─── */
-function WellnessHeroCard({ config, latestBP, latestGlucose, adherence, pulseAnim }: any) {
-  const score = Math.round(
-    (adherence * 0.4) +
-    (latestBP && latestBP.systolic < 130 ? 30 : latestBP ? 10 : 20) +
-    (latestGlucose ? 30 : 20)
-  );
+/* ─── Wellness Hero (General Wellness) ─── */
+function WellnessHeroCard({ config, adherence, hydrationCount, symptomCount, pulseAnim }: any) {
+  const hydrationPoints = Math.min(Math.round((hydrationCount / 8) * 40), 40);
+  const symptomPoints = symptomCount === 0 ? 20 : symptomCount <= 1 ? 10 : 0;
+  const score = Math.round((adherence || 0) * 0.4 + hydrationPoints + symptomPoints + 40); // Base score of 40 + factors
 
   return (
     <Animated.View style={{ transform: [{ scale: pulseAnim }] }}>
@@ -283,48 +299,164 @@ function WellnessHeroCard({ config, latestBP, latestGlucose, adherence, pulseAni
         style={[styles.heroCard, { shadowColor: config.accentColor }]}
       >
         <View style={styles.heroTop}>
-          <View>
-            <Text style={styles.heroLabel}>Wellness Score</Text>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.heroLabel}>Wellbeing Score</Text>
             <View style={styles.heroValueRow}>
-              <Text style={styles.heroValue}>{score}</Text>
+              <Text style={styles.heroValue}>{Math.min(score, 100)}</Text>
               <Text style={styles.heroUnit}>/100</Text>
             </View>
             <Text style={styles.heroStatusBadge}>
-              {score >= 80 ? "Excellent" : score >= 60 ? "Good" : score >= 40 ? "Fair" : "Needs attention"}
+              {score >= 80 ? "Feeling Great" : score >= 60 ? "Good" : "Steady"}
             </Text>
           </View>
           <View style={styles.wellnessRing}>
-            <Text style={styles.wellnessRingVal}>{score}%</Text>
+            <Text style={styles.wellnessRingVal}>{Math.min(score, 100)}%</Text>
             <Text style={styles.wellnessRingLabel}>today</Text>
           </View>
         </View>
-        <View style={styles.heroFooter}>
-          {[
-            { val: latestBP ? `${latestBP.systolic}/${latestBP.diastolic}` : "--", label: "BP" },
-            { val: latestGlucose ? `${latestGlucose.value}` : "--", label: "Glucose" },
-            { val: `${adherence}%`, label: "Meds" },
-          ].map((stat, i) => (
-            <React.Fragment key={stat.label}>
-              {i > 0 && <View style={styles.heroStatDiv} />}
-              <View style={styles.heroStat}>
-                <Text style={styles.heroStatVal}>{stat.val}</Text>
-                <Text style={styles.heroStatLabel}>{stat.label}</Text>
-              </View>
-            </React.Fragment>
-          ))}
-        </View>
+        
+        <TouchableOpacity
+          style={styles.heroCheckinBtn}
+          onPress={() => {
+            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+            router.push("/log-symptoms");
+          }}
+        >
+          <Ionicons name="sparkles" size={16} color={config.accentColor} style={{ marginRight: 6 }} />
+          <Text style={[styles.heroCheckinBtnText, { color: config.accentColor }]}>How are you feeling today?</Text>
+        </TouchableOpacity>
       </LinearGradient>
     </Animated.View>
+  );
+}
+
+/* ─── Mindfulness Card (Box Breathing) ─── */
+function MindfulnessCard() {
+  const colors = useColors();
+  const [active, setActive] = useState(false);
+  const [phase, setPhase] = useState<"idle" | "inhale" | "hold1" | "exhale" | "hold2">("idle");
+  const [seconds, setSeconds] = useState(4);
+  const scaleVal = useRef(new Animated.Value(1)).current;
+  const intervalRef = useRef<any>(null);
+
+  const startBreathing = () => {
+    setActive(true);
+    runPhase("inhale", 4);
+  };
+
+  const stopBreathing = () => {
+    setActive(false);
+    setPhase("idle");
+    if (intervalRef.current) clearInterval(intervalRef.current);
+    scaleVal.setValue(1);
+  };
+
+  const runPhase = (nextPhase: typeof phase, duration: number) => {
+    setPhase(nextPhase);
+    setSeconds(duration);
+
+    if (nextPhase === "inhale") {
+      Animated.timing(scaleVal, { toValue: 1.4, duration: duration * 1000, useNativeDriver: true }).start();
+    } else if (nextPhase === "exhale") {
+      Animated.timing(scaleVal, { toValue: 1, duration: duration * 1000, useNativeDriver: true }).start();
+    }
+
+    let remaining = duration;
+    if (intervalRef.current) clearInterval(intervalRef.current);
+
+    intervalRef.current = setInterval(() => {
+      remaining -= 1;
+      setSeconds(remaining);
+      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+
+      if (remaining <= 0) {
+        clearInterval(intervalRef.current!);
+        if (nextPhase === "inhale") runPhase("hold1", 4);
+        else if (nextPhase === "hold1") runPhase("exhale", 4);
+        else if (nextPhase === "exhale") runPhase("hold2", 4);
+        else if (nextPhase === "hold2") runPhase("inhale", 4);
+      }
+    }, 1000);
+  };
+
+  useEffect(() => {
+    return () => { if (intervalRef.current) clearInterval(intervalRef.current); };
+  }, []);
+
+  const getInstructions = () => {
+    if (phase === "inhale") return "Breathe in slowly...";
+    if (phase === "hold1") return "Hold your breath...";
+    if (phase === "exhale") return "Exhale completely...";
+    if (phase === "hold2") return "Hold...";
+    return "Relax and center yourself";
+  };
+
+  return (
+    <GradientCard glass padding={20}>
+      <View style={styles.cardHeaderRow}>
+        <View style={[styles.cardIcon, { backgroundColor: "#8B5CF6" + "20" }]}>
+          <Ionicons name="leaf" size={20} color="#8B5CF6" />
+        </View>
+        <View style={{ flex: 1 }}>
+          <Text style={[styles.cardTitle, { color: colors.foreground }]}>Mindful Breathing</Text>
+          <Text style={[styles.cardSub, { color: colors.mutedForeground }]}>Guided box breathing (4-7-8)</Text>
+        </View>
+      </View>
+
+      <View style={{ alignItems: "center", marginVertical: 20 }}>
+        <Animated.View style={{
+          width: 80,
+          height: 80,
+          borderRadius: 40,
+          backgroundColor: "#8B5CF6" + "30",
+          alignItems: "center",
+          justifyContent: "center",
+          transform: [{ scale: scaleVal }],
+          borderWidth: 2,
+          borderColor: "#8B5CF6"
+        }}>
+          <Text style={{ fontSize: 24, fontWeight: "bold", color: "#8B5CF6" }}>
+            {phase === "idle" ? "🧘" : seconds}
+          </Text>
+        </Animated.View>
+        <Text style={{ fontSize: 16, fontFamily: "Inter_600SemiBold", color: colors.foreground, marginTop: 24 }}>
+          {getInstructions()}
+        </Text>
+      </View>
+
+      <TouchableOpacity
+        style={[styles.symptomSaveBtn, { backgroundColor: active ? colors.destructive : "#8B5CF6", marginTop: 10 }]}
+        onPress={active ? stopBreathing : startBreathing}
+      >
+        <Text style={styles.symptomSaveBtnText}>{active ? "Stop Exercise" : "Start Guided Breathing"}</Text>
+      </TouchableOpacity>
+    </GradientCard>
   );
 }
 
 /* ─── Insulin Reminder Card (Type 1 only) ─── */
 function InsulinReminderCard({ accentColor }: { accentColor: string }) {
   const colors = useColors();
-  const [dosed, setDosed] = useState(false);
+  const { medications, toggleMedicationTaken } = useApp();
+  // ISSUE-008: Find an insulin medication to log against
+  const insulinMed = medications.find((m) =>
+    m.name.toLowerCase().includes("insulin") || m.type?.toLowerCase().includes("insulin")
+  );
+  const todayDate = new Date().toISOString().split("T")[0];
+  const [dosed, setDosed] = useState(insulinMed?.taken?.[todayDate]?.[0] ?? false);
+
+  const handleLogDose = () => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    if (insulinMed) {
+      toggleMedicationTaken(insulinMed.id, todayDate, 0);
+      setDosed(!dosed);
+    } else {
+      setDosed(!dosed);
+    }
+  };
 
   return (
-    <GradientCard style={{}} padding={20}>
+    <GradientCard glass padding={20}>
       <View style={styles.cardHeaderRow}>
         <View style={[styles.cardIcon, { backgroundColor: "#6366F1" + "20" }]}>
           <Ionicons name="medical" size={20} color="#6366F1" />
@@ -337,10 +469,7 @@ function InsulinReminderCard({ accentColor }: { accentColor: string }) {
         </View>
         <TouchableOpacity
           style={[styles.insulinBtn, { backgroundColor: dosed ? "#10B981" + "20" : "#6366F1" + "20", borderColor: dosed ? "#10B981" : "#6366F1" }]}
-          onPress={() => {
-            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-            setDosed(!dosed);
-          }}
+          onPress={handleLogDose}
         >
           <Ionicons name={dosed ? "checkmark-circle" : "add-circle"} size={20} color={dosed ? "#10B981" : "#6366F1"} />
           <Text style={[styles.insulinBtnText, { color: dosed ? "#10B981" : "#6366F1" }]}>
@@ -363,17 +492,45 @@ function InsulinReminderCard({ accentColor }: { accentColor: string }) {
   );
 }
 
-/* ─── Symptom Log Card (Hypotension / Hypertension) ─── */
+/* ─── Symptom Log Card (General Wellness / Hypertension / Hypotension) ─── */
 function SymptomLogCard({ condition, accentColor }: { condition: string; accentColor: string }) {
   const colors = useColors();
+  const { addSymptomEntry, profile } = useApp();
 
   const hypoSymptoms = ["Dizziness", "Fainting", "Blurred vision", "Nausea", "Cold sweat"];
   const hypertensionSymptoms = ["Headache", "Neck pain", "Palpitations", "Shortness of breath", "Blurred vision"];
-  const symptoms = condition === "hypotension" ? hypoSymptoms : hypertensionSymptoms;
+  const wellnessSymptoms = ["Fatigue", "Brain fog", "Insomnia", "Joint pain", "Anxiety", "Bloating", "Headache"];
+  const symptoms = condition === "hypotension" ? hypoSymptoms : condition === "hypertension" ? hypertensionSymptoms : wellnessSymptoms;
+
   const [logged, setLogged] = useState<string[]>([]);
+  const [saving, setSaving] = useState(false);
+
+  const getAINursingPlan = (selected: string[]) => {
+    const plans: Record<string, string> = {
+      "Dizziness": "Sit/lie down. Sip water. Avoid sudden movements.",
+      "Fainting": "Lie flat, elevate legs, stay cool. Contact doctor if new.",
+      "Blurred vision": "Rest eyes. Avoid reading/screens. Check your vitals.",
+      "Nausea": "Sip warm ginger tea/water. Avoid tight waistbands.",
+      "Cold sweat": "Rest quietly, monitor body temperature & heart rate.",
+      "Headache": "Rest in a quiet, dark room. Apply a cool compress.",
+      "Neck pain": "Practice gentle stretching and apply mild heat.",
+      "Palpitations": "Sit down. Breathe deep & slow. Relax your chest.",
+      "Shortness of breath": "Sit upright, breathe control, seek help if severe.",
+      "Fatigue": "Take short breaks, prioritize rest, check hydration.",
+      "Brain fog": "Minimize clutter, focus on one task, take fresh air.",
+      "Insomnia": "Keep room cool & dark, relax 30m before bedtime.",
+      "Joint pain": "Apply warmth to joints, try low-impact movements.",
+      "Anxiety": "Try 4-7-8 breathing. Ground your feet on the floor.",
+      "Bloating": "Take a short walk, drink warm peppermint tea."
+    };
+    
+    const tips = selected.map(s => plans[s]).filter(Boolean);
+    if (tips.length === 0) return "Select symptoms to generate a customized AI nursing care plan.";
+    return tips.join(" ");
+  };
 
   return (
-    <GradientCard style={{}} padding={20}>
+    <GradientCard glass padding={20}>
       <View style={styles.cardHeaderRow}>
         <View style={[styles.cardIcon, { backgroundColor: accentColor + "20" }]}>
           <Ionicons name="body" size={20} color={accentColor} />
@@ -381,7 +538,7 @@ function SymptomLogCard({ condition, accentColor }: { condition: string; accentC
         <View style={{ flex: 1 }}>
           <Text style={[styles.cardTitle, { color: colors.foreground }]}>Symptom Check</Text>
           <Text style={[styles.cardSub, { color: colors.mutedForeground }]}>
-            {condition === "hypotension" ? "Low BP symptoms now?" : "Tap any symptoms you feel now"}
+            {condition === "other" ? "How are you feeling today?" : "Tap symptoms you feel now"}
           </Text>
         </View>
       </View>
@@ -399,35 +556,96 @@ function SymptomLogCard({ condition, accentColor }: { condition: string; accentC
                 Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
                 setLogged((p) => active ? p.filter((x) => x !== s) : [...p, s]);
               }}
+              accessibilityLabel={`Symptom: ${s}${active ? " (selected)" : ""}`}
+              accessibilityRole="checkbox"
             >
               <Text style={[styles.symptomChipText, { color: active ? accentColor : colors.foreground }]}>{s}</Text>
             </TouchableOpacity>
           );
         })}
       </View>
+      
       {logged.length > 0 && (
-        <TouchableOpacity
-          style={[styles.symptomSaveBtn, { backgroundColor: accentColor }]}
-          onPress={() => {
-            Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-            setLogged([]);
-          }}
-        >
-          <Text style={styles.symptomSaveBtnText}>Save Symptom Log</Text>
-        </TouchableOpacity>
+        <View style={[styles.nursingPlanBox, { backgroundColor: colors.muted, borderColor: colors.border }]}>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 6, marginBottom: 6 }}>
+            <Ionicons name="medical-outline" size={16} color={accentColor} />
+            <Text style={{ fontSize: 13, fontFamily: "Inter_700Bold", color: colors.foreground }}>AI Nursing Care Plan</Text>
+          </View>
+          <Text style={{ fontSize: 13, color: colors.mutedForeground, lineHeight: 18 }}>
+            {getAINursingPlan(logged)}
+          </Text>
+        </View>
+      )}
+
+      {logged.length > 0 && (
+        <View style={{ flexDirection: "row", gap: 10, marginTop: 12 }}>
+          <TouchableOpacity
+            style={[styles.symptomSaveBtn, { backgroundColor: saving ? colors.muted : accentColor, flex: 1, marginTop: 0 }]}
+            onPress={async () => {
+              if (saving) return;
+              setSaving(true);
+              Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+              await addSymptomEntry(logged, 2, "");
+              setLogged([]);
+              setSaving(false);
+            }}
+          >
+            <Text style={styles.symptomSaveBtnText}>{saving ? "Saving..." : "Save Log"}</Text>
+          </TouchableOpacity>
+          
+          <TouchableOpacity
+            style={[styles.doctorCallBtn, { borderColor: accentColor, flex: 1 }]}
+            onPress={() => {
+              Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+              if (profile.doctorPhone) {
+                Linking.openURL(`tel:${profile.doctorPhone}`);
+              } else {
+                Alert.alert(
+                  "Doctor Contact Missing",
+                  "Configure your doctor's phone number in Settings to call directly.",
+                  [
+                    { text: "Cancel", style: "cancel" },
+                    { text: "Settings", onPress: () => router.push("/(tabs)/settings") }
+                  ]
+                );
+              }
+            }}
+          >
+            <Ionicons name="call" size={16} color={accentColor} style={{ marginRight: 6 }} />
+            <Text style={[styles.doctorCallBtnText, { color: accentColor }]}>Reach Doctor</Text>
+          </TouchableOpacity>
+        </View>
       )}
     </GradientCard>
   );
 }
 
-/* ─── Hydration Card (Hypotension only) ─── */
+/* ─── Hydration Card ─── */
 function HydrationCard({ accentColor }: { accentColor: string }) {
   const colors = useColors();
   const [glasses, setGlasses] = useState(0);
   const goal = 8;
 
+  useFocusEffect(
+    React.useCallback(() => {
+      const todayKey = `hydration_${new Date().toISOString().split("T")[0]}`;
+      AsyncStorage.getItem(todayKey).then((val) => {
+        if (val) setGlasses(parseInt(val, 10));
+        else setGlasses(0);
+      });
+    }, [])
+  );
+
+  const handleGlassPress = (i: number) => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    const next = i < glasses ? i : i + 1;
+    setGlasses(next);
+    const todayKey = `hydration_${new Date().toISOString().split("T")[0]}`;
+    AsyncStorage.setItem(todayKey, String(next));
+  };
+
   return (
-    <GradientCard style={{}} padding={20}>
+    <GradientCard glass padding={20}>
       <View style={styles.cardHeaderRow}>
         <View style={[styles.cardIcon, { backgroundColor: "#06B6D4" + "20" }]}>
           <Ionicons name="water" size={20} color="#06B6D4" />
@@ -444,10 +662,9 @@ function HydrationCard({ accentColor }: { accentColor: string }) {
         {Array.from({ length: goal }).map((_, i) => (
           <TouchableOpacity
             key={i}
-            onPress={() => {
-              Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-              setGlasses(i < glasses ? i : i + 1);
-            }}
+            onPress={() => handleGlassPress(i)}
+            accessibilityLabel={`Glass ${i + 1} of ${goal}${i < glasses ? " (filled)" : ""}`}
+            accessibilityRole="button"
           >
             <Ionicons
               name={i < glasses ? "water" : "water-outline"}
@@ -471,9 +688,18 @@ function HydrationCard({ accentColor }: { accentColor: string }) {
 function A1CTrackerCard({ condition, accentColor }: { condition: string; accentColor: string }) {
   const colors = useColors();
   const target = condition === "type1_diabetes" ? "< 7%" : "< 7.5%";
+  const [a1c, setA1c] = useState<{ value: number; timestamp: number } | null>(null);
+
+  useFocusEffect(
+    React.useCallback(() => {
+      AsyncStorage.getItem("latestA1C").then((data) => {
+        if (data) setA1c(JSON.parse(data));
+      });
+    }, [])
+  );
 
   return (
-    <GradientCard style={{}} padding={20}>
+    <GradientCard glass padding={20}>
       <View style={styles.cardHeaderRow}>
         <View style={[styles.cardIcon, { backgroundColor: accentColor + "20" }]}>
           <Ionicons name="stats-chart" size={20} color={accentColor} />
@@ -482,17 +708,30 @@ function A1CTrackerCard({ condition, accentColor }: { condition: string; accentC
           <Text style={[styles.cardTitle, { color: colors.foreground }]}>A1C Tracker</Text>
           <Text style={[styles.cardSub, { color: colors.mutedForeground }]}>Target: {target}</Text>
         </View>
-        <TouchableOpacity onPress={() => router.push("/learn" as any)}>
+        <TouchableOpacity onPress={() => router.push("/learn" as any)} accessible={true} accessibilityRole="button" accessibilityLabel="Learn more about A1C">
           <Text style={[styles.viewAll, { color: accentColor }]}>Learn more</Text>
         </TouchableOpacity>
       </View>
       <View style={[styles.a1cBox, { backgroundColor: colors.muted }]}>
-        <Text style={[styles.a1cPlaceholder, { color: colors.mutedForeground }]}>
-          No A1C recorded yet. Your doctor typically tests this every 3 months.
-        </Text>
-        <TouchableOpacity style={[styles.a1cAddBtn, { borderColor: accentColor }]}>
+        {a1c ? (
+          <View style={{ flexDirection: "row", alignItems: "baseline", justifyContent: "center", gap: 8, paddingVertical: 8 }}>
+            <Text style={{ fontSize: 32, fontFamily: "Inter_800ExtraBold", color: colors.foreground }}>{a1c.value}%</Text>
+            <Text style={{ fontSize: 13, color: colors.mutedForeground }}>recorded <TimeAgo timestamp={a1c.timestamp} /></Text>
+          </View>
+        ) : (
+          <Text style={[styles.a1cPlaceholder, { color: colors.mutedForeground }]}>
+            No A1C recorded yet. Your doctor typically tests this every 3 months.
+          </Text>
+        )}
+        <TouchableOpacity 
+          style={[styles.a1cAddBtn, { borderColor: accentColor, marginTop: 8 }]}
+          onPress={() => router.push("/log-a1c" as any)}
+          accessible={true}
+          accessibilityRole="button"
+          accessibilityLabel="Add A1C Result"
+        >
           <Ionicons name="add" size={14} color={accentColor} />
-          <Text style={[styles.a1cAddText, { color: accentColor }]}>Add A1C Result</Text>
+          <Text style={[styles.a1cAddText, { color: accentColor }]}>{a1c ? "Update A1C Result" : "Add A1C Result"}</Text>
         </TouchableOpacity>
       </View>
     </GradientCard>
@@ -513,7 +752,7 @@ function RiskCard({ condition, riskLevel, accentColor }: { condition: string; ri
   const info = riskLabels[condition] ?? riskLabels.other;
 
   return (
-    <GradientCard style={{}} padding={20}>
+    <GradientCard glass padding={20}>
       <View style={styles.riskHeader}>
         <View>
           <Text style={[styles.cardTitle, { color: colors.foreground }]}>{info.title}</Text>
@@ -533,7 +772,7 @@ function MedicationCard({ adherence, accentColor }: { adherence: number; accentC
   const colors = useColors();
 
   return (
-    <GradientCard style={{}} padding={20}>
+    <GradientCard glass padding={20}>
       <View style={styles.adherenceHeader}>
         <View>
           <Text style={[styles.cardTitle, { color: colors.foreground }]}>Today's Medications</Text>
@@ -577,47 +816,37 @@ function DailyStatsCard({
   bpReadings,
 }: any) {
   const colors = useColors();
+  const { profile, getConditionConfig } = useApp();
+  const config = getConditionConfig();
 
-  const statsByCondition: Record<string, Array<{ label: string; value: string; icon: string; color: string }>> = {
-    type1_diabetes: [
-      { label: "Time in Range", value: `${inRangePct}%`, icon: "checkmark-circle", color: "#10B981" },
-      { label: "Avg Glucose", value: avgGlucose ? `${avgGlucose} mg/dL` : "--", icon: "water", color: accentColor },
-      { label: "Meds Taken", value: `${adherence}%`, icon: "medkit", color: "#14B8A6" },
-      { label: "Readings", value: `${glucoseReadings.length}`, icon: "list", color: "#6366F1" },
-    ],
-    type2_diabetes: [
-      { label: "Time in Range", value: `${inRangePct}%`, icon: "checkmark-circle", color: "#10B981" },
-      { label: "Avg Glucose", value: avgGlucose ? `${avgGlucose} mg/dL` : "--", icon: "pulse", color: accentColor },
-      { label: "Medication", value: `${adherence}%`, icon: "medkit", color: "#14B8A6" },
-      { label: "Today's Logs", value: `${glucoseReadings.filter((r: any) => new Date(r.timestamp).toDateString() === new Date().toDateString()).length}`, icon: "calendar", color: "#6366F1" },
-    ],
-    hypertension: [
-      { label: "In BP Target", value: `${inBPPct}%`, icon: "checkmark-circle", color: "#10B981" },
-      { label: "Avg Systolic", value: avgSystolic ? `${avgSystolic} mmHg` : "--", icon: "heart", color: accentColor },
-      { label: "Medication", value: `${adherence}%`, icon: "medkit", color: "#14B8A6" },
-      { label: "Readings", value: `${bpReadings.length}`, icon: "list", color: "#6366F1" },
-    ],
-    hypotension: [
-      { label: "Safe Readings", value: bpReadings.length > 0 ? `${Math.round((bpReadings.filter((r: any) => r.systolic >= 90).length / bpReadings.length) * 100)}%` : "--", icon: "shield-checkmark", color: "#10B981" },
-      { label: "Last BP", value: bpReadings[0] ? `${bpReadings[0].systolic}/${bpReadings[0].diastolic}` : "--", icon: "heart", color: accentColor },
-      { label: "Medication", value: `${adherence}%`, icon: "medkit", color: "#14B8A6" },
-      { label: "Readings", value: `${bpReadings.length}`, icon: "list", color: "#6366F1" },
-    ],
-    other: [
-      { label: "Vitals Logged", value: `${glucoseReadings.length + bpReadings.length}`, icon: "analytics", color: accentColor },
-      { label: "Medication", value: `${adherence}%`, icon: "medkit", color: "#14B8A6" },
-      { label: "BP", value: bpReadings[0] ? `${bpReadings[0].systolic}/${bpReadings[0].diastolic}` : "--", icon: "heart", color: "#EF4444" },
-      { label: "Glucose", value: glucoseReadings[0] ? `${glucoseReadings[0].value}` : "--", icon: "water", color: "#0EA5E9" },
-    ],
-  };
+  const stats = [];
 
-  const stats = statsByCondition[condition] ?? statsByCondition.other;
+  if (config.features.glucoseTracking) {
+    stats.push({ label: "Avg Glucose", value: avgGlucose ? `${convertToDisplay(avgGlucose, profile.glucoseUnit)} ${profile.glucoseUnit}` : "--", icon: "water", color: accentColor });
+    stats.push({ label: "Time in Range", value: `${inRangePct}%`, icon: "checkmark-circle", color: "#10B981" });
+    stats.push({ label: "Glucose Logs", value: `${glucoseReadings.length}`, icon: "list", color: "#6366F1" });
+  }
+
+  if (config.features.bpTracking) {
+    stats.push({ label: "In BP Target", value: `${inBPPct}%`, icon: "shield-checkmark", color: "#10B981" });
+    stats.push({ label: "Avg Systolic", value: avgSystolic ? `${avgSystolic} mmHg` : "--", icon: "heart", color: accentColor });
+    stats.push({ label: "BP Logs", value: `${bpReadings.length}`, icon: "list", color: "#6366F1" });
+  }
+
+  stats.push({ label: "Medication", value: `${adherence}%`, icon: "medkit", color: "#14B8A6" });
+
+  if (!config.features.glucoseTracking && !config.features.bpTracking) {
+    stats.push({ label: "Vitals Logged", value: `${glucoseReadings.length + bpReadings.length}`, icon: "analytics", color: accentColor });
+  }
+
+  // Cap to 4 items for a 2x2 grid
+  const displayStats = stats.slice(0, 4);
 
   return (
-    <GradientCard style={{}} padding={20}>
+    <GradientCard glass padding={20}>
       <Text style={[styles.cardTitle, { color: colors.foreground, marginBottom: 12 }]}>Daily Summary</Text>
       <View style={styles.statsGrid}>
-        {stats.map((stat) => (
+        {displayStats.map((stat) => (
           <View key={stat.label} style={[styles.statBox, { backgroundColor: colors.muted }]}>
             <Ionicons name={stat.icon as any} size={20} color={stat.color} />
             <Text style={[styles.statVal, { color: colors.foreground }]}>{stat.value}</Text>
@@ -632,17 +861,36 @@ function DailyStatsCard({
 /* ─── Recent Readings ─── */
 function RecentReadingsCard({ condition, bpReadings, glucoseReadings, profile, accentColor }: any) {
   const colors = useColors();
-  const isBP = condition === "hypertension" || condition === "hypotension";
-  const showBoth = condition === "other";
+  const { getConditionConfig } = useApp();
+  const config = getConditionConfig();
+  
+  const showBP = config.features.bpTracking;
+  const showGlucose = config.features.glucoseTracking;
 
-  const hasData = showBoth
-    ? glucoseReadings.length > 0 || bpReadings.length > 0
-    : isBP ? bpReadings.length > 0 : glucoseReadings.length > 0;
+  const hasData = (showGlucose && glucoseReadings.length > 0) || (showBP && bpReadings.length > 0);
 
-  if (!hasData) return null;
+  if (!hasData) {
+    return (
+      <GradientCard glass padding={24}>
+        <View style={{ alignItems: 'center', justifyContent: 'center', paddingVertical: 12 }}>
+          <Ionicons name="folder-open-outline" size={48} color={colors.mutedForeground} style={{ opacity: 0.5, marginBottom: 12 }} />
+          <Text style={[styles.cardTitle, { color: colors.foreground, textAlign: 'center', marginBottom: 6 }]}>No Readings Yet</Text>
+          <Text style={{ color: colors.mutedForeground, textAlign: 'center', fontSize: 14, fontFamily: 'Inter_400Regular', marginBottom: 16 }}>
+            Start tracking your vitals to see trends and A.I. insights here.
+          </Text>
+          <TouchableOpacity 
+            style={{ backgroundColor: accentColor, paddingHorizontal: 20, paddingVertical: 10, borderRadius: 20 }}
+            onPress={() => router.push(showGlucose ? "/log-glucose" : "/log-bp")}
+          >
+            <Text style={{ color: '#fff', fontFamily: 'Inter_600SemiBold', fontSize: 14 }}>Log First Reading</Text>
+          </TouchableOpacity>
+        </View>
+      </GradientCard>
+    );
+  }
 
   return (
-    <GradientCard style={{}} padding={16}>
+    <GradientCard glass padding={16}>
       <View style={styles.recentHeader}>
         <Text style={[styles.cardTitle, { color: colors.foreground }]}>Recent Readings</Text>
         <TouchableOpacity onPress={() => router.push("/(tabs)/history")}>
@@ -650,7 +898,7 @@ function RecentReadingsCard({ condition, bpReadings, glucoseReadings, profile, a
         </TouchableOpacity>
       </View>
 
-      {(isBP || showBoth) && bpReadings.slice(0, showBoth ? 2 : 4).map((r: any) => {
+      {showBP && bpReadings.slice(0, showGlucose ? 2 : 4).map((r: any) => {
         const cat = getBPCategory(r.systolic, r.diastolic);
         return (
           <View key={r.id} style={[styles.readingRow, { borderBottomColor: colors.border }]}>
@@ -670,15 +918,15 @@ function RecentReadingsCard({ condition, bpReadings, glucoseReadings, profile, a
         );
       })}
 
-      {(!isBP || showBoth) && glucoseReadings.slice(0, showBoth ? 2 : 4).map((r: any) => {
+      {showGlucose && glucoseReadings.slice(0, showBP ? 2 : 4).map((r: any) => {
         const cat = getGlucoseCategory(r.value, profile.lowThreshold, profile.highThreshold);
         return (
           <View key={r.id} style={[styles.readingRow, { borderBottomColor: colors.border }]}>
             <View style={[styles.readingDot, { backgroundColor: cat.color }]} />
             <Ionicons name="water" size={13} color={colors.mutedForeground} style={{ marginRight: 2 }} />
             <Text style={[styles.readingPrimary, { color: colors.foreground }]}>
-              {r.value}{" "}
-              <Text style={{ color: colors.mutedForeground, fontSize: 12 }}>mg/dL</Text>
+              {convertToDisplay(r.value, profile.glucoseUnit)}{" "}
+              <Text style={{ color: colors.mutedForeground, fontSize: 12 }}>{profile.glucoseUnit}</Text>
             </Text>
             <Text style={[styles.readingSecondary, { color: colors.mutedForeground }]}>
               {r.mealContext?.replace("_", " ") ?? ""}
@@ -690,6 +938,45 @@ function RecentReadingsCard({ condition, bpReadings, glucoseReadings, profile, a
         );
       })}
     </GradientCard>
+  );
+}
+
+/* ═══════════════════════════════════════════════════
+   SKELETON LOADER
+═══════════════════════════════════════════════════ */
+function SkeletonDashboard() {
+  const colors = useColors();
+  const insets = useSafeAreaInsets();
+  const pulseAnim = useRef(new Animated.Value(0.4)).current;
+
+  useEffect(() => {
+    Animated.loop(
+      Animated.sequence([
+        Animated.timing(pulseAnim, { toValue: 1, duration: 1000, useNativeDriver: true }),
+        Animated.timing(pulseAnim, { toValue: 0.4, duration: 1000, useNativeDriver: true })
+      ])
+    ).start();
+  }, [pulseAnim]);
+
+  return (
+    <View style={[styles.container, { backgroundColor: colors.background }]}>
+      <View style={[styles.header, { paddingTop: insets.top + 8, marginBottom: 20 }]}>
+        <View>
+          <Animated.View style={{ width: 100, height: 16, backgroundColor: colors.border, borderRadius: 8, opacity: pulseAnim, marginBottom: 8 }} />
+          <Animated.View style={{ width: 160, height: 28, backgroundColor: colors.border, borderRadius: 8, opacity: pulseAnim }} />
+        </View>
+        <Animated.View style={{ width: 40, height: 40, backgroundColor: colors.border, borderRadius: 20, opacity: pulseAnim }} />
+      </View>
+      <View style={{ paddingHorizontal: 20, gap: 16 }}>
+        <Animated.View style={{ width: '100%', height: 180, backgroundColor: colors.border, borderRadius: 24, opacity: pulseAnim }} />
+        <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
+          <Animated.View style={{ width: '31%', height: 90, backgroundColor: colors.border, borderRadius: 16, opacity: pulseAnim }} />
+          <Animated.View style={{ width: '31%', height: 90, backgroundColor: colors.border, borderRadius: 16, opacity: pulseAnim }} />
+          <Animated.View style={{ width: '31%', height: 90, backgroundColor: colors.border, borderRadius: 16, opacity: pulseAnim }} />
+        </View>
+        <Animated.View style={{ width: '100%', height: 150, backgroundColor: colors.border, borderRadius: 24, opacity: pulseAnim }} />
+      </View>
+    </View>
   );
 }
 
@@ -707,6 +994,7 @@ export default function DashboardScreen() {
     getConditionConfig,
     glucoseReadings,
     bpReadings,
+    symptomEntries,
     getLatestGlucose,
     getLatestBP,
     getGlucoseTrend,
@@ -714,9 +1002,16 @@ export default function DashboardScreen() {
     getPrimaryRiskLevel,
     getMedicationAdherence,
     isOffline,
+    isPro,
+    envMode,
   } = useApp();
 
   const condConfig = getConditionConfig();
+  
+  if (!condConfig) {
+    return <SkeletonDashboard />;
+  }
+
   const accentColor = condConfig.accentColor;
 
   const latestGlucose = getLatestGlucose();
@@ -727,7 +1022,39 @@ export default function DashboardScreen() {
   const adherence = getMedicationAdherence();
   const unreadAlerts = alerts.filter((a) => !a.read);
 
+  const [showPremium, setShowPremium] = useState(false);
+  const [showVoiceLog, setShowVoiceLog] = useState(false);
+  const [showVisualFood, setShowVisualFood] = useState(false);
+  const [streakData, setStreakData] = useState<StreakData | null>(null);
+  const [dawnResult, setDawnResult] = useState<DawnPhenomenonResult | null>(null);
+  const [hydrationCount, setHydrationCount] = useState(0);
+  const [symptomCount, setSymptomCount] = useState(0);
   const pulseAnim = useRef(new Animated.Value(1)).current;
+
+  useFocusEffect(
+    React.useCallback(() => {
+      loadStreakData().then(setStreakData);
+      
+      const todayKey = `hydration_${new Date().toISOString().split("T")[0]}`;
+      AsyncStorage.getItem(todayKey).then((val) => {
+        if (val) setHydrationCount(parseInt(val, 10));
+        else setHydrationCount(0);
+      });
+
+      // Count symptoms logged today
+      const todayStart = new Date().setHours(0, 0, 0, 0);
+      const todaySympt = symptomEntries.filter(entry => entry.timestamp >= todayStart);
+      setSymptomCount(todaySympt.reduce((acc, curr) => acc + curr.symptoms.length, 0));
+
+      if (condConfig.features.glucoseTracking) {
+        if (glucoseReadings.length > 0) {
+          setDawnResult(analyzeDawnPhenomenon(glucoseReadings));
+        }
+      } else {
+        setDawnResult(null);
+      }
+    }, [glucoseReadings, condConfig.features.glucoseTracking])
+  );
 
   const isAbnormal =
     condition === "hypertension"
@@ -777,10 +1104,32 @@ export default function DashboardScreen() {
   ).length;
   const inBPPct = recentBPs.length > 0 ? Math.round((inBPTarget / recentBPs.length) * 100) : 0;
 
-  const cards = condConfig.dashboardCards;
+  const cards = condConfig.dashboardCards.filter(card => {
+    if (card === "insulin_reminder" || card === "glucose_hero") return condConfig.features.insulinTracking || condConfig.features.glucoseTracking;
+    if (card === "bp_hero") return condConfig.features.bpTracking;
+    if (card === "hydration") return condConfig.features.bpTracking; // Simplified for now
+    return true;
+  });
+
+  const activeQuickActions = condConfig.quickActions.filter(action => {
+    if (!action.featureKey) return true;
+    
+    // Check if the feature is enabled in the config
+    const featureEnabled = condConfig.features[action.featureKey];
+    if (!featureEnabled) return false;
+
+    // Additional check based on user setup answers
+    if (action.featureKey === "insulinTracking") {
+      const usesInsulin = profile.conditionAnswers?.["uses_insulin"] !== "no";
+      return usesInsulin;
+    }
+    
+    return true;
+  });
 
   return (
     <View style={[styles.container, { backgroundColor: colors.background }]}>
+      <PremiumModal visible={showPremium} onClose={() => setShowPremium(false)} />
       {isOffline && (
         <View style={[styles.offlineBanner, { backgroundColor: colors.warning }]}>
           <Ionicons name="cloud-offline" size={14} color="#fff" />
@@ -795,6 +1144,12 @@ export default function DashboardScreen() {
           { paddingBottom: insets.bottom + (Platform.OS === "web" ? 100 : 90), paddingTop: Platform.OS === "web" ? 67 : 0 },
         ]}
       >
+        {envMode === "demo" && (
+          <View style={[styles.demoBanner, { backgroundColor: "#F59E0B" }]}>
+            <Ionicons name="flask" size={14} color="#fff" />
+            <Text style={styles.demoBannerText}>RUNNING IN DEMO MODE (SIMULATED DATA)</Text>
+          </View>
+        )}
         {/* Header */}
         <View style={[styles.header, { paddingTop: insets.top + 8 }]}>
           <View>
@@ -802,6 +1157,41 @@ export default function DashboardScreen() {
             <Text style={[styles.name, { color: colors.foreground }]}>{profile.name || "there"}</Text>
           </View>
           <View style={styles.headerRight}>
+            {streakData && (
+              <TouchableOpacity
+                style={[
+                  styles.streakHeaderPill,
+                  {
+                    backgroundColor:
+                      streakData.currentStreak >= 3 ? "#F59E0B18" : colors.primary + "15",
+                    borderColor:
+                      streakData.currentStreak >= 3 ? "#F59E0B40" : colors.primary + "30",
+                  },
+                ]}
+                onPress={() => {
+                  Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                  router.push("/(tabs)/streaks" as any);
+                }}
+                accessibilityLabel={`${streakData.currentStreak} day streak. Tap to view streaks and badges.`}
+              >
+                <Ionicons
+                  name="flame"
+                  size={14}
+                  color={streakData.currentStreak >= 3 ? "#F59E0B" : colors.primary}
+                />
+                <Text
+                  style={[
+                    styles.streakHeaderPillText,
+                    {
+                      color:
+                        streakData.currentStreak >= 3 ? "#F59E0B" : colors.primary,
+                    },
+                  ]}
+                >
+                  {streakData.currentStreak}
+                </Text>
+              </TouchableOpacity>
+            )}
             <View style={[styles.conditionPill, { backgroundColor: accentColor + "18" }]}>
               <Ionicons name={condConfig.icon as any} size={13} color={accentColor} />
               <Text style={[styles.conditionPillText, { color: accentColor }]}>{condConfig.shortLabel}</Text>
@@ -825,6 +1215,11 @@ export default function DashboardScreen() {
         </View>
 
         <Text style={[styles.dateText, { color: colors.mutedForeground }]}>{today}</Text>
+
+        {/* AI Insight Section */}
+        <View style={{ marginTop: 8 }}>
+          <AIInsightCard />
+        </View>
 
         {unreadAlerts.slice(0, 1).map((alert) => (
           <AlertBanner
@@ -868,69 +1263,120 @@ export default function DashboardScreen() {
             pulseAnim={pulseAnim}
           />
         )}
-        {condition === "other" && (
+        {cards.includes("wellness_hero") && (
           <WellnessHeroCard
             config={condConfig}
-            latestBP={latestBP}
-            latestGlucose={latestGlucose}
             adherence={adherence}
+            hydrationCount={hydrationCount}
+            symptomCount={symptomCount}
             pulseAnim={pulseAnim}
           />
         )}
 
         {/* ── Quick Actions ── */}
-        <View style={styles.quickActions}>
-          {condConfig.quickActions.map((action) => (
+        <View style={styles.quickGrid}>
+          {activeQuickActions.map((action) => (
             <TouchableOpacity
               key={action.label}
-              style={[styles.quickBtn, { backgroundColor: action.color + "14", borderColor: action.color + "35" }]}
+              style={[styles.quickCard, { backgroundColor: colors.card, borderColor: colors.border }]}
               onPress={() => {
                 Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-                router.push(action.route as any);
+                if (action.route === 'vision') {
+                  setShowVisualFood(true);
+                } else {
+                  router.push(action.route as any);
+                }
               }}
-              activeOpacity={0.75}
             >
-              <View style={[styles.quickIcon, { backgroundColor: action.color + "25" }]}>
-                <Ionicons name={action.icon as any} size={22} color={action.color} />
+              <View style={[styles.quickIcon, { backgroundColor: action.color + "15" }]}>
+                <Ionicons name={action.icon as any} size={20} color={action.color} />
               </View>
               <Text style={[styles.quickLabel, { color: colors.foreground }]}>{action.label}</Text>
             </TouchableOpacity>
           ))}
         </View>
 
-        {/* ── Condition-specific cards in config order ── */}
-        {cards.includes("risk_prediction") && (
-          <RiskCard condition={condition ?? "other"} riskLevel={riskLevel} accentColor={accentColor} />
+        {/* ── Condition-specific cards stacked vertically for responsiveness ── */}
+        <View style={{ gap: 16 }}>
+          {cards.includes("risk_prediction") && (
+            <RiskCard condition={condition ?? "other"} riskLevel={riskLevel} accentColor={accentColor} />
+          )}
+          {cards.includes("insulin_reminder") && (
+            <InsulinReminderCard accentColor={accentColor} />
+          )}
+          {cards.includes("medication_adherence") && (
+            <MedicationCard adherence={adherence} accentColor={accentColor} />
+          )}
+          {cards.includes("symptom_log") && (
+            <SymptomLogCard condition={condition ?? "other"} accentColor={accentColor} />
+          )}
+          {cards.includes("hydration") && (
+            <HydrationCard accentColor={accentColor} />
+          )}
+          {cards.includes("mindfulness") && (
+            <MindfulnessCard />
+          )}
+          {cards.includes("a1c_tracker") && (
+            <A1CTrackerCard condition={condition ?? "other"} accentColor={accentColor} />
+          )}
+          {cards.includes("daily_stats") && (
+            <DailyStatsCard
+              condition={condition ?? "other"}
+              accentColor={accentColor}
+              inRangePct={inRangePct}
+              avgGlucose={avgGlucose}
+              inBPPct={inBPPct}
+              avgSystolic={avgSystolic}
+              avgDiastolic={avgDiastolic}
+              adherence={adherence}
+              glucoseReadings={glucoseReadings}
+              bpReadings={bpReadings}
+            />
+          )}
+        </View>
+
+        {/* ── Feature Widgets ── */}
+        {streakData && (
+          <TouchableOpacity onPress={() => router.push("/(tabs)/streaks" as any)} style={{ marginTop: 8 }}>
+            <GradientCard glass padding={16}>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 14 }}>
+                <View style={{ width: 48, height: 48, borderRadius: 24, backgroundColor: streakData.currentStreak >= 3 ? "#F59E0B20" : colors.primary + "20", alignItems: "center", justifyContent: "center" }}>
+                  <Ionicons name="flame" size={24} color={streakData.currentStreak >= 3 ? "#F59E0B" : colors.primary} />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={{ fontSize: 16, fontFamily: "Inter_700Bold", color: colors.foreground }}>
+                    {streakData.currentStreak} Day Streak
+                  </Text>
+                  <Text style={{ fontSize: 13, fontFamily: "Inter_400Regular", color: colors.mutedForeground }}>
+                    Total days logged: {streakData.totalLogDays}
+                  </Text>
+                </View>
+                <Ionicons name="chevron-forward" size={20} color={colors.mutedForeground} />
+              </View>
+            </GradientCard>
+          </TouchableOpacity>
         )}
-        {cards.includes("insulin_reminder") && (
-          <InsulinReminderCard accentColor={accentColor} />
+
+        {dawnResult?.detected && (
+          <View style={{ marginTop: 8 }}>
+            <GradientCard padding={16} style={{ borderColor: "#F59E0B40", borderWidth: 1 }}>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 10, marginBottom: 8 }}>
+                <Ionicons name="partly-sunny" size={22} color="#F59E0B" />
+                <Text style={{ fontSize: 16, fontFamily: "Inter_700Bold", color: colors.foreground }}>Dawn Phenomenon</Text>
+              </View>
+              <Text style={{ fontSize: 14, fontFamily: "Inter_400Regular", color: colors.foreground, marginBottom: 8 }}>
+                {dawnResult.explanation}
+              </Text>
+              <View style={{ backgroundColor: "#F59E0B15", padding: 12, borderRadius: 10 }}>
+                <Text style={{ fontSize: 13, fontFamily: "Inter_500Medium", color: "#F59E0B", marginBottom: 4 }}>Recommendation:</Text>
+                <Text style={{ fontSize: 13, fontFamily: "Inter_400Regular", color: colors.foreground, lineHeight: 18 }}>
+                  {dawnResult.actionTips[0]}
+                </Text>
+              </View>
+            </GradientCard>
+          </View>
         )}
-        {cards.includes("medication_adherence") && (
-          <MedicationCard adherence={adherence} accentColor={accentColor} />
-        )}
-        {cards.includes("symptom_log") && (
-          <SymptomLogCard condition={condition ?? "other"} accentColor={accentColor} />
-        )}
-        {cards.includes("hydration") && (
-          <HydrationCard accentColor={accentColor} />
-        )}
-        {cards.includes("a1c_tracker") && (
-          <A1CTrackerCard condition={condition ?? "other"} accentColor={accentColor} />
-        )}
-        {cards.includes("daily_stats") && (
-          <DailyStatsCard
-            condition={condition ?? "other"}
-            accentColor={accentColor}
-            inRangePct={inRangePct}
-            avgGlucose={avgGlucose}
-            inBPPct={inBPPct}
-            avgSystolic={avgSystolic}
-            avgDiastolic={avgDiastolic}
-            adherence={adherence}
-            glucoseReadings={glucoseReadings}
-            bpReadings={bpReadings}
-          />
-        )}
+
         {cards.includes("recent_readings") && (
           <RecentReadingsCard
             condition={condition ?? "other"}
@@ -942,7 +1388,32 @@ export default function DashboardScreen() {
         )}
       </ScrollView>
 
+      <PremiumModal visible={showPremium} onClose={() => setShowPremium(false)} />
+      <VoiceLogModal visible={showVoiceLog} onClose={() => setShowVoiceLog(false)} />
+      <VisualFoodModal visible={showVisualFood} onClose={() => setShowVisualFood(false)} />
+
+      {/* SOS Button */}
+      <TouchableOpacity
+        style={[styles.sosFloatBtn, { bottom: insets.bottom + 90 }]}
+        onPress={() => router.push("/sos" as any)}
+        accessibilityLabel="Emergency SOS Mode"
+      >
+        <Ionicons name="alert-circle" size={28} color="#fff" />
+      </TouchableOpacity>
+
+      <TouchableOpacity
+        style={[styles.logDock, { backgroundColor: colors.primary, bottom: insets.bottom + 20 }]}
+        onPress={() => {
+          Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+          setShowVoiceLog(true);
+        }}
+      >
+        <Ionicons name="add" size={24} color="#fff" />
+        <Text style={styles.logDockText}>Log Data</Text>
+      </TouchableOpacity>
+
       <AIChatBubble />
+      
       <TourOverlay />
     </View>
   );
@@ -959,7 +1430,25 @@ const styles = StyleSheet.create({
   header: { flexDirection: "row", justifyContent: "space-between", alignItems: "flex-start" },
   greeting: { fontSize: 14, fontFamily: "Inter_400Regular" },
   name: { fontSize: 26, fontFamily: "Inter_700Bold" },
-  headerRight: { flexDirection: "row", alignItems: "center", gap: 10 },
+  proBadge: {
+    paddingHorizontal: 6, paddingVertical: 2, borderRadius: 4, marginLeft: 8,
+    alignSelf: "center", marginTop: 4,
+  },
+  proText: { fontSize: 10, fontFamily: "Inter_700Bold", color: "#fff" },
+  headerRight: { flexDirection: "row", alignItems: "center", gap: 8 },
+  streakHeaderPill: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    paddingHorizontal: 9,
+    paddingVertical: 6,
+    borderRadius: 20,
+    borderWidth: 1,
+  },
+  streakHeaderPillText: {
+    fontSize: 12,
+    fontFamily: "Inter_700Bold",
+  },
   conditionPill: {
     flexDirection: "row", alignItems: "center", gap: 5,
     paddingHorizontal: 10, paddingVertical: 6, borderRadius: 20,
@@ -974,36 +1463,36 @@ const styles = StyleSheet.create({
   crisisBar: { flexDirection: "row", alignItems: "center", gap: 6, backgroundColor: "rgba(0,0,0,0.2)", borderRadius: 10, paddingHorizontal: 12, paddingVertical: 8, marginBottom: -8 },
   crisisText: { color: "#fff", fontSize: 12, fontFamily: "Inter_700Bold", flex: 1 },
   heroTop: { flexDirection: "row", justifyContent: "space-between", alignItems: "flex-start" },
-  heroLabel: { color: "rgba(255,255,255,0.75)", fontSize: 13, fontFamily: "Inter_500Medium" },
+  heroLabel: { color: "rgba(255,255,255,0.85)", fontSize: 13, fontFamily: "Inter_500Medium" },
   heroValueRow: { flexDirection: "row", alignItems: "flex-end", gap: 6, marginTop: 4 },
   heroValue: { color: "#fff", fontSize: 72, fontFamily: "Inter_700Bold", lineHeight: 80 },
-  heroUnit: { color: "rgba(255,255,255,0.8)", fontSize: 18, fontFamily: "Inter_400Regular", marginBottom: 12 },
+  heroUnit: { color: "rgba(255,255,255,0.9)", fontSize: 18, fontFamily: "Inter_400Regular", marginBottom: 12 },
   heroStatusRow: { flexDirection: "row", alignItems: "center", marginTop: 4, gap: 5 },
   statusDot: { width: 7, height: 7, borderRadius: 4 },
   heroStatusBadge: { color: "#fff", fontSize: 13, fontFamily: "Inter_600SemiBold" },
-  heroStatusDot: { color: "rgba(255,255,255,0.5)" },
-  heroTime: { color: "rgba(255,255,255,0.7)", fontSize: 13, fontFamily: "Inter_400Regular" },
-  heroSubNote: { color: "rgba(255,255,255,0.6)", fontSize: 12, fontFamily: "Inter_400Regular", marginTop: 2 },
+  heroStatusDot: { color: "rgba(255,255,255,0.8)" },
+  heroTime: { color: "rgba(255,255,255,0.85)", fontSize: 13, fontFamily: "Inter_400Regular" },
+  heroSubNote: { color: "rgba(255,255,255,0.85)", fontSize: 12, fontFamily: "Inter_400Regular", marginTop: 2 },
   bpValueRow: { flexDirection: "row", alignItems: "flex-end", gap: 4, marginTop: 4 },
   bpSystolic: { color: "#fff", fontSize: 60, fontFamily: "Inter_700Bold", lineHeight: 68 },
-  bpSlash: { color: "rgba(255,255,255,0.6)", fontSize: 40, fontFamily: "Inter_300Light", marginBottom: 4 },
-  bpDiastolic: { color: "rgba(255,255,255,0.85)", fontSize: 44, fontFamily: "Inter_600SemiBold", lineHeight: 68 },
-  bpUnit: { color: "rgba(255,255,255,0.7)", fontSize: 14, fontFamily: "Inter_400Regular", marginBottom: 8 },
-  bpPulse: { color: "rgba(255,255,255,0.75)", fontSize: 13, fontFamily: "Inter_500Medium", marginTop: 4 },
+  bpSlash: { color: "rgba(255,255,255,0.85)", fontSize: 40, fontFamily: "Inter_300Light", marginBottom: 4 },
+  bpDiastolic: { color: "rgba(255,255,255,0.9)", fontSize: 44, fontFamily: "Inter_600SemiBold", lineHeight: 68 },
+  bpUnit: { color: "rgba(255,255,255,0.85)", fontSize: 14, fontFamily: "Inter_400Regular", marginBottom: 8 },
+  bpPulse: { color: "rgba(255,255,255,0.85)", fontSize: 13, fontFamily: "Inter_500Medium", marginTop: 4 },
   trendArea: { alignItems: "center", gap: 4 },
-  trendLabel: { color: "rgba(255,255,255,0.8)", fontSize: 11, fontFamily: "Inter_500Medium", textTransform: "capitalize" },
-  heroFooter: { flexDirection: "row", justifyContent: "space-between", borderTopWidth: 1, borderTopColor: "rgba(255,255,255,0.15)", paddingTop: 16 },
+  trendLabel: { color: "rgba(255,255,255,0.9)", fontSize: 11, fontFamily: "Inter_500Medium", textTransform: "capitalize" },
+  heroFooter: { flexDirection: "row", justifyContent: "space-between", borderTopWidth: 1, borderTopColor: "rgba(255,255,255,0.2)", paddingTop: 16 },
   heroStat: { flex: 1, alignItems: "center", gap: 2 },
   heroStatVal: { color: "#fff", fontSize: 20, fontFamily: "Inter_700Bold" },
-  heroStatLabel: { color: "rgba(255,255,255,0.65)", fontSize: 11, fontFamily: "Inter_400Regular" },
-  heroStatDiv: { width: 1, backgroundColor: "rgba(255,255,255,0.2)" },
+  heroStatLabel: { color: "rgba(255,255,255,0.85)", fontSize: 11, fontFamily: "Inter_400Regular" },
+  heroStatDiv: { width: 1, backgroundColor: "rgba(255,255,255,0.3)" },
 
-  wellnessRing: { width: 70, height: 70, borderRadius: 35, borderWidth: 3, borderColor: "rgba(255,255,255,0.4)", alignItems: "center", justifyContent: "center" },
+  wellnessRing: { width: 70, height: 70, borderRadius: 35, borderWidth: 3, borderColor: "rgba(255,255,255,0.5)", alignItems: "center", justifyContent: "center" },
   wellnessRingVal: { color: "#fff", fontSize: 18, fontFamily: "Inter_700Bold" },
-  wellnessRingLabel: { color: "rgba(255,255,255,0.7)", fontSize: 10, fontFamily: "Inter_400Regular" },
+  wellnessRingLabel: { color: "rgba(255,255,255,0.85)", fontSize: 10, fontFamily: "Inter_400Regular" },
 
-  quickActions: { flexDirection: "row", gap: 10 },
-  quickBtn: { flex: 1, alignItems: "center", paddingVertical: 14, borderRadius: 16, borderWidth: 1.5, gap: 8 },
+  quickGrid: { flexDirection: "row", flexWrap: "wrap", gap: 10, marginBottom: 20 },
+  quickCard: { flex: 1, minWidth: "30%", alignItems: "center", paddingVertical: 14, borderRadius: 16, borderWidth: 1.5, gap: 8 },
   quickIcon: { width: 44, height: 44, borderRadius: 22, alignItems: "center", justifyContent: "center" },
   quickLabel: { fontSize: 11, fontFamily: "Inter_600SemiBold", textAlign: "center" },
 
@@ -1054,4 +1543,87 @@ const styles = StyleSheet.create({
   readingPrimary: { fontSize: 15, fontFamily: "Inter_600SemiBold", flex: 1 },
   readingSecondary: { fontSize: 12, fontFamily: "Inter_400Regular" },
   readingTime: { fontSize: 12, fontFamily: "Inter_400Regular" },
+  logDock: {
+    position: "absolute",
+    right: 24,
+    left: 24,
+    height: 56,
+    borderRadius: 28,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+    shadowColor: "#000",
+    shadowOffset: { width: 0, height: 8 },
+    shadowOpacity: 0.3,
+    shadowRadius: 16,
+    elevation: 8,
+    zIndex: 100,
+  },
+  logDockText: {
+    color: "#fff",
+    fontSize: 16,
+    fontFamily: "Inter_700Bold",
+  },
+  demoBanner: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    paddingVertical: 10,
+    gap: 8,
+  },
+  demoBannerText: {
+    color: "#fff",
+    fontSize: 10,
+    fontFamily: "Inter_800ExtraBold",
+    letterSpacing: 0.5,
+  },
+  sosFloatBtn: {
+    position: "absolute",
+    right: 20,
+    width: 56,
+    height: 56,
+    borderRadius: 28,
+    backgroundColor: "#EF4444",
+    alignItems: "center",
+    justifyContent: "center",
+    elevation: 8,
+    shadowColor: "#EF4444",
+    shadowOpacity: 0.4,
+    shadowRadius: 10,
+    shadowOffset: { width: 0, height: 4 }
+  },
+  heroCheckinBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: "#fff",
+    borderRadius: 12,
+    paddingVertical: 12,
+    marginTop: 16,
+    width: "100%",
+  },
+  heroCheckinBtnText: {
+    fontSize: 14,
+    fontFamily: "Inter_700Bold",
+  },
+  nursingPlanBox: {
+    borderRadius: 12,
+    borderWidth: 1,
+    padding: 12,
+    marginTop: 12,
+  },
+  doctorCallBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    borderWidth: 1.5,
+    borderRadius: 12,
+    paddingVertical: 12,
+    marginTop: 0,
+  },
+  doctorCallBtnText: {
+    fontSize: 14,
+    fontFamily: "Inter_600SemiBold",
+  },
 });

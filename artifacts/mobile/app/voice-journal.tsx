@@ -1,0 +1,370 @@
+import React, { useState, useRef, useEffect } from "react";
+import {
+  View,
+  Text,
+  StyleSheet,
+  TouchableOpacity,
+  ScrollView,
+  Animated,
+  Alert,
+  Modal,
+  Platform,
+} from "react-native";
+import { LinearGradient } from "expo-linear-gradient";
+import { Ionicons } from "@expo/vector-icons";
+import { BlurView } from "expo-blur";
+import { router } from "expo-router";
+import { Audio } from "expo-av";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useApp } from "@/context/AppContext";
+import { useColors } from "@/hooks/useColors";
+import * as Haptics from "expo-haptics";
+import { analyzeBurnout, BurnoutEntry } from "@/services/burnoutService";
+import { transcribeAudio } from "@/services/aiService";
+import AsyncStorage from "@react-native-async-storage/async-storage";
+
+const SENTIMENT_CONFIG = {
+  positive: { color: "#10B981", icon: "happy", label: "Positive" },
+  neutral: { color: "#6366F1", icon: "remove-circle", label: "Neutral" },
+  negative: { color: "#F59E0B", icon: "sad", label: "Low" },
+  distressed: { color: "#EF4444", icon: "alert-circle", label: "Distressed" },
+};
+
+function BurnoutMeter({ score }: { score: number }) {
+  const colors = useColors();
+  const pct = (score / 10) * 100;
+  const color = score <= 3 ? "#10B981" : score <= 6 ? "#F59E0B" : "#EF4444";
+  const label = score <= 3 ? "Thriving" : score <= 6 ? "Managing" : score <= 8 ? "Struggling" : "Crisis";
+
+  return (
+    <View style={{ gap: 8 }}>
+      <View style={styles.meterRow}>
+        <Text style={[styles.meterLabel, { color: colors.foreground }]}>Burnout Score</Text>
+        <Text style={[styles.meterScore, { color }]}>{score}/10 · {label}</Text>
+      </View>
+      <View style={[styles.meterTrack, { backgroundColor: colors.muted }]}>
+        <View style={[styles.meterFill, { width: `${pct}%` as any, backgroundColor: color }]} />
+      </View>
+    </View>
+  );
+}
+
+function JournalEntryCard({ entry }: { entry: BurnoutEntry }) {
+  const colors = useColors();
+  const config = SENTIMENT_CONFIG[entry.sentiment];
+  const date = new Date(entry.timestamp);
+  const dateStr = `${date.toLocaleDateString()} ${date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`;
+
+  return (
+    <View style={[styles.entryCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
+      <View style={styles.entryHeader}>
+        <View style={[styles.sentimentBadge, { backgroundColor: config.color + "15" }]}>
+          <Ionicons name={config.icon as any} size={14} color={config.color} />
+          <Text style={[styles.sentimentLabel, { color: config.color }]}>{config.label}</Text>
+        </View>
+        <View style={[styles.scorePill, { backgroundColor: colors.muted }]}>
+          <Text style={[styles.scorePillText, { color: colors.foreground }]}>{entry.burnoutScore}/10</Text>
+        </View>
+      </View>
+      <Text style={[styles.entryTranscript, { color: colors.foreground }]} numberOfLines={3}>
+        "{entry.transcript}"
+      </Text>
+      <Text style={[styles.entryInsight, { color: colors.mutedForeground }]}>{entry.insight}</Text>
+      {entry.themes.length > 0 && (
+        <View style={styles.themeRow}>
+          {entry.themes.map((t) => (
+            <View key={t} style={[styles.themePill, { backgroundColor: colors.muted }]}>
+              <Text style={[styles.themePillText, { color: colors.mutedForeground }]}>{t.replace("_", " ")}</Text>
+            </View>
+          ))}
+        </View>
+      )}
+      <Text style={[styles.entryDate, { color: colors.mutedForeground }]}>{dateStr}</Text>
+    </View>
+  );
+}
+
+export default function VoiceJournalScreen() {
+  const colors = useColors();
+  const insets = useSafeAreaInsets();
+  const { apiKey, isPro } = useApp();
+
+  const [status, setStatus] = useState<"idle" | "recording" | "processing" | "done" | "error">("idle");
+  const [entries, setEntries] = useState<BurnoutEntry[]>([]);
+  const [weeklyAvg, setWeeklyAvg] = useState(0);
+  const [recording, setRecording] = useState<Audio.Recording | null>(null);
+  const [statusMsg, setStatusMsg] = useState("Tap the mic to start your private journal entry");
+  const [interventionModal, setInterventionModal] = useState<string | null>(null);
+  const pulseAnim = useRef(new Animated.Value(1)).current;
+
+  useEffect(() => {
+    loadEntries();
+  }, []);
+
+  useEffect(() => {
+    if (status === "recording") {
+      Animated.loop(
+        Animated.sequence([
+          Animated.timing(pulseAnim, { toValue: 1.25, duration: 700, useNativeDriver: true }),
+          Animated.timing(pulseAnim, { toValue: 1, duration: 700, useNativeDriver: true }),
+        ])
+      ).start();
+    } else {
+      pulseAnim.setValue(1);
+    }
+  }, [status]);
+
+  const loadEntries = async () => {
+    try {
+      const raw = await AsyncStorage.getItem("burnoutEntries");
+      if (raw) {
+        const parsed: BurnoutEntry[] = JSON.parse(raw);
+        setEntries(parsed);
+        if (parsed.length > 0) {
+          const recent = parsed.slice(0, 7);
+          const avg = recent.reduce((s, e) => s + e.burnoutScore, 0) / recent.length;
+          setWeeklyAvg(Math.round(avg * 10) / 10);
+        }
+      }
+    } catch {}
+  };
+
+  const saveEntry = async (newEntry: BurnoutEntry) => {
+    try {
+      const updated = [newEntry, ...entries];
+      setEntries(updated);
+      await AsyncStorage.setItem("burnoutEntries", JSON.stringify(updated.slice(0, 60)));
+      const recent = updated.slice(0, 7);
+      const avg = recent.reduce((s, e) => s + e.burnoutScore, 0) / recent.length;
+      setWeeklyAvg(Math.round(avg * 10) / 10);
+    } catch {}
+  };
+
+  const handleRecord = async () => {
+    try {
+      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+      const { status: perm } = await Audio.requestPermissionsAsync();
+      if (perm !== "granted") {
+        Alert.alert("Permission needed", "Please allow microphone access to use voice journaling.");
+        return;
+      }
+      await Audio.setAudioModeAsync({ allowsRecordingIOS: true, playsInSilentModeIOS: true });
+      const { recording: rec } = await Audio.Recording.createAsync(Audio.RecordingOptionsPresets.HIGH_QUALITY);
+      setRecording(rec);
+      setStatus("recording");
+      setStatusMsg("Recording... tap again to stop");
+    } catch (err) {
+      setStatus("error");
+      setStatusMsg("Could not start recording");
+    }
+  };
+
+  const handleStop = async () => {
+    if (!recording) return;
+    setStatus("processing");
+    setStatusMsg("Transcribing and analyzing your entry...");
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+
+    try {
+      await recording.stopAndUnloadAsync();
+      const uri = recording.getURI()!;
+      setRecording(null);
+
+      let transcript: string;
+      if (!apiKey) {
+        // Demo fallback
+        const demos = [
+          "I am really tired today, the monitoring is getting overwhelming",
+          "Had a good day, numbers were in range and I feel proud",
+          "Feeling hopeless about my condition, what's the point of tracking",
+          "Managing better this week, medication routine is helping",
+        ];
+        transcript = demos[Math.floor(Math.random() * demos.length)];
+        await new Promise((r) => setTimeout(r, 1500));
+      } else {
+        transcript = await transcribeAudio(uri, apiKey);
+      }
+
+      setStatusMsg(`Processing: "${transcript.slice(0, 60)}..."`);
+      const analysis = await analyzeBurnout(transcript, entries, apiKey);
+
+      await saveEntry(analysis.entry);
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      setStatus("done");
+      setStatusMsg(analysis.entry.insight);
+
+      if (analysis.needsIntervention && analysis.interventionMessage) {
+        setTimeout(() => setInterventionModal(analysis.interventionMessage!), 1000);
+      }
+    } catch (err) {
+      setStatus("error");
+      setStatusMsg("Processing failed. Please try again.");
+      setRecording(null);
+    }
+  };
+
+  const handleMicPress = () => {
+    if (status === "idle" || status === "done" || status === "error") {
+      handleRecord();
+    } else if (status === "recording") {
+      handleStop();
+    }
+  };
+
+  const micColor = status === "recording" ? "#EF4444" : status === "done" ? "#10B981" : "#6366F1";
+  const avgColor = weeklyAvg <= 3 ? "#10B981" : weeklyAvg <= 6 ? "#F59E0B" : "#EF4444";
+
+  return (
+    <View style={[styles.container, { backgroundColor: colors.background }]}>
+      <ScrollView
+        contentContainerStyle={[
+          styles.content,
+          { paddingTop: insets.top + 16, paddingBottom: insets.bottom + 100 },
+        ]}
+        showsVerticalScrollIndicator={false}
+      >
+        {/* Header */}
+        <View style={styles.header}>
+          <TouchableOpacity onPress={() => router.back()} style={[styles.backBtn, { backgroundColor: colors.card }]}>
+            <Ionicons name="arrow-back" size={22} color={colors.foreground} />
+          </TouchableOpacity>
+          <View style={{ flex: 1 }}>
+            <Text style={[styles.title, { color: colors.foreground }]}>Voice Journal</Text>
+            <Text style={[styles.subtitle, { color: colors.mutedForeground }]}>Private & analyzed for your wellbeing</Text>
+          </View>
+          <View style={[styles.headerBadge, { backgroundColor: "#EC4899" + "20" }]}>
+            <Ionicons name="mic" size={20} color="#EC4899" />
+          </View>
+        </View>
+
+        {/* Weekly Burnout Summary */}
+        {entries.length > 0 && (
+          <LinearGradient
+            colors={weeklyAvg <= 4 ? ["#10B981", "#059669"] : weeklyAvg <= 7 ? ["#F59E0B", "#D97706"] : ["#EF4444", "#DC2626"]}
+            style={styles.summaryCard}
+            start={{ x: 0, y: 0 }}
+            end={{ x: 1, y: 1 }}
+          >
+            <Text style={styles.summaryLabel}>7-Day Wellbeing Score</Text>
+            <Text style={styles.summaryScore}>{weeklyAvg}/10</Text>
+            <Text style={styles.summaryNote}>
+              {weeklyAvg <= 3 ? "🌟 Thriving — you're doing great" : weeklyAvg <= 6 ? "🌤 Managing — keep up your routines" : weeklyAvg <= 8 ? "⚠️ Struggling — consider talking to someone" : "🆘 In crisis — please reach out for support"}
+            </Text>
+          </LinearGradient>
+        )}
+
+        {/* Recording UI */}
+        <View style={[styles.recordCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
+          <Text style={[styles.recordTitle, { color: colors.foreground }]}>
+            {status === "recording" ? "Listening..." : status === "processing" ? "Analyzing..." : "New Entry"}
+          </Text>
+
+          <View style={styles.micArea}>
+            <Animated.View style={[styles.micOuter, { transform: [{ scale: pulseAnim }], backgroundColor: micColor + "15" }]}>
+              <TouchableOpacity
+                style={[styles.micBtn, { backgroundColor: micColor }]}
+                onPress={handleMicPress}
+                disabled={status === "processing"}
+                accessibilityLabel={status === "recording" ? "Stop recording" : "Start recording"}
+              >
+                <Ionicons
+                  name={status === "recording" ? "stop" : status === "processing" ? "sync" : "mic"}
+                  size={36}
+                  color="#fff"
+                />
+              </TouchableOpacity>
+            </Animated.View>
+          </View>
+
+          <Text style={[styles.statusMsg, { color: colors.mutedForeground }]}>{statusMsg}</Text>
+          <Text style={[styles.privacyNote, { color: colors.mutedForeground }]}>
+            🔒 Journal entries are stored locally on your device only
+          </Text>
+
+          {status === "done" && (
+            <TouchableOpacity onPress={() => { setStatus("idle"); setStatusMsg("Tap the mic to start your private journal entry"); }}>
+              <Text style={[styles.resetBtn, { color: "#6366F1" }]}>+ New Entry</Text>
+            </TouchableOpacity>
+          )}
+        </View>
+
+        {/* Past Entries */}
+        {entries.length > 0 && (
+          <View style={{ gap: 12 }}>
+            <Text style={[styles.sectionTitle, { color: colors.foreground }]}>Recent Entries</Text>
+            {entries.slice(0, 10).map((e) => (
+              <JournalEntryCard key={e.id} entry={e} />
+            ))}
+          </View>
+        )}
+      </ScrollView>
+
+      {/* Intervention Modal */}
+      <Modal visible={!!interventionModal} transparent animationType="fade">
+        <BlurView intensity={40} style={StyleSheet.absoluteFill} tint="dark" />
+        <View style={styles.interventionOverlay}>
+          <View style={[styles.interventionCard, { backgroundColor: colors.background }]}>
+            <View style={[styles.interventionIcon, { backgroundColor: "#EF4444" + "15" }]}>
+              <Ionicons name="heart" size={36} color="#EF4444" />
+            </View>
+            <Text style={[styles.interventionTitle, { color: colors.foreground }]}>A Gentle Check-In</Text>
+            <Text style={[styles.interventionMsg, { color: colors.mutedForeground }]}>{interventionModal}</Text>
+            <TouchableOpacity
+              style={[styles.interventionBtn, { backgroundColor: "#6366F1" }]}
+              onPress={() => setInterventionModal(null)}
+            >
+              <Text style={styles.interventionBtnText}>Thank you, I understand</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: { flex: 1 },
+  content: { paddingHorizontal: 16, gap: 16 },
+  header: { flexDirection: "row", alignItems: "center", gap: 12 },
+  backBtn: { width: 40, height: 40, borderRadius: 20, alignItems: "center", justifyContent: "center" },
+  title: { fontSize: 24, fontFamily: "Inter_700Bold" },
+  subtitle: { fontSize: 12, fontFamily: "Inter_400Regular" },
+  headerBadge: { width: 44, height: 44, borderRadius: 22, alignItems: "center", justifyContent: "center" },
+  summaryCard: { borderRadius: 20, padding: 20 },
+  summaryLabel: { color: "rgba(255,255,255,0.75)", fontSize: 13, fontFamily: "Inter_500Medium" },
+  summaryScore: { color: "#fff", fontSize: 52, fontFamily: "Inter_800ExtraBold" },
+  summaryNote: { color: "rgba(255,255,255,0.9)", fontSize: 14, marginTop: 4 },
+  recordCard: { borderRadius: 20, padding: 24, borderWidth: 1, alignItems: "center", gap: 16 },
+  recordTitle: { fontSize: 18, fontFamily: "Inter_700Bold" },
+  micArea: { alignItems: "center", justifyContent: "center", padding: 16 },
+  micOuter: { width: 120, height: 120, borderRadius: 60, alignItems: "center", justifyContent: "center" },
+  micBtn: { width: 80, height: 80, borderRadius: 40, alignItems: "center", justifyContent: "center" },
+  statusMsg: { fontSize: 14, fontFamily: "Inter_400Regular", textAlign: "center", lineHeight: 20 },
+  privacyNote: { fontSize: 11, fontFamily: "Inter_400Regular", fontStyle: "italic" },
+  resetBtn: { fontSize: 14, fontFamily: "Inter_600SemiBold", marginTop: 4 },
+  meterRow: { flexDirection: "row", justifyContent: "space-between" },
+  meterLabel: { fontSize: 13, fontFamily: "Inter_500Medium" },
+  meterScore: { fontSize: 13, fontFamily: "Inter_700Bold" },
+  meterTrack: { height: 8, borderRadius: 4, overflow: "hidden" },
+  meterFill: { height: "100%", borderRadius: 4 },
+  sectionTitle: { fontSize: 18, fontFamily: "Inter_700Bold" },
+  entryCard: { borderRadius: 16, padding: 16, borderWidth: 1, gap: 10 },
+  entryHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
+  sentimentBadge: { flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 10, paddingVertical: 5, borderRadius: 20 },
+  sentimentLabel: { fontSize: 12, fontFamily: "Inter_600SemiBold" },
+  scorePill: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 20 },
+  scorePillText: { fontSize: 12, fontFamily: "Inter_700Bold" },
+  entryTranscript: { fontSize: 14, fontFamily: "Inter_400Regular", lineHeight: 20, fontStyle: "italic" },
+  entryInsight: { fontSize: 13, fontFamily: "Inter_400Regular", lineHeight: 18 },
+  themeRow: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
+  themePill: { paddingHorizontal: 8, paddingVertical: 4, borderRadius: 12 },
+  themePillText: { fontSize: 11, fontFamily: "Inter_400Regular" },
+  entryDate: { fontSize: 11, fontFamily: "Inter_400Regular" },
+  interventionOverlay: { flex: 1, justifyContent: "center", alignItems: "center", padding: 24 },
+  interventionCard: { borderRadius: 24, padding: 28, alignItems: "center", gap: 16, width: "100%" },
+  interventionIcon: { width: 80, height: 80, borderRadius: 40, alignItems: "center", justifyContent: "center" },
+  interventionTitle: { fontSize: 20, fontFamily: "Inter_700Bold" },
+  interventionMsg: { fontSize: 15, fontFamily: "Inter_400Regular", lineHeight: 22, textAlign: "center" },
+  interventionBtn: { paddingHorizontal: 24, paddingVertical: 14, borderRadius: 14, marginTop: 8 },
+  interventionBtnText: { color: "#fff", fontSize: 15, fontFamily: "Inter_600SemiBold" },
+});

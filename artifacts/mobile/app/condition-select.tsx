@@ -1,4 +1,4 @@
-import { Ionicons } from "@expo/vector-icons";
+﻿import { Ionicons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
 import { LinearGradient } from "expo-linear-gradient";
 import { router } from "expo-router";
@@ -19,32 +19,79 @@ import { CONDITIONS, ConditionType } from "@/constants/conditions";
 
 const { width } = Dimensions.get("window");
 
+const GROUPS = [
+  {
+    id: "diabetes",
+    label: "Diabetes",
+    icon: "water",
+    description: "Manage blood sugar levels, insulin tracking, and carbs.",
+    accentColor: "#F43F5E",
+    gradientColors: ["#F43F5E", "#FB7185"],
+    options: [
+      { id: "type1_diabetes", label: "Type 1 Diabetes", desc: "For autoimmune insulin-dependent diabetes" },
+      { id: "type2_diabetes", label: "Type 2 Diabetes", desc: "For insulin-resistant or lifestyle-managed diabetes" },
+      { id: "type2_diabetes", label: "I don't know which type", desc: "We'll set up standard blood glucose logs to start" }
+    ]
+  },
+  {
+    id: "bp",
+    label: "Blood Pressure",
+    icon: "heart",
+    description: "Track systolic & diastolic trends, hydration, and sodium.",
+    accentColor: "#8B5CF6",
+    gradientColors: ["#8B5CF6", "#A78BFA"],
+    options: [
+      { id: "hypertension", label: "Hypertension (High BP)", desc: "For managing high blood pressure levels" },
+      { id: "hypotension", label: "Hypotension (Low BP)", desc: "For monitoring low blood pressure or orthostatic symptoms" },
+      { id: "hypertension", label: "I don't know yet", desc: "We'll setup standard blood pressure checks to start" }
+    ]
+  },
+  {
+    id: "other",
+    label: "General Wellness",
+    icon: "happy",
+    description: "Daily self-care, symptom logs, and lifestyle tracking.",
+    accentColor: "#14B8A6",
+    gradientColors: ["#14B8A6", "#2DD4BF"],
+    options: [
+      { id: "other", label: "General Wellness & Self-Care", desc: "Log daily energy, check symptoms, and coordinate with doctors" }
+    ]
+  }
+];
+
 export default function ConditionSelectScreen() {
   const colors = useColors();
   const insets = useSafeAreaInsets();
   const { setCondition } = useApp();
   const [selected, setSelected] = useState<ConditionType | null>(null);
   const [confirming, setConfirming] = useState(false);
-  const scaleAnims = useRef(CONDITIONS.map(() => new Animated.Value(1))).current;
+  const [expandedGroup, setExpandedGroup] = useState<string | null>(null);
 
-  const handleSelect = (id: ConditionType, index: number) => {
+  const handleGroupTap = (groupId: string, optionsCount: number) => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    if (optionsCount === 1) {
+      setSelected("other");
+      setExpandedGroup(null);
+    } else {
+      const nextExpanded = expandedGroup === groupId ? null : groupId;
+      setExpandedGroup(nextExpanded);
+      if (nextExpanded) {
+        // Pre-select fallback option automatically
+        if (groupId === "diabetes") {
+          setSelected("type2_diabetes");
+        } else if (groupId === "bp") {
+          setSelected("hypertension");
+        }
+      } else {
+        // If collapsed and the selected option belonged to this group, clear selection
+        setSelected(null);
+      }
+    }
+  };
+
+  const handleSelectOption = (optionId: ConditionType) => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-    setSelected(id);
-
-    Animated.sequence([
-      Animated.spring(scaleAnims[index], {
-        toValue: 0.96,
-        tension: 400,
-        friction: 10,
-        useNativeDriver: true,
-      }),
-      Animated.spring(scaleAnims[index], {
-        toValue: 1,
-        tension: 300,
-        friction: 12,
-        useNativeDriver: true,
-      }),
-    ]).start();
+    setSelected(optionId);
   };
 
   const handleContinue = () => {
@@ -76,7 +123,7 @@ export default function ConditionSelectScreen() {
           What are you{"\n"}managing?
         </Text>
         <Text style={[styles.subtitle, { color: colors.mutedForeground }]}>
-          PulseGuard tailors every feature to your specific condition
+          HEEDKEA tailors every feature to your specific condition
         </Text>
       </View>
 
@@ -85,102 +132,109 @@ export default function ConditionSelectScreen() {
         contentContainerStyle={[styles.scrollContent, { paddingBottom: insets.bottom + 120 }]}
         showsVerticalScrollIndicator={false}
       >
-        {CONDITIONS.map((condition, index) => {
-          const isSelected = selected === condition.id;
+        {GROUPS.map((group) => {
+          const isExpanded = expandedGroup === group.id;
+          const hasSelectedOption = group.options.some(opt => opt.id === selected);
+          
           return (
-            <Animated.View
-              key={condition.id}
-              style={{ transform: [{ scale: scaleAnims[index] }] }}
+            <View
+              key={group.id}
+              style={[
+                styles.groupWrapper,
+                {
+                  backgroundColor: colors.card,
+                  borderColor: isExpanded || hasSelectedOption ? group.accentColor : colors.border,
+                  borderWidth: isExpanded || hasSelectedOption ? 2 : 1,
+                  borderRadius: 18,
+                  overflow: "hidden"
+                }
+              ]}
             >
               <TouchableOpacity
                 style={[
                   styles.card,
-                  {
-                    backgroundColor: isSelected
-                      ? condition.accentColor + "12"
-                      : colors.card,
-                    borderColor: isSelected ? condition.accentColor : colors.border,
-                    borderWidth: isSelected ? 2 : 1,
-                  },
+                  { borderWidth: 0, shadowOpacity: 0, elevation: 0 }
                 ]}
-                onPress={() => handleSelect(condition.id, index)}
+                onPress={() => handleGroupTap(group.id, group.options.length)}
                 activeOpacity={0.85}
               >
                 <LinearGradient
                   colors={
-                    isSelected
-                      ? [...condition.gradientColors]
-                      : [condition.accentColor + "20", condition.accentColor + "10"]
+                    (isExpanded || hasSelectedOption
+                      ? [...group.gradientColors]
+                      : [group.accentColor + "20", group.accentColor + "10"]) as [string, string, ...string[]]
                   }
                   style={styles.cardIconBg}
                   start={{ x: 0, y: 0 }}
                   end={{ x: 1, y: 1 }}
                 >
                   <Ionicons
-                    name={condition.icon as any}
+                    name={group.icon as any}
                     size={28}
-                    color={isSelected ? "#fff" : condition.accentColor}
+                    color={isExpanded || hasSelectedOption ? "#fff" : group.accentColor}
                   />
                 </LinearGradient>
 
                 <View style={styles.cardContent}>
                   <View style={styles.cardTop}>
                     <Text style={[styles.cardLabel, { color: colors.foreground }]}>
-                      {condition.label}
+                      {group.label}
                     </Text>
                     <Text
-                      style={[styles.cardTagline, { color: condition.accentColor }]}
+                      style={[styles.cardTagline, { color: group.accentColor }]}
                     >
-                      {condition.tagline}
+                      {group.options.length > 1 ? `${group.options.length} options available` : "General health tracking"}
                     </Text>
                   </View>
                   <Text
                     style={[styles.cardDescription, { color: colors.mutedForeground }]}
                     numberOfLines={2}
                   >
-                    {condition.description}
+                    {group.description}
                   </Text>
-
-                  <View style={styles.featurePills}>
-                    {[
-                      condition.features.glucoseTracking && "Glucose",
-                      condition.features.bpTracking && "Blood Pressure",
-                      condition.features.insulinTracking && "Insulin",
-                      condition.features.symptomTracking && "Symptoms",
-                      condition.features.a1cTracking && "A1c",
-                    ]
-                      .filter(Boolean)
-                      .slice(0, 3)
-                      .map((feat) => (
-                        <View
-                          key={feat as string}
-                          style={[
-                            styles.featurePill,
-                            { backgroundColor: condition.accentColor + "18" },
-                          ]}
-                        >
-                          <Text
-                            style={[styles.featurePillText, { color: condition.accentColor }]}
-                          >
-                            {feat}
-                          </Text>
-                        </View>
-                      ))}
-                  </View>
                 </View>
-
-                {isSelected && (
-                  <View
-                    style={[
-                      styles.checkmark,
-                      { backgroundColor: condition.accentColor },
-                    ]}
-                  >
-                    <Ionicons name="checkmark" size={14} color="#fff" />
-                  </View>
+                {group.options.length > 1 && (
+                  <Ionicons
+                    name={isExpanded ? "chevron-up" : "chevron-down"}
+                    size={20}
+                    color={colors.mutedForeground}
+                    style={{ marginTop: 4 }}
+                  />
                 )}
               </TouchableOpacity>
-            </Animated.View>
+
+              {isExpanded && group.options.length > 1 && (
+                <View style={[styles.subOptionsContainer, { borderTopColor: colors.border, borderTopWidth: 1, backgroundColor: colors.muted + "20" }]}>
+                  {group.options.map((opt, optIndex) => {
+                    const isOptionSelected = selected === opt.id;
+                    return (
+                      <TouchableOpacity
+                        key={optIndex}
+                        style={[
+                          styles.subOptionCard,
+                          {
+                            backgroundColor: isOptionSelected ? group.accentColor + "15" : colors.card,
+                            borderColor: isOptionSelected ? group.accentColor : colors.border
+                          }
+                        ]}
+                        onPress={() => handleSelectOption(opt.id as any)}
+                        activeOpacity={0.7}
+                      >
+                        <View style={{ flex: 1 }}>
+                          <Text style={[styles.subOptionTitle, { color: colors.foreground }]}>{opt.label}</Text>
+                          <Text style={{ fontSize: 12, color: colors.mutedForeground, marginTop: 2 }}>{opt.desc}</Text>
+                        </View>
+                        {isOptionSelected && (
+                          <View style={[styles.subCheckmark, { backgroundColor: group.accentColor }]}>
+                            <Ionicons name="checkmark" size={12} color="#fff" />
+                          </View>
+                        )}
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
+              )}
+            </View>
           );
         })}
       </ScrollView>
@@ -316,4 +370,30 @@ const styles = StyleSheet.create({
   },
   continueBtnText: { fontSize: 17, fontFamily: "Inter_600SemiBold" },
   footerNote: { fontSize: 12, fontFamily: "Inter_400Regular", textAlign: "center" },
+  groupWrapper: {
+    marginBottom: 12,
+  },
+  subOptionsContainer: {
+    padding: 16,
+    gap: 10,
+  },
+  subOptionCard: {
+    flexDirection: "row",
+    alignItems: "center",
+    padding: 14,
+    borderRadius: 12,
+    borderWidth: 1.5,
+  },
+  subOptionTitle: {
+    fontSize: 15,
+    fontFamily: "Inter_700Bold",
+  },
+  subCheckmark: {
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+    alignItems: "center",
+    justifyContent: "center",
+    marginLeft: 10,
+  },
 });

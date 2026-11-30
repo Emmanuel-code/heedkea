@@ -1,4 +1,4 @@
-import { Ionicons } from "@expo/vector-icons";
+﻿import { Ionicons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
 import { LinearGradient } from "expo-linear-gradient";
 import React, { useEffect, useRef, useState } from "react";
@@ -26,7 +26,7 @@ interface TourStep {
 
 const STEPS: TourStep[] = [
   {
-    title: "Welcome to PulseGuard",
+    title: "Welcome to HEEDKEA",
     body: "Your personal health companion adapts to your condition and learns from your readings to spot trouble early.",
     icon: "shield-checkmark",
     position: "center",

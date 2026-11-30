@@ -1,4 +1,4 @@
-import { Ionicons } from "@expo/vector-icons";
+﻿import { Ionicons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
 import { LinearGradient } from "expo-linear-gradient";
 import { router } from "expo-router";
@@ -10,6 +10,7 @@ import {
   Text,
   TouchableOpacity,
   View,
+  Image,
 } from "react-native";
 import Animated, {
   useAnimatedStyle,
@@ -25,18 +26,18 @@ const { width } = Dimensions.get("window");
 const SLIDES = [
   {
     id: "1",
-    icon: "shield-checkmark" as const,
+    image: require("../assets/images/onboarding_elderly.png"),
     title: "Predict. Prevent. Protect.",
     description:
-      "PulseGuard uses smart risk prediction to help you stay ahead of glucose spikes before they happen.",
+      "HEEDKEA uses smart risk prediction to help you stay ahead of health events before they happen.",
     accent: "#0EA5E9",
   },
   {
     id: "2",
-    icon: "pulse" as const,
+    image: require("../assets/images/onboarding_young.png"),
     title: "Real-Time Monitoring",
     description:
-      "Track your glucose trends throughout the day with easy logging and instant risk assessment.",
+      "Track your vitals with clinical precision. Easy logging, instant risk assessment, and smart trends.",
     accent: "#14B8A6",
   },
   {
@@ -50,10 +51,18 @@ const SLIDES = [
   {
     id: "4",
     icon: "wifi-outline" as const,
-    title: "Works Without Internet",
+    title: "Works Offline",
     description:
-      "All your data is stored securely on your device. PulseGuard works even without a connection.",
+      "Your data stays on your device. HEEDKEA works in remote areas and during network outages.",
     accent: "#10B981",
+  },
+  {
+    id: "5",
+    icon: "medical" as const,
+    title: "Medical Disclaimer",
+    description:
+      "HEEDKEA is an assistant, NOT a doctor. Always verify logs and consult a medical professional for treatment.",
+    accent: "#EF4444",
   },
 ];
 
@@ -117,9 +126,13 @@ export default function OnboardingScreen() {
         }}
         renderItem={({ item }) => (
           <View style={[styles.slide, { width }]}>
-            <View style={[styles.iconContainer, { backgroundColor: item.accent + "20" }]}>
-              <Ionicons name={item.icon} size={72} color={item.accent} />
-            </View>
+            {item.image ? (
+              <Image source={item.image} style={styles.heroImage} resizeMode="cover" />
+            ) : (
+              <View style={[styles.iconContainer, { backgroundColor: item.accent + "20" }]}>
+                <Ionicons name={item.icon as any} size={72} color={item.accent} />
+              </View>
+            )}
             <Text style={[styles.slideTitle, { color: colors.foreground }]}>{item.title}</Text>
             <Text style={[styles.slideDescription, { color: colors.mutedForeground }]}>
               {item.description}
@@ -177,6 +190,12 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     paddingHorizontal: 40,
     gap: 28,
+  },
+  heroImage: {
+    width: width - 40,
+    height: 300,
+    borderRadius: 32,
+    marginBottom: 20,
   },
   iconContainer: {
     width: 140,

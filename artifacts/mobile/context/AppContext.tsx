@@ -1,4 +1,4 @@
-import AsyncStorage from "@react-native-async-storage/async-storage";
+﻿import AsyncStorage from "@react-native-async-storage/async-storage";
 import React, {
   createContext,
   useCallback,
@@ -7,8 +7,10 @@ import React, {
   useRef,
   useState,
 } from "react";
+import { Alert as RNAlert } from "react-native";
 import { ConditionType, getConditionConfig } from "@/constants/conditions";
-import { askAI as askAIService, AIResponse, ApiMode } from "@/services/aiService";
+import { askAI as askAIService, parseVoiceLog, AIResponse, ApiMode } from "@/services/aiService";
+import { GlucoseUnit, convertToStore, convertToDisplay } from "@/lib/units";
 import { supabase } from "@/lib/supabase";
 import {
   fetchAllUserData,
@@ -19,9 +21,29 @@ import {
   markAlertReadDB,
   clearAlertsDB,
   upsertMedications,
+  upsertGlucoseReadingsBatch,
+  upsertBPReadingsBatch,
+  upsertSymptomEntriesBatch,
+  upsertAlertsBatch,
   deleteMedication,
+  deleteGlucoseReadingDB,
+  deleteBPReadingDB,
+  deleteSymptomEntryDB,
   upsertProfile,
 } from "@/services/db";
+import { getPIN, savePIN, deletePIN, getSecure, saveSecure, clearAllSecure } from "@/lib/secureStorage";
+import { addToSyncQueue, getSyncQueue, removeFromSyncQueue, incrementRetryCount, clearSyncQueue, SyncOperation } from "@/lib/syncQueue";
+import {
+  registerForPushNotificationsAsync,
+  scheduleMedicationReminder,
+  cancelAllNotifications,
+  scheduleCheckInReminder
+} from "@/lib/notifications";
+import { broadcastEmergencyAlert, EmergencyContact } from "@/services/emergencyService";
+import { HealthBridge } from "@/lib/health";
+import { generatePrediction } from "@/services/predictionService";
+import { analyzeLabResult } from "@/services/labAnalysisService";
+// Note: Purchases are handled via dynamic imports to prevent Web crashes
 
 export type UserRole = "user" | "agent" | "admin";
 export type CaregiverContactMethod = "sms" | "call" | "both" | "in_app";
@@ -102,6 +124,13 @@ export interface Alert {
   diastolic?: number;
 }
 
+export interface Caregiver {
+  id: string;
+  name: string;
+  phone: string;
+  email?: string;
+}
+
 export interface UserProfile {
   name: string;
   age: number;
@@ -112,6 +141,7 @@ export interface UserProfile {
   glucoseBaseline: number;
   lowThreshold: number;
   highThreshold: number;
+  glucoseUnit: GlucoseUnit;
   // BP thresholds
   bpSystolicTarget: number;
   bpDiastolicTarget: number;
@@ -120,19 +150,27 @@ export interface UserProfile {
   // Caregiver
   caregiverName: string;
   caregiverPhone: string;
+  caregiverEmail: string;
+  caregivers: Caregiver[];
   caregiverContactMethod: CaregiverContactMethod;
   doctorName: string;
+  doctorPhone: string;
   // Condition-specific answers
   conditionAnswers: Record<string, string | string[]>;
   // App settings
   pinEnabled: boolean;
-  pin?: string;
+  // ISSUE-002: pin is intentionally NOT stored here — it lives only in SecureStore
   notificationsEnabled: boolean;
+  subscriptionType: "free" | "monthly" | "annual";
+  subscriptionExpiry?: number;
 }
 
-interface AppState {
+export type EnvMode = "demo" | "production";
+
+export interface AppState {
   isOnboarded: boolean;
   isAuthenticated: boolean;
+  envMode: EnvMode;
   condition: ConditionType | null;
   phoneNumber: string;
   profile: UserProfile;
@@ -157,6 +195,7 @@ interface AppState {
   cloudUserId: string | null;
   lastSyncedAt: number | null;
   syncEnabled: boolean;
+  isPro: boolean;
 }
 
 interface AppContextType extends AppState {
@@ -177,23 +216,28 @@ interface AppContextType extends AppState {
   getGlucoseTrend: () => TrendDirection;
   getGlucoseRiskLevel: () => number;
   getGlucoseAlertLevel: (value: number) => AlertLevel;
+  deleteGlucoseReading: (id: string) => void;
   // BP
   addBPReading: (
     systolic: number,
     diastolic: number,
     pulse?: number,
-    notes?: string
+    notes?: string,
+    position?: "sitting" | "standing" | "lying"
   ) => void;
   getLatestBP: () => BPReading | null;
   getBPTrend: () => TrendDirection;
   getBPRiskLevel: () => number;
   getBPAlertLevel: (systolic: number, diastolic: number) => AlertLevel;
+  deleteBPReading: (id: string) => void;
   // Symptoms
   addSymptomEntry: (symptoms: string[], severity: 1 | 2 | 3, notes?: string) => void;
+  deleteSymptomEntry: (id: string) => void;
   // Alerts
   addAlert: (alert: Omit<Alert, "id" | "timestamp" | "read">) => void;
   markAlertRead: (id: string) => void;
   clearAlerts: () => void;
+  clearAllData: () => Promise<void>;
   // Medications
   addMedication: (med: Omit<Medication, "id" | "taken">) => void;
   removeMedication: (medId: string) => void;
@@ -203,6 +247,7 @@ interface AppContextType extends AppState {
   getPrimaryRiskLevel: () => number;
   getConditionConfig: () => ReturnType<typeof getConditionConfig>;
   logout: () => void;
+  deleteAccount: () => Promise<{ ok: boolean; message: string }>;
   resetSetup: () => void;
   setApiMode: (mode: ApiMode) => void;
   setApiKey: (key: string) => void;
@@ -220,9 +265,21 @@ interface AppContextType extends AppState {
   unlock: () => void;
   // Cloud sync
   setCloudUserId: (id: string) => void;
-  setSyncEnabled: (enabled: boolean) => void;
+  setSyncEnabled: (v: boolean) => void;
   syncToCloud: () => Promise<{ ok: boolean; message: string }>;
   restoreFromCloud: (userId?: string) => Promise<{ ok: boolean; message: string }>;
+  setIsPro: (v: boolean, type?: "monthly" | "annual") => void;
+  purchasePro: (pack: any) => Promise<boolean>;
+  restorePro: () => Promise<boolean>;
+  setGlucoseUnit: (unit: GlucoseUnit) => void;
+  setEnvMode: (mode: EnvMode) => void;
+  exportDataAsCSV: () => Promise<void>;
+  processVoiceCommand: (transcript: string) => Promise<{ ok: boolean; message: string }>;
+  broadcastEmergency: (message: string, value: string) => Promise<void>;
+  // Professional Services
+  syncHealthData: () => Promise<{ success: boolean; count: number }>;
+  getForecast: () => Promise<any>;
+  analyzeDocument: (base64: string, mime: string) => Promise<any>;
 }
 
 const defaultProfile: UserProfile = {
@@ -233,54 +290,71 @@ const defaultProfile: UserProfile = {
   glucoseBaseline: 120,
   lowThreshold: 70,
   highThreshold: 180,
+  glucoseUnit: "mg/dL",
   bpSystolicTarget: 130,
   bpDiastolicTarget: 80,
   alertSensitivity: "medium",
+  caregiverContactMethod: "sms",
   caregiverName: "",
   caregiverPhone: "",
-  caregiverContactMethod: "sms",
+  caregiverEmail: "",
   doctorName: "",
+  doctorPhone: "",
   conditionAnswers: {},
   pinEnabled: false,
   notificationsEnabled: true,
+  subscriptionType: "free",
+  caregivers: [],
 };
 
 const AppContext = createContext<AppContextType | null>(null);
 
-function generateId() {
-  return Date.now().toString() + Math.random().toString(36).substr(2, 9);
+function generateId(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (c) => {
+    const r = (Math.random() * 16) | 0;
+    const v = c === "x" ? r : (r & 0x3) | 0x8;
+    return v.toString(16);
+  });
 }
 
+const defaultState: AppState = {
+  isOnboarded: false,
+  isAuthenticated: false,
+  condition: null,
+  phoneNumber: "",
+  profile: defaultProfile,
+  glucoseReadings: [],
+  bpReadings: [],
+  symptomEntries: [],
+  medications: [],
+  alerts: [],
+  pendingSyncCount: 0,
+  isLoading: true,
+  isSyncing: false,
+  isOffline: false,
+  apiMode: "live",
+  apiKey: process.env.EXPO_PUBLIC_GROQ_API_KEY ?? "",
+  tourCompleted: false,
+  userRole: "user",
+  agents: DEFAULT_AGENTS,
+  authMode: "local",
+  cloudUserId: null,
+  lastSyncedAt: null,
+  syncEnabled: true,
+  isPro: false,
+  isLocked: false,
+  envMode: "production",
+};
+
 export function AppProvider({ children }: { children: React.ReactNode }) {
-  const [state, setState] = useState<AppState>({
-    isOnboarded: false,
-    isAuthenticated: false,
-    condition: null,
-    phoneNumber: "",
-    profile: defaultProfile,
-    glucoseReadings: [],
-    bpReadings: [],
-    symptomEntries: [],
-    medications: [],
-    alerts: [],
-    isOffline: false,
-    isSyncing: false,
-    pendingSyncCount: 0,
-    isLoading: true,
-    apiMode: "demo",
-    apiKey: "",
-    tourCompleted: false,
-    userRole: "user",
-    agents: DEFAULT_AGENTS,
-    authMode: "local",
-    isLocked: false,
-    cloudUserId: null,
-    lastSyncedAt: null,
-    syncEnabled: false,
-  });
+  const [state, setState] = useState<AppState>(defaultState);
 
   useEffect(() => {
     loadFromStorage();
+    registerForPushNotificationsAsync();
   }, []);
 
   const loadFromStorage = async () => {
@@ -289,7 +363,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         "isOnboarded", "isAuthenticated", "condition", "phoneNumber", "profile",
         "glucoseReadings", "bpReadings", "symptomEntries", "medications", "alerts",
         "apiMode", "apiKey", "tourCompleted", "userRole", "agents",
-        "authMode", "cloudUserId", "lastSyncedAt", "syncEnabled",
+        "authMode", "cloudUserId", "lastSyncedAt", "syncEnabled", "isPro", "envMode",
       ];
       // Load local cache + check Supabase session in parallel
       const [results, { data: sessionData }] = await Promise.all([
@@ -302,16 +376,35 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const updates: Partial<AppState> = { isLoading: false };
       if (data.isOnboarded) updates.isOnboarded = JSON.parse(data.isOnboarded);
       if (data.isAuthenticated) updates.isAuthenticated = JSON.parse(data.isAuthenticated);
-      if (data.condition) updates.condition = JSON.parse(data.condition);
+      if (data.condition) {
+        try {
+          updates.condition = JSON.parse(data.condition) as ConditionType;
+        } catch {
+          updates.condition = data.condition as ConditionType;
+        }
+      }
       if (data.phoneNumber) updates.phoneNumber = data.phoneNumber;
-      if (data.profile) updates.profile = { ...defaultProfile, ...JSON.parse(data.profile) };
+
+      if (data.profile) {
+        try {
+          const parsed = JSON.parse(data.profile);
+          updates.profile = { ...defaultProfile, ...(parsed || {}) };
+        } catch (e) {
+          console.warn("Failed to parse local profile:", e);
+          updates.profile = defaultProfile;
+        }
+      } else {
+        updates.profile = defaultProfile;
+      }
       if (data.glucoseReadings) updates.glucoseReadings = JSON.parse(data.glucoseReadings);
       if (data.bpReadings) updates.bpReadings = JSON.parse(data.bpReadings);
       if (data.symptomEntries) updates.symptomEntries = JSON.parse(data.symptomEntries);
       if (data.medications) updates.medications = JSON.parse(data.medications);
       if (data.alerts) updates.alerts = JSON.parse(data.alerts);
-      if (data.apiMode) updates.apiMode = JSON.parse(data.apiMode);
-      if (data.apiKey) updates.apiKey = data.apiKey;
+      // API mode always live — keys provisioned from env or user SecureStore
+      if (data.apiMode) updates.apiMode = "live";
+      const storedApiKey = await getSecure("apiKey");
+      updates.apiKey = storedApiKey || process.env.EXPO_PUBLIC_GROQ_API_KEY || "";
       if (data.tourCompleted) updates.tourCompleted = JSON.parse(data.tourCompleted);
       if (data.userRole) updates.userRole = JSON.parse(data.userRole);
       if (data.agents) updates.agents = JSON.parse(data.agents);
@@ -319,6 +412,23 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       if (data.cloudUserId) updates.cloudUserId = data.cloudUserId;
       if (data.lastSyncedAt) updates.lastSyncedAt = JSON.parse(data.lastSyncedAt);
       if (data.syncEnabled) updates.syncEnabled = JSON.parse(data.syncEnabled);
+      if (data.isPro) updates.isPro = JSON.parse(data.isPro);
+      if (data.envMode) {
+        try {
+          updates.envMode = JSON.parse(data.envMode) as EnvMode;
+        } catch {
+          updates.envMode = (data.envMode === "demo" ? "demo" : "production");
+        }
+      }
+
+      // ISSUE-002: PIN stays only in SecureStore — just set pinEnabled flag based on presence
+      const securePin = await getPIN();
+      if (updates.profile) {
+        updates.profile.pinEnabled = !!securePin;
+      }
+
+      // API key is env-provisioned — no need to load from SecureStore
+      // (kept for backwards compat but overridden by env key above)
 
       // If there's an active Supabase session, restore from cloud and mark authenticated
       if (sessionData.session?.user) {
@@ -353,13 +463,22 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             AsyncStorage.multiSet(pairs);
             return { ...prev, ...next };
           });
-        }).catch(() => {});
+        }).catch(() => { });
       }
 
       setState((prev) => ({ ...prev, ...updates }));
 
-      // Seed sample data only for local-mode new users with no data
-      if (!sessionData.session && !data.glucoseReadings && !data.bpReadings) {
+      // Init purchases safely
+      try {
+        const { initPurchases } = require("@/lib/purchases");
+        initPurchases(updates.cloudUserId || undefined);
+      } catch (e) {
+        console.warn("Purchases init failed", e);
+      }
+
+      // Seed sample data only for demo mode new users with no data
+      const currentEnv = data.envMode ? JSON.parse(data.envMode) : "production";
+      if (currentEnv === "demo" && !sessionData.session && !data.glucoseReadings && !data.bpReadings) {
         const condition: ConditionType = data.condition ? JSON.parse(data.condition) : "type2_diabetes";
         seedSampleData(condition);
       }
@@ -406,15 +525,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     const sampleMeds: Medication[] = condition === "hypertension"
       ? [{ id: generateId(), name: "Lisinopril", dosage: "10mg", frequency: "Once daily", times: ["08:00"], taken: {}, type: "bp_med" }]
       : condition === "hypotension"
-      ? [{ id: generateId(), name: "Fludrocortisone", dosage: "0.1mg", frequency: "Once daily", times: ["08:00"], taken: {}, type: "other" }]
-      : condition === "type1_diabetes"
-      ? [
-          { id: generateId(), name: "Humalog (Bolus)", dosage: "Per meal", frequency: "3x daily", times: ["07:30", "12:30", "18:30"], taken: {}, type: "insulin" },
-          { id: generateId(), name: "Lantus (Basal)", dosage: "20 units", frequency: "Once daily", times: ["22:00"], taken: {}, type: "insulin" },
-        ]
-      : [
-          { id: generateId(), name: "Metformin", dosage: "500mg", frequency: "Twice daily", times: ["08:00", "20:00"], taken: {}, type: "oral_diabetes" },
-        ];
+        ? [{ id: generateId(), name: "Fludrocortisone", dosage: "0.1mg", frequency: "Once daily", times: ["08:00"], taken: {}, type: "other" }]
+        : condition === "type1_diabetes"
+          ? [
+            { id: generateId(), name: "Humalog (Bolus)", dosage: "Per meal", frequency: "3x daily", times: ["07:30", "12:30", "18:30"], taken: {}, type: "insulin" },
+            { id: generateId(), name: "Lantus (Basal)", dosage: "20 units", frequency: "Once daily", times: ["22:00"], taken: {}, type: "insulin" },
+          ]
+          : [
+            { id: generateId(), name: "Metformin", dosage: "500mg", frequency: "Twice daily", times: ["08:00", "20:00"], taken: {}, type: "oral_diabetes" },
+          ];
 
     setState((prev) => ({ ...prev, medications: sampleMeds }));
     AsyncStorage.setItem("medications", JSON.stringify(sampleMeds));
@@ -423,7 +542,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const save = useCallback(async (key: string, value: unknown) => {
     try {
       await AsyncStorage.setItem(key, JSON.stringify(value));
-    } catch {}
+    } catch { }
   }, []);
 
   const setOnboarded = useCallback((v: boolean) => {
@@ -437,10 +556,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, [save]);
 
   const setCondition = useCallback((c: ConditionType) => {
-    setState((p) => ({ ...p, condition: c }));
+    setState((p) => {
+      if (p.envMode === "demo") {
+        seedSampleData(c);
+      }
+      return { ...p, condition: c };
+    });
     save("condition", c);
-    // Re-seed data for the new condition
-    seedSampleData(c);
   }, [save]);
 
   const setPhoneNumber = useCallback((v: string) => {
@@ -452,7 +574,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setState((p) => {
       const newProfile = { ...p.profile, ...updates };
       save("profile", newProfile);
-      upsertProfile(newProfile, p.condition).catch(() => {});
+      upsertProfile(newProfile, p.condition).catch(() => { });
       return { ...p, profile: newProfile };
     });
   }, [save]);
@@ -479,7 +601,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         save("glucoseReadings", next);
         return { ...p, glucoseReadings: next };
       });
-      insertGlucoseReading(reading).catch(() => {});
+      insertGlucoseReading(reading).catch(() => {
+        addToSyncQueue({ type: 'glucose', action: 'insert', data: reading });
+        setState(p => ({ ...p, pendingSyncCount: p.pendingSyncCount + 1 }));
+      });
 
       const level = getGlucoseAlertLevel(value);
       if (level !== "normal") {
@@ -498,7 +623,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           save("alerts", next);
           return { ...p, alerts: next };
         });
-        insertAlert(newAlert).catch(() => {});
+        insertAlert(newAlert).catch(() => {
+          addToSyncQueue({ type: 'alert', action: 'insert', data: newAlert });
+        });
+        if (level === "critical") {
+          notifyCaregiver(newAlert.message, "critical");
+        }
+
       }
     },
     [getGlucoseAlertLevel, save]
@@ -551,16 +682,19 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, [state.profile, state.condition]);
 
   const addBPReading = useCallback(
-    (systolic: number, diastolic: number, pulse?: number, notes?: string) => {
+    (systolic: number, diastolic: number, pulse?: number, notes?: string, position: "sitting" | "standing" | "lying" = "sitting") => {
       const reading: BPReading = {
-        id: generateId(), systolic, diastolic, pulse, timestamp: Date.now(), notes, position: "sitting",
+        id: generateId(), systolic, diastolic, pulse, timestamp: Date.now(), notes, position,
       };
       setState((p) => {
         const next = [reading, ...p.bpReadings];
         save("bpReadings", next);
         return { ...p, bpReadings: next };
       });
-      insertBPReading(reading).catch(() => {});
+      insertBPReading(reading).catch(() => {
+        addToSyncQueue({ type: 'bp', action: 'insert', data: reading });
+        setState(p => ({ ...p, pendingSyncCount: p.pendingSyncCount + 1 }));
+      });
 
       const level = getBPAlertLevel(systolic, diastolic);
       if (level !== "normal") {
@@ -574,8 +708,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
               ? `CRITICAL: Very low BP ${systolic}/${diastolic} — seek assistance`
               : `CRITICAL: Hypertensive crisis ${systolic}/${diastolic} — call emergency services`
             : isLow
-            ? `Low BP reading: ${systolic}/${diastolic} mmHg`
-            : `Elevated BP: ${systolic}/${diastolic} mmHg`,
+              ? `Low BP reading: ${systolic}/${diastolic} mmHg`
+              : `Elevated BP: ${systolic}/${diastolic} mmHg`,
           timestamp: Date.now(),
           read: false,
           systolic,
@@ -586,7 +720,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           save("alerts", next);
           return { ...p, alerts: next };
         });
-        insertAlert(newAlert).catch(() => {});
+        insertAlert(newAlert).catch(() => {
+          addToSyncQueue({ type: 'alert', action: 'insert', data: newAlert });
+        });
+        if (level === "critical") {
+          notifyCaregiver(newAlert.message, "critical");
+        }
+
       }
     },
     [getBPAlertLevel, save, state.condition]
@@ -627,7 +767,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       save("symptomEntries", next);
       return { ...p, symptomEntries: next };
     });
-    insertSymptomEntry(entry).catch(() => {});
+    insertSymptomEntry(entry).catch(() => { });
   }, [save]);
 
   // ---- Alerts ----
@@ -638,7 +778,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       save("alerts", next);
       return { ...p, alerts: next };
     });
-    insertAlert(newAlert).catch(() => {});
+    insertAlert(newAlert).catch(() => { });
   }, [save]);
 
   const markAlertRead = useCallback((id: string) => {
@@ -647,33 +787,47 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       save("alerts", next);
       return { ...p, alerts: next };
     });
-    markAlertReadDB(id).catch(() => {});
+    markAlertReadDB(id).catch(() => { });
   }, [save]);
 
   const clearAlerts = useCallback(() => {
     setState((p) => { save("alerts", []); return { ...p, alerts: [] }; });
-    clearAlertsDB().catch(() => {});
+    clearAlertsDB().catch(() => { });
   }, [save]);
 
   // ---- Medications ----
+  const syncMedicationReminders = useCallback(async (meds: Medication[]) => {
+    await cancelAllNotifications();
+    for (const med of meds) {
+      for (const time of med.times) {
+        await scheduleMedicationReminder(med.id, med.name, time);
+      }
+    }
+    if (state.condition) {
+      await scheduleCheckInReminder(state.condition);
+    }
+  }, [state.condition]);
+
   const addMedication = useCallback((med: Omit<Medication, "id" | "taken">) => {
     const newMed: Medication = { ...med, id: generateId(), taken: {} };
     setState((p) => {
       const next = [...p.medications, newMed];
       save("medications", next);
-      upsertMedications([newMed]).catch(() => {});
+      upsertMedications([newMed]).catch(() => { });
+      syncMedicationReminders(next);
       return { ...p, medications: next };
     });
-  }, [save]);
+  }, [save, syncMedicationReminders]);
 
   const removeMedication = useCallback((medId: string) => {
     setState((p) => {
       const next = p.medications.filter((m) => m.id !== medId);
       save("medications", next);
-      deleteMedication(medId).catch(() => {});
+      deleteMedication(medId).catch(() => { });
+      syncMedicationReminders(next);
       return { ...p, medications: next };
     });
-  }, [save]);
+  }, [save, syncMedicationReminders]);
 
   const toggleMedicationTaken = useCallback((medId: string, date: string, index: number) => {
     setState((p) => {
@@ -685,7 +839,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       });
       save("medications", next);
       const updated = next.find((m) => m.id === medId);
-      if (updated) upsertMedications([updated]).catch(() => {});
+      if (updated) upsertMedications([updated]).catch(() => { });
       return { ...p, medications: next };
     });
   }, [save]);
@@ -719,9 +873,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     save("authMode", mode);
   }, [save]);
 
-  const setPin = useCallback((pin: string) => {
+  const setPin = useCallback(async (pin: string) => {
+    if (pin) {
+      await savePIN(pin);
+    } else {
+      await deletePIN();
+    }
+    // ISSUE-002: Never store the raw PIN value in React state or AsyncStorage
     setState((p) => {
-      const newProfile = { ...p.profile, pin, pinEnabled: !!pin };
+      const newProfile = { ...p.profile, pinEnabled: !!pin };
       save("profile", newProfile);
       return { ...p, profile: newProfile };
     });
@@ -751,14 +911,21 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     if (!sessionData.session) return { ok: false, message: "No cloud account linked" };
     setState((p) => ({ ...p, isSyncing: true }));
     try {
+      // High-performance batch synchronization across all entity tables
       await Promise.all([
         upsertProfile(state.profile, state.condition),
         upsertMedications(state.medications),
+        upsertGlucoseReadingsBatch(state.glucoseReadings),
+        upsertBPReadingsBatch(state.bpReadings),
+        upsertSymptomEntriesBatch(state.symptomEntries),
+        upsertAlertsBatch(state.alerts),
       ]);
+      // Also drain any pending offline operations
+      await processSyncQueue();
       const now = Date.now();
       setState((p) => ({ ...p, isSyncing: false, lastSyncedAt: now }));
       save("lastSyncedAt", now);
-      return { ok: true, message: "Data synced to Supabase" };
+      return { ok: true, message: "All data synced to Supabase" };
     } catch {
       setState((p) => ({ ...p, isSyncing: false }));
       return { ok: false, message: "Sync failed — check connection" };
@@ -799,10 +966,45 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setState((p) => ({ ...p, isSyncing: false }));
       return { ok: false, message: "Restore failed — check connection" };
     }
+  }, [state.profile, state.condition, save]);
+
+
+  const processSyncQueue = useCallback(async () => {
+    const queue = await getSyncQueue();
+    if (queue.length === 0) return;
+
+    setState(p => ({ ...p, isSyncing: true, pendingSyncCount: queue.length }));
+
+    for (const op of queue) {
+      try {
+        switch (op.type) {
+          case 'glucose': await insertGlucoseReading(op.data); break;
+          case 'bp': await insertBPReading(op.data); break;
+          case 'symptom': await insertSymptomEntry(op.data); break;
+          case 'alert': await insertAlert(op.data); break;
+          case 'medication': await upsertMedications(op.action === 'delete' ? [] : [op.data]); break;
+          case 'profile': await upsertProfile(op.data.profile, op.data.condition); break;
+        }
+        await removeFromSyncQueue(op.id);
+      } catch {
+        // Increment retry count — after 3 failures this op is marked 'failed' and skipped
+        await incrementRetryCount(op.id);
+        // Continue processing the rest of the queue instead of stopping
+      }
+    }
+
+    const remaining = await getSyncQueue();
+    setState(p => ({ ...p, isSyncing: false, pendingSyncCount: remaining.length }));
   }, []);
 
+  useEffect(() => {
+    if (state.isAuthenticated && !state.isOffline) {
+      processSyncQueue();
+    }
+  }, [state.isAuthenticated, state.isOffline, processSyncQueue]);
+
   const logout = useCallback(async () => {
-    await supabase.auth.signOut().catch(() => {});
+    await supabase.auth.signOut().catch(() => { });
     await AsyncStorage.multiRemove([
       "isAuthenticated", "isOnboarded", "condition", "cloudUserId",
       "syncEnabled", "lastSyncedAt", "authMode",
@@ -819,9 +1021,78 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }));
   }, []);
 
+  const deleteAccount = useCallback(async (): Promise<{ ok: boolean; message: string }> => {
+    try {
+      const { data: sessionData } = await supabase.auth.getSession();
+      const userId = sessionData.session?.user?.id;
+
+      if (userId) {
+        // 1. Delete all user rows across all Supabase health tables
+        await Promise.all([
+          supabase.from("glucose_readings").delete().eq("user_id", userId),
+          supabase.from("bp_readings").delete().eq("user_id", userId),
+          supabase.from("symptom_entries").delete().eq("user_id", userId),
+          supabase.from("medications").delete().eq("user_id", userId),
+          supabase.from("alerts").delete().eq("user_id", userId),
+          supabase.from("user_profiles").delete().eq("id", userId),
+        ]).catch((e) => console.warn("Supabase account records deletion error:", e));
+      }
+
+      // 2. Sign out of Supabase
+      await supabase.auth.signOut().catch(() => { });
+
+      // 3. Clear all local AsyncStorage and keychain credentials
+      await clearSyncQueue();
+      await AsyncStorage.clear();
+      await clearAllSecure();
+
+      // 4. Reset in-memory state to clean defaults
+      setState({
+        ...defaultState,
+        isLoading: false,
+        profile: defaultProfile,
+      });
+
+      return { ok: true, message: "Your account and all associated health records have been permanently deleted." };
+    } catch (err: any) {
+      console.error("Account deletion error:", err);
+      return { ok: false, message: err?.message || "Failed to complete account deletion" };
+    }
+  }, []);
+
   const resetSetup = useCallback(async () => {
     await AsyncStorage.removeItem("condition");
     setState((p) => ({ ...p, condition: null }));
+  }, []);
+
+  const clearAllData = useCallback(async () => {
+    // Clear all health data from AsyncStorage
+    await AsyncStorage.multiRemove([
+      "glucoseReadings", "bpReadings", "symptomEntries",
+      "medications", "alerts", "latestA1C",
+    ]);
+    // ISSUE-016: Also drain the sync queue so stale ops don't re-insert deleted data
+    await clearSyncQueue();
+    // If cloud account, delete from Supabase too
+    const { data: sessionData } = await supabase.auth.getSession();
+    if (sessionData.session) {
+      await Promise.all([
+        supabase.from("glucose_readings").delete().eq("user_id", sessionData.session.user.id),
+        supabase.from("bp_readings").delete().eq("user_id", sessionData.session.user.id),
+        supabase.from("symptom_entries").delete().eq("user_id", sessionData.session.user.id),
+        supabase.from("medications").delete().eq("user_id", sessionData.session.user.id),
+        supabase.from("alerts").delete().eq("user_id", sessionData.session.user.id),
+      ]).catch(() => { });
+    }
+    setState((p) => ({
+      ...p,
+      glucoseReadings: [],
+      bpReadings: [],
+      symptomEntries: [],
+      medications: [],
+      alerts: [],
+      pendingSyncCount: 0,
+    }));
   }, []);
 
   // ---- Tour ----
@@ -841,9 +1112,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     save("apiMode", mode);
   }, [save]);
 
-  const setApiKey = useCallback((key: string) => {
+  const setApiKey = useCallback(async (key: string) => {
     setState((p) => ({ ...p, apiKey: key }));
-    AsyncStorage.setItem("apiKey", key);
+    // ISSUE-017: Store API key in SecureStore (encrypted) — loaded from SecureStore on startup
+    await saveSecure("apiKey", key);
   }, []);
 
   // ---- Roles & agents (admin can manage) ----
@@ -880,39 +1152,319 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       adherence: getMedicationAdherence(),
       riskLevel: getPrimaryRiskLevel(),
       userName: state.profile.name,
+      age: state.profile.age,
+      weight: state.profile.weight,
+      height: state.profile.height,
+      lowThreshold: state.profile.lowThreshold,
+      highThreshold: state.profile.highThreshold,
+      medications: state.medications.map(m => ({ name: m.name, dosage: m.dosage, frequency: m.frequency })),
     };
     return askAIService(message, ctx, state.apiMode, state.apiKey);
-  }, [state.condition, state.bpReadings, state.glucoseReadings, state.profile.name, state.apiMode, state.apiKey]);
+  }, [state.condition, state.bpReadings, state.glucoseReadings, state.profile, state.medications, state.apiMode, state.apiKey]);
 
   // ---- Caregiver notification ----
-  const notifyCaregiver = useCallback(async (message: string): Promise<{ ok: boolean; via: string }> => {
-    const { caregiverPhone, caregiverContactMethod, caregiverName } = state.profile;
-    if (!caregiverPhone) return { ok: false, via: "none" };
-    // In demo mode: log + simulate. In live mode: would call Twilio/SendGrid.
-    if (state.apiMode === "demo") {
-      console.log(`[DEMO] Notify ${caregiverName} (${caregiverPhone}) via ${caregiverContactMethod}: ${message}`);
-      return { ok: true, via: `${caregiverContactMethod} (demo)` };
+  const notifyCaregiver = useCallback(async (message: string, level: string = "normal"): Promise<{ ok: boolean; via: string }> => {
+    const { caregiverPhone, caregiverEmail, caregiverContactMethod, caregiverName, name: patientName, caregivers } = state.profile;
+
+    const targets: Array<{ name: string; email?: string; phone?: string }> = [];
+    // ISSUE-011: Always include primary caregiver regardless of isPro tier
+    if (caregiverEmail || caregiverPhone) {
+      targets.push({ name: caregiverName || "Primary Caregiver", email: caregiverEmail || undefined, phone: caregiverPhone || undefined });
     }
-    // Live mode placeholder — wire to your SMS provider here when keys are added.
-    return { ok: true, via: caregiverContactMethod };
-  }, [state.profile, state.apiMode]);
+    // PRO-only: additional caregivers circle
+    if (state.isPro && caregivers && caregivers.length > 0) {
+      caregivers.forEach((c) => {
+        // Avoid duplicating primary caregiver if already in the list
+        if (c.phone !== caregiverPhone && c.email !== caregiverEmail) {
+          targets.push(c);
+        }
+      });
+    }
+
+    if (targets.length === 0) return { ok: false, via: "none" };
+    const apiUrl = process.env.EXPO_PUBLIC_API_URL;
+    if (!apiUrl) return { ok: false, via: "offline" };
+
+    try {
+      const { data: sessionData } = await supabase.auth.getSession();
+      const headers: Record<string, string> = { "Content-Type": "application/json" };
+      if (sessionData.session?.access_token) {
+        headers.Authorization = `Bearer ${sessionData.session.access_token}`;
+      }
+
+      const promises = targets.map(target => {
+        return fetch(`${apiUrl}/api/notify/caregiver`, {
+          method: "POST",
+          headers,
+          body: JSON.stringify({
+            caregiverName: target.name,
+            caregiverEmail: target.email || "demo-caregiver@HEEDKEA.com",
+            patientName: patientName || "Your Patient",
+            message,
+            level
+          }),
+        });
+      });
+
+      await Promise.all(promises);
+      return { ok: true, via: "multi-channel" };
+    } catch (err) {
+      console.error("Notification failed:", err);
+      return { ok: false, via: "error" };
+    }
+  }, [state.profile, state.apiMode, state.isPro]);
+
+  const setGlucoseUnit = useCallback((unit: GlucoseUnit) => {
+    setState((p) => {
+      const next = { ...p.profile, glucoseUnit: unit };
+      save("profile", next);
+      return { ...p, profile: next };
+    });
+  }, [save]);
+
+  const setEnvMode = useCallback((mode: EnvMode) => {
+    setState((p) => ({ ...p, envMode: mode }));
+    save("envMode", mode);
+  }, [save]);
+
+  const broadcastEmergency = useCallback(async (message: string, value: string) => {
+    // ISSUE-011: Include primary caregiver + additional circle (PRO only)
+    const { caregiverPhone, caregiverEmail, caregiverName, caregivers, name: patientName } = state.profile;
+    const contacts: EmergencyContact[] = [];
+    if (caregiverPhone) {
+      contacts.push({
+        name: caregiverName || "Emergency Contact",
+        phone: caregiverPhone,
+        email: caregiverEmail || undefined
+      });
+    }
+    if (state.isPro && caregivers) {
+      caregivers.forEach((c) => {
+        if (c.phone && c.phone !== caregiverPhone) {
+          contacts.push({
+            name: c.name,
+            phone: c.phone,
+            email: c.email || undefined
+          });
+        }
+      });
+    }
+    if (!contacts.length) return;
+    await broadcastEmergencyAlert(patientName || "HEEDKEA User", contacts, message, value);
+  }, [state.isPro, state.profile]);
+
+  const setIsPro = useCallback(async (v: boolean, type: "monthly" | "annual" = "monthly") => {
+    // In production, we don't manually set setIsPro(true) from the UI.
+    // We call purchasePackage or restorePurchases instead.
+    // This local override remains for demo/internal testing if needed.
+    const expiry = Date.now() + (type === "annual" ? 365 : 30) * 24 * 60 * 60 * 1000;
+    setState((p) => ({
+      ...p,
+      isPro: v,
+      profile: {
+        ...p.profile,
+        subscriptionType: v ? type : "free",
+        subscriptionExpiry: v ? expiry : undefined
+      }
+    }));
+    save("profile", { ...state.profile, subscriptionType: v ? type : "free", subscriptionExpiry: v ? expiry : undefined });
+  }, [save, state.profile]);
+
+  const purchasePro = useCallback(async (pack: any) => {
+    try {
+      const { purchasePackage } = require("@/lib/purchases");
+      const status = await purchasePackage(pack);
+      setState(p => ({
+        ...p,
+        isPro: status.isPro,
+        profile: {
+          ...p.profile,
+          subscriptionType: status.type,
+          subscriptionExpiry: status.expiryDate ?? undefined
+        }
+      }));
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }, []);
+
+  const restorePro = useCallback(async () => {
+    try {
+      const { restorePurchases } = require("@/lib/purchases");
+      const status = await restorePurchases();
+      setState(p => ({
+        ...p,
+        isPro: status.isPro,
+        profile: {
+          ...p.profile,
+          subscriptionType: status.type,
+          subscriptionExpiry: status.expiryDate ?? undefined
+        }
+      }));
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }, []);
+
+  const exportDataAsCSV = useCallback(async () => {
+    if (!state.isPro) {
+      RNAlert.alert("PRO Feature", "Data export is only available for HEEDKEA PRO members.");
+      return;
+    }
+
+    try {
+      // ISSUE-021: Build CSV and write to disk, then open share sheet
+      let csv = "Type,Date,Time,Value,Secondary,MealContext,Notes\n";
+      state.glucoseReadings.forEach(r => {
+        const d = new Date(r.timestamp);
+        csv += `Glucose,${d.toLocaleDateString()},${d.toLocaleTimeString()},${r.value},,${r.mealContext || ""},${r.notes || ""}\n`;
+      });
+      state.bpReadings.forEach(r => {
+        const d = new Date(r.timestamp);
+        csv += `Blood Pressure,${d.toLocaleDateString()},${d.toLocaleTimeString()},${r.systolic},${r.diastolic},,${r.notes || ""}\n`;
+      });
+      state.symptomEntries.forEach(r => {
+        const d = new Date(r.timestamp);
+        csv += `Symptoms,${d.toLocaleDateString()},${d.toLocaleTimeString()},${r.severity},,"${r.symptoms.join('; ')}",${r.notes || ""}\n`;
+      });
+
+      // @ts-ignore
+      const { writeAsStringAsync, documentDirectory, EncodingType } = await import("expo-file-system");
+      // @ts-ignore
+      const { shareAsync } = await import("expo-sharing");
+      // @ts-ignore
+      const { isAvailableAsync } = await import("expo-sharing");
+
+      const filename = `heedkea_health_export_${new Date().toISOString().split('T')[0]}.csv`;
+      const fileUri = `${documentDirectory}${filename}`;
+      await writeAsStringAsync(fileUri, csv, { encoding: EncodingType.UTF8 });
+
+      const canShare = await isAvailableAsync();
+      if (canShare) {
+        await shareAsync(fileUri, { mimeType: "text/csv", dialogTitle: "Export Health Data" });
+      } else {
+        RNAlert.alert("Export Complete", `Health data saved to:\n${fileUri}`);
+      }
+    } catch (err) {
+      console.error("Export failed:", err);
+      RNAlert.alert("Export Failed", "Could not export data. Please try again.");
+    }
+  }, [state.isPro, state.glucoseReadings, state.bpReadings, state.symptomEntries]);
+
+  const processVoiceCommand = useCallback(async (transcript: string): Promise<{ ok: boolean; message: string }> => {
+    if (!state.isPro) {
+      return { ok: false, message: "Voice logging is a PRO feature." };
+    }
+
+    const parsed = await parseVoiceLog(transcript, state.apiKey);
+    if (!parsed.success) return { ok: false, message: "Could not understand voice command." };
+
+    let actions = [];
+    if (parsed.glucose) {
+      addGlucoseReading(parsed.glucose, undefined, parsed.notes || "Voice Log");
+      actions.push("Glucose");
+    }
+    if (parsed.systolic && parsed.diastolic) {
+      addBPReading(parsed.systolic, parsed.diastolic, undefined, parsed.notes || "Voice Log");
+      actions.push("Blood Pressure");
+    }
+
+    return {
+      ok: true,
+      message: actions.length > 0 ? `Successfully logged: ${actions.join(", ")}` : "Voice log processed, but no data found."
+    };
+  }, [state.isPro, state.apiKey, addGlucoseReading, addBPReading]);
+
+  const syncHealthData = useCallback(async () => {
+    if (!state.isPro) return { success: false, count: 0 };
+    const authorized = await HealthBridge.authorize();
+    if (!authorized) return { success: false, count: 0 };
+
+    const recent = await HealthBridge.fetchRecentData(7);
+    let count = 0;
+
+    // De-duplicate and add
+    recent.forEach(r => {
+      const exists = r.type === 'glucose'
+        ? state.glucoseReadings.some(g => Math.abs(g.timestamp - r.timestamp) < 60000)
+        : state.bpReadings.some(b => Math.abs(b.timestamp - r.timestamp) < 60000);
+
+      if (!exists) {
+        if (r.type === 'glucose') addGlucoseReading(r.value, undefined, "Synced from Health");
+        else if (r.type === 'bp' && r.secondary) addBPReading(r.value, r.secondary, undefined, "Synced from Health");
+        count++;
+      }
+    });
+
+    return { success: true, count };
+  }, [state.isPro, state.glucoseReadings, state.bpReadings, addGlucoseReading, addBPReading]);
+
+  const getForecast = useCallback(async () => {
+    const readings = [...state.glucoseReadings, ...state.bpReadings].sort((a, b) => b.timestamp - a.timestamp);
+    return await generatePrediction(state.condition || "other", readings, state.apiKey);
+  }, [state.condition, state.glucoseReadings, state.bpReadings, state.apiKey]);
+
+  const analyzeDocument = useCallback(async (base64: string, mime: string) => {
+    return await analyzeLabResult(base64, mime, state.apiKey);
+  }, [state.apiKey]);
+
+  useEffect(() => {
+    if (state.isPro && state.isOnboarded) {
+      syncHealthData();
+    }
+  }, [state.isPro, state.isOnboarded]);
+
+  const deleteGlucoseReading = useCallback((id: string) => {
+    setState((p) => {
+      const next = p.glucoseReadings.filter((r) => r.id !== id);
+      save("glucoseReadings", next);
+      return { ...p, glucoseReadings: next };
+    });
+    deleteGlucoseReadingDB(id).catch(() => { });
+  }, [save]);
+
+  const deleteBPReading = useCallback((id: string) => {
+    setState((p) => {
+      const next = p.bpReadings.filter((r) => r.id !== id);
+      save("bpReadings", next);
+      return { ...p, bpReadings: next };
+    });
+    deleteBPReadingDB(id).catch(() => { });
+  }, [save]);
+
+  const deleteSymptomEntry = useCallback((id: string) => {
+    setState((p) => {
+      const next = p.symptomEntries.filter((r) => r.id !== id);
+      save("symptomEntries", next);
+      return { ...p, symptomEntries: next };
+    });
+    deleteSymptomEntryDB(id).catch(() => { });
+  }, [save]);
+
+  const value: AppContextType = {
+    ...state,
+    profile: state.profile || defaultProfile, // Explicitly ensure profile is present
+    setOnboarded, setAuthenticated, setCondition, setPhoneNumber, updateProfile,
+    addGlucoseReading, getLatestGlucose, getGlucoseTrend, getGlucoseRiskLevel, getGlucoseAlertLevel, deleteGlucoseReading,
+    addBPReading, getLatestBP, getBPTrend, getBPRiskLevel, getBPAlertLevel, deleteBPReading,
+    addSymptomEntry, deleteSymptomEntry,
+    addAlert, markAlertRead, clearAlerts, clearAllData,
+    addMedication, removeMedication, toggleMedicationTaken, getMedicationAdherence,
+    getPrimaryRiskLevel, getConditionConfig: getConditionConfigMemo,
+    logout, deleteAccount, resetSetup,
+    setApiMode, setApiKey, completeTour, resetTour, setUserRole,
+    addAgent, removeAgent, askAI, notifyCaregiver,
+    setAuthMode, setPin, lock, unlock,
+    setCloudUserId, setSyncEnabled, syncToCloud, restoreFromCloud,
+    setIsPro, purchasePro, restorePro, setGlucoseUnit, setEnvMode,
+    exportDataAsCSV, processVoiceCommand, broadcastEmergency,
+    syncHealthData, getForecast, analyzeDocument,
+  };
 
   return (
-    <AppContext.Provider value={{
-      ...state,
-      setOnboarded, setAuthenticated, setCondition, setPhoneNumber, updateProfile,
-      addGlucoseReading, getLatestGlucose, getGlucoseTrend, getGlucoseRiskLevel, getGlucoseAlertLevel,
-      addBPReading, getLatestBP, getBPTrend, getBPRiskLevel, getBPAlertLevel,
-      addSymptomEntry,
-      addAlert, markAlertRead, clearAlerts,
-      addMedication, removeMedication, toggleMedicationTaken, getMedicationAdherence,
-      getPrimaryRiskLevel, getConditionConfig: getConditionConfigMemo,
-      logout, resetSetup,
-      setApiMode, setApiKey, completeTour, resetTour, setUserRole,
-      addAgent, removeAgent, askAI, notifyCaregiver,
-      setAuthMode, setPin, lock, unlock,
-      setCloudUserId, setSyncEnabled, syncToCloud, restoreFromCloud,
-    }}>
+    <AppContext.Provider value={value}>
       {children}
     </AppContext.Provider>
   );

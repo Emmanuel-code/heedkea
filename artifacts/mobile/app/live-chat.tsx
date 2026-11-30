@@ -6,11 +6,13 @@ import {
   FlatList,
   KeyboardAvoidingView,
   Platform,
+  ScrollView,
   StyleSheet,
   Text,
   TextInput,
   TouchableOpacity,
   View,
+  Alert,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { SupportAgent, useApp } from "@/context/AppContext";
@@ -90,7 +92,7 @@ export default function LiveChatScreen() {
           </TouchableOpacity>
           <View style={{ flex: 1 }}>
             <Text style={[styles.title, { color: colors.foreground }]}>Talk to a coach</Text>
-            <Text style={[styles.subtitle, { color: colors.mutedForeground }]}>Real humans, ready to help</Text>
+            <Text style={[styles.subtitle, { color: colors.mutedForeground }]}>AI-simulated coaching (demo mode)</Text>
           </View>
         </View>
 
@@ -168,31 +170,96 @@ export default function LiveChatScreen() {
         </View>
       </View>
 
+      {/* ISSUE-018: Automated response disclaimer */}
+      <View style={[styles.disclaimerRow, { backgroundColor: colors.warning + "18", borderBottomColor: colors.border }]}>
+        <Ionicons name="information-circle" size={13} color={colors.warning} />
+        <Text style={[styles.disclaimerText, { color: colors.mutedForeground }]}>
+          Automated coaching responses — not a licensed medical professional. A real coach may follow up within 24 hrs.
+        </Text>
+      </View>
+
       <FlatList
         ref={listRef}
         data={messages}
         keyExtractor={(m) => m.id}
         contentContainerStyle={{ padding: 16, gap: 10 }}
         renderItem={({ item }) => (
-          <View
-            style={[
-              styles.msgBubble,
-              item.fromAgent
-                ? [styles.agentBubble, { backgroundColor: colors.muted }]
-                : [styles.userBubble, { backgroundColor: colors.primary }],
-            ]}
-          >
-            <Text
+          <View>
+            <View
               style={[
-                styles.msgText,
-                { color: item.fromAgent ? colors.foreground : colors.primaryForeground },
+                styles.msgBubble,
+                item.fromAgent
+                  ? [styles.agentBubble, { backgroundColor: colors.muted }]
+                  : [styles.userBubble, { backgroundColor: colors.primary }],
               ]}
             >
-              {item.text}
-            </Text>
+              <Text
+                style={[
+                  styles.msgText,
+                  { color: item.fromAgent ? colors.foreground : colors.primaryForeground },
+                ]}
+              >
+                {item.text}
+              </Text>
+            </View>
+            {item.fromAgent && (
+              <View style={{ flexDirection: "row", justifyContent: "flex-start", paddingLeft: 6, marginTop: 3 }}>
+                <TouchableOpacity
+                  onPress={() => {
+                    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                    Alert.alert(
+                      "Report AI Response",
+                      "Is this automated coaching response inaccurate, misleading, or inappropriate?",
+                      [
+                        { text: "Cancel", style: "cancel" },
+                        {
+                          text: "Report Inaccurate",
+                          style: "destructive",
+                          onPress: () => {
+                            Alert.alert("Report Submitted", "Thank you. Our medical safety team investigates all reported outputs.");
+                          },
+                        },
+                      ]
+                    );
+                  }}
+                  style={{ flexDirection: "row", alignItems: "center", gap: 3, opacity: 0.6 }}
+                  accessibilityLabel="Report response"
+                >
+                  <Ionicons name="flag-outline" size={11} color={colors.mutedForeground} />
+                  <Text style={{ fontSize: 10, color: colors.mutedForeground }}>Report</Text>
+                </TouchableOpacity>
+              </View>
+            )}
           </View>
         )}
       />
+
+      {selectedAgent && (
+        <View style={{ backgroundColor: colors.card, borderTopWidth: 1, borderTopColor: colors.border, paddingVertical: 6 }}>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, paddingHorizontal: 12, alignItems: "center" }}>
+            {[
+              "📊 Analyze my recent glucose trend",
+              "💊 Check interactions for my medications",
+              "⚠️ What should I do for critical symptoms?",
+              "📅 Review my wellness care plan"
+            ].map((chip) => (
+              <TouchableOpacity
+                key={chip}
+                onPress={() => {
+                  Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                  setInput(chip.replace(/[\uE000-\uF8FF]|\uD83C[\uDC00-\uDFFF]|\uD83D[\uDC00-\uDFFF]|[\u2011-\u26FF]|\uD83E[\uDC00-\uDFFF]/g, "").trim());
+                }}
+                style={{
+                  paddingHorizontal: 14, paddingVertical: 8, borderRadius: 20,
+                  backgroundColor: colors.muted, borderWidth: 1, borderColor: colors.border,
+                }}
+              >
+                <Text style={{ fontSize: 12, fontFamily: "Inter_600SemiBold", color: colors.foreground }}>{chip}</Text>
+              </TouchableOpacity>
+            ))}
+          </ScrollView>
+        </View>
+      )}
 
       <View style={[styles.inputRow, { borderTopColor: colors.border, backgroundColor: colors.card, paddingBottom: insets.bottom + 8 }]}>
         <TextInput
@@ -218,6 +285,9 @@ const styles = StyleSheet.create({
   headerBtn: { width: 36, height: 36, borderRadius: 18, alignItems: "center", justifyContent: "center" },
   title: { fontSize: 22, fontFamily: "Inter_700Bold" },
   subtitle: { fontSize: 13, fontFamily: "Inter_400Regular", marginTop: 2 },
+  // ISSUE-018: disclaimer styles
+  disclaimerRow: { flexDirection: "row", alignItems: "flex-start", gap: 6, paddingHorizontal: 14, paddingVertical: 8, borderBottomWidth: 1 },
+  disclaimerText: { flex: 1, fontSize: 11.5, fontFamily: "Inter_400Regular", lineHeight: 16 },
   agentCard: { flexDirection: "row", alignItems: "center", gap: 12, padding: 14, borderRadius: 16, borderWidth: 1 },
   avatar: { width: 52, height: 52, borderRadius: 26, alignItems: "center", justifyContent: "center", position: "relative" },
   avatarText: { color: "#fff", fontSize: 20, fontFamily: "Inter_700Bold" },

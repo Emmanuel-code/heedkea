@@ -2,7 +2,7 @@
 
 ## Overview
 
-pnpm workspace monorepo using TypeScript. Contains PulseGuard, a consumer-grade mobile health app for remote patient monitoring supporting T1/T2 diabetes, hypertension, hypotension, and general wellness.
+pnpm workspace monorepo using TypeScript. Contains HEEDKEA, a consumer-grade mobile health app for remote patient monitoring supporting T1/T2 diabetes, hypertension, hypotension, and general wellness.
 
 ## Stack
 
@@ -17,7 +17,7 @@ pnpm workspace monorepo using TypeScript. Contains PulseGuard, a consumer-grade 
 - **API codegen**: Orval (from OpenAPI spec)
 - **Build**: esbuild (CJS bundle)
 
-## PulseGuard Mobile App (`artifacts/mobile`)
+## HEEDKEA Mobile App (`artifacts/mobile`)
 
 A consumer-grade health monitoring app for T1/T2 diabetes, hypertension, hypotension, and wellness patients.
 

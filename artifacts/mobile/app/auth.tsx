@@ -1,4 +1,4 @@
-import { Ionicons } from "@expo/vector-icons";
+﻿import { Ionicons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
 import { LinearGradient } from "expo-linear-gradient";
 import React, { useRef, useState } from "react";
@@ -6,6 +6,7 @@ import {
   ActivityIndicator,
   Keyboard,
   KeyboardAvoidingView,
+  Modal,
   Platform,
   ScrollView,
   StyleSheet,
@@ -22,6 +23,98 @@ import { supabase } from "@/lib/supabase";
 
 type Step = "choose" | "pin_setup" | "pin_confirm" | "phone" | "otp" | "success";
 
+const COUNTRY_CODES = [
+  { code: "+1", label: "United States / Canada (+1)" },
+  { code: "+233", label: "Ghana (+233)" },
+  { code: "+234", label: "Nigeria (+234)" },
+  { code: "+44", label: "United Kingdom (+44)" },
+  { code: "+254", label: "Kenya (+254)" },
+  { code: "+27", label: "South Africa (+27)" },
+  { code: "+20", label: "Egypt (+20)" },
+  { code: "+212", label: "Morocco (+212)" },
+  { code: "+251", label: "Ethiopia (+251)" },
+  { code: "+255", label: "Tanzania (+255)" },
+  { code: "+256", label: "Uganda (+256)" },
+  { code: "+237", label: "Cameroon (+237)" },
+  { code: "+225", label: "Côte d'Ivoire (+225)" },
+  { code: "+221", label: "Senegal (+221)" },
+  { code: "+91", label: "India (+91)" },
+  { code: "+82", label: "South Korea (+82)" },
+  { code: "+81", label: "Japan (+81)" },
+  { code: "+86", label: "China (+86)" },
+  { code: "+63", label: "Philippines (+63)" },
+  { code: "+62", label: "Indonesia (+62)" },
+  { code: "+60", label: "Malaysia (+60)" },
+  { code: "+65", label: "Singapore (+65)" },
+  { code: "+92", label: "Pakistan (+92)" },
+  { code: "+880", label: "Bangladesh (+880)" },
+  { code: "+971", label: "UAE (+971)" },
+  { code: "+966", label: "Saudi Arabia (+966)" },
+  { code: "+49", label: "Germany (+49)" },
+  { code: "+33", label: "France (+33)" },
+  { code: "+39", label: "Italy (+39)" },
+  { code: "+34", label: "Spain (+34)" },
+  { code: "+31", label: "Netherlands (+31)" },
+  { code: "+46", label: "Sweden (+46)" },
+  { code: "+41", label: "Switzerland (+41)" },
+  { code: "+61", label: "Australia (+61)" },
+  { code: "+64", label: "New Zealand (+64)" },
+  { code: "+55", label: "Brazil (+55)" },
+  { code: "+52", label: "Mexico (+52)" },
+  { code: "+54", label: "Argentina (+54)" },
+  { code: "+57", label: "Colombia (+57)" },
+];
+
+function detectDefaultCountryCode(): string {
+  try {
+    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || "";
+    const tzMap: Record<string, string> = {
+      "Africa/Accra": "+233",
+      "Africa/Lagos": "+234",
+      "Africa/Nairobi": "+254",
+      "Africa/Johannesburg": "+27",
+      "Africa/Cairo": "+20",
+      "Africa/Casablanca": "+212",
+      "Africa/Addis_Ababa": "+251",
+      "Africa/Dar_es_Salaam": "+255",
+      "Africa/Kampala": "+256",
+      "Africa/Douala": "+237",
+      "Africa/Abidjan": "+225",
+      "Africa/Dakar": "+221",
+      "Europe/London": "+44",
+      "Europe/Berlin": "+49",
+      "Europe/Paris": "+33",
+      "Europe/Rome": "+39",
+      "Europe/Madrid": "+34",
+      "Europe/Amsterdam": "+31",
+      "Europe/Stockholm": "+46",
+      "Europe/Zurich": "+41",
+      "Asia/Seoul": "+82",
+      "Asia/Tokyo": "+81",
+      "Asia/Shanghai": "+86",
+      "Asia/Kolkata": "+91",
+      "Asia/Calcutta": "+91",
+      "Asia/Manila": "+63",
+      "Asia/Jakarta": "+62",
+      "Asia/Kuala_Lumpur": "+60",
+      "Asia/Singapore": "+65",
+      "Asia/Karachi": "+92",
+      "Asia/Dhaka": "+880",
+      "Asia/Dubai": "+971",
+      "Asia/Riyadh": "+966",
+      "Australia/Sydney": "+61",
+      "Australia/Melbourne": "+61",
+      "Pacific/Auckland": "+64",
+      "America/Sao_Paulo": "+55",
+      "America/Mexico_City": "+52",
+      "America/Argentina/Buenos_Aires": "+54",
+      "America/Bogota": "+57",
+    };
+    if (tzMap[tz]) return tzMap[tz];
+  } catch {}
+  return "+1";
+}
+
 export default function AuthScreen() {
   const colors = useColors();
   const insets = useSafeAreaInsets();
@@ -30,6 +123,9 @@ export default function AuthScreen() {
   const [step, setStep] = useState<Step>("choose");
   const [chosenMode, setChosenMode] = useState<AuthMode>("local");
   const [phone, setPhone] = useState("");
+  const [countryCode, setCountryCode] = useState(detectDefaultCountryCode);
+  const [showCountryPicker, setShowCountryPicker] = useState(false);
+  const [countrySearch, setCountrySearch] = useState("");
   const [otp, setOtp] = useState(["", "", "", "", "", ""]);
   const [pin, setPinState] = useState("");
   const [pinConfirm, setPinConfirm] = useState("");
@@ -102,20 +198,23 @@ export default function AuthScreen() {
   /* ─── Phone / OTP flow via Supabase ─── */
   const handlePhoneChange = (text: string) => {
     const digits = text.replace(/\D/g, "");
-    if (digits.length <= 10) { setPhone(formatPhone(text)); setError(""); }
+    if (digits.length <= 15) {
+      setPhone(countryCode === "+1" ? formatPhone(text) : digits);
+      setError("");
+    }
   };
 
   const sendOTP = async () => {
-    const digits = phone.replace(/\D/g, "");
-    if (digits.length < 10) {
-      setError("Please enter a valid 10-digit phone number");
+    const digits = phone.replace(/\D/g, "").replace(/^0+/, "");
+    if (digits.length < 7) {
+      setError("Please enter a valid phone number");
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
       return;
     }
     setIsLoading(true);
     setError("");
     try {
-      const intlPhone = `+1${digits}`;
+      const intlPhone = `${countryCode}${digits}`;
       const { error: authError } = await supabase.auth.signInWithOtp({ phone: intlPhone });
       if (authError) {
         // Supabase phone auth requires carrier config — fall back gracefully
@@ -157,8 +256,8 @@ export default function AuthScreen() {
     setIsLoading(true);
     setError("");
     try {
-      const digits = phone.replace(/\D/g, "");
-      const intlPhone = `+1${digits}`;
+      const digits = phone.replace(/\D/g, "").replace(/^0+/, "");
+      const intlPhone = `${countryCode}${digits}`;
       const { data, error: verifyError } = await supabase.auth.verifyOtp({
         phone: intlPhone,
         token: code,
@@ -187,6 +286,7 @@ export default function AuthScreen() {
   };
 
   return (
+    <>
     <TouchableWithoutFeedback onPress={Keyboard.dismiss}>
       <LinearGradient
         colors={[colors.gradientStart + "15", colors.background, colors.background]}
@@ -200,14 +300,14 @@ export default function AuthScreen() {
               <LinearGradient colors={[colors.gradientStart, colors.gradientEnd]} style={styles.logoCircle}>
                 <Ionicons name="shield-checkmark" size={36} color="#fff" />
               </LinearGradient>
-              <Text style={[styles.appName, { color: colors.foreground }]}>PulseGuard</Text>
+              <Text style={[styles.appName, { color: colors.foreground }]}>HEEDKEA</Text>
               <Text style={[styles.tagline, { color: colors.mutedForeground }]}>Predict. Prevent. Protect.</Text>
             </View>
 
             {/* ── Choose mode ── */}
             {step === "choose" && (
               <View style={styles.formArea}>
-                <Text style={[styles.stepTitle, { color: colors.foreground }]}>How do you want to use PulseGuard?</Text>
+                <Text style={[styles.stepTitle, { color: colors.foreground }]}>How do you want to use HEEDKEA?</Text>
                 <Text style={[styles.stepSubtitle, { color: colors.mutedForeground }]}>
                   Your health data is private. Choose what works best for you.
                 </Text>
@@ -309,6 +409,8 @@ export default function AuthScreen() {
                           else handlePinDigit(k, isConfirm);
                         }}
                         activeOpacity={0.7}
+                        accessibilityLabel={k === "⌫" ? "Delete last digit" : `PIN digit ${k}`}
+                        accessibilityRole="button"
                       >
                         <Text style={[styles.numKeyText, { color: k === "⌫" ? colors.mutedForeground : colors.foreground }]}>{k}</Text>
                       </TouchableOpacity>
@@ -335,16 +437,24 @@ export default function AuthScreen() {
                   We'll send a one-time verification code via SMS.
                 </Text>
                 <View style={[styles.inputWrapper, { borderColor: error ? colors.destructive : colors.border, backgroundColor: colors.card }]}>
-                  <Text style={[styles.countryCode, { color: colors.mutedForeground }]}>+1</Text>
+                  <TouchableOpacity
+                    onPress={() => setShowCountryPicker(true)}
+                    style={{ flexDirection: "row", alignItems: "center", gap: 4, paddingRight: 8, borderRightWidth: 1, borderRightColor: colors.border }}
+                    accessibilityLabel="Select country code"
+                    accessibilityRole="button"
+                  >
+                    <Text style={[styles.countryCode, { color: colors.foreground }]}>{countryCode}</Text>
+                    <Ionicons name="chevron-down" size={14} color={colors.mutedForeground} />
+                  </TouchableOpacity>
                   <TextInput
                     style={[styles.phoneInput, { color: colors.foreground }]}
-                    placeholder="(555) 000-0000"
+                    placeholder={countryCode === "+1" ? "(555) 000-0000" : "Phone number"}
                     placeholderTextColor={colors.mutedForeground}
                     value={phone}
                     onChangeText={handlePhoneChange}
                     keyboardType="phone-pad"
                     autoFocus
-                    maxLength={14}
+                    maxLength={18}
                   />
                 </View>
                 {error ? <Text style={[styles.errorText, { color: colors.destructive }]}>{error}</Text> : null}
@@ -388,6 +498,7 @@ export default function AuthScreen() {
                       maxLength={1}
                       textAlign="center"
                       autoFocus={i === 0}
+                      accessibilityLabel={`One-time password code digit ${i + 1}`}
                     />
                   ))}
                 </View>
@@ -425,6 +536,47 @@ export default function AuthScreen() {
         </KeyboardAvoidingView>
       </LinearGradient>
     </TouchableWithoutFeedback>
+
+      <Modal visible={showCountryPicker} transparent animationType="slide" presentationStyle="overFullScreen">
+        <View style={{ flex: 1, backgroundColor: "rgba(0,0,0,0.5)", justifyContent: "flex-end" }}>
+          <View style={{ backgroundColor: colors.card, borderTopLeftRadius: 20, borderTopRightRadius: 20, padding: 20, paddingBottom: insets.bottom + 20, maxHeight: "75%" }}>
+            <Text style={{ fontSize: 18, fontFamily: "Inter_700Bold", color: colors.foreground, marginBottom: 12 }}>Select Country Code</Text>
+            <TextInput
+              value={countrySearch}
+              onChangeText={setCountrySearch}
+              placeholder="Search country or code (e.g. Ghana, +233)"
+              placeholderTextColor={colors.mutedForeground}
+              style={{ backgroundColor: colors.muted, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 10, color: colors.foreground, marginBottom: 10, fontSize: 14 }}
+            />
+            <ScrollView keyboardShouldPersistTaps="handled">
+              {COUNTRY_CODES.filter((c) =>
+                c.label.toLowerCase().includes(countrySearch.toLowerCase()) ||
+                c.code.includes(countrySearch)
+              ).map((c) => (
+                <TouchableOpacity
+                  key={c.code}
+                  style={{ paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: colors.border, flexDirection: "row", justifyContent: "space-between" }}
+                  onPress={() => {
+                    setCountryCode(c.code);
+                    setShowCountryPicker(false);
+                    setCountrySearch("");
+                  }}
+                >
+                  <Text style={{ fontSize: 15, color: colors.foreground }}>{c.label}</Text>
+                  {countryCode === c.code && <Ionicons name="checkmark" size={18} color={colors.primary} />}
+                </TouchableOpacity>
+              ))}
+            </ScrollView>
+            <TouchableOpacity
+              style={{ marginTop: 12, paddingVertical: 12, alignItems: "center", backgroundColor: colors.muted, borderRadius: 12 }}
+              onPress={() => { setShowCountryPicker(false); setCountrySearch(""); }}
+            >
+              <Text style={{ fontSize: 15, fontFamily: "Inter_600SemiBold", color: colors.foreground }}>Cancel</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
+    </>
   );
 }
 

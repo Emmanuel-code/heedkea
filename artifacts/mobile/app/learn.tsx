@@ -9,11 +9,13 @@ import {
   TouchableOpacity,
   View,
   Modal,
+  Share,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useApp } from "@/context/AppContext";
 import { useColors } from "@/hooks/useColors";
 import { getTreatmentGuide, MedicationInfo } from "@/constants/treatmentGuides";
+import * as Haptics from "expo-haptics";
 
 type Tab = "overview" | "meds" | "diet" | "exercise" | "lifestyle" | "tutorials";
 
@@ -37,6 +39,18 @@ export default function LearnScreen() {
   const [selectedMed, setSelectedMed] = useState<MedicationInfo | null>(null);
   const [selectedTutorial, setSelectedTutorial] = useState<{ title: string; body: string } | null>(null);
 
+  const handleShareGuide = async () => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    try {
+      await Share.share({
+        title: `${condConfig.label} Management Guide - HEEDKEA`,
+        message: `📚 Helpful ${condConfig.label} Guide & Clinical Best Practices from HEEDKEA:\n\nIncludes meal tips, medication schedules, and lifestyle routines to stay in healthy range.\n\nGet HEEDKEA: https://play.google.com/store/apps/details?id=com.heedkea.app`,
+      });
+    } catch (e) {
+      console.error(e);
+    }
+  };
+
   return (
     <View style={[styles.container, { backgroundColor: colors.background }]}>
       <Stack.Screen options={{ headerShown: false }} />
@@ -45,11 +59,16 @@ export default function LearnScreen() {
         colors={[accent, accent + "CC"]}
         style={[styles.header, { paddingTop: insets.top + 12 }]}
       >
-        <TouchableOpacity onPress={() => router.back()} style={styles.backBtn}>
-          <Ionicons name="chevron-back" size={24} color="#fff" />
-        </TouchableOpacity>
-        <Text style={styles.headerTitle}>{condConfig.label} Guide</Text>
-        <Text style={styles.headerSubtitle}>Evidence-based info • Tap any item to learn more</Text>
+        <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", width: "100%" }}>
+          <TouchableOpacity onPress={() => router.back()} style={styles.backBtn}>
+            <Ionicons name="chevron-back" size={24} color="#fff" />
+          </TouchableOpacity>
+          <TouchableOpacity onPress={handleShareGuide} style={styles.backBtn} accessibilityLabel="Share health guide">
+            <Ionicons name="share-social" size={20} color="#fff" />
+          </TouchableOpacity>
+        </View>
+        <Text style={styles.headerTitle} allowFontScaling={false}>{condConfig.label} Guide</Text>
+        <Text style={styles.headerSubtitle} allowFontScaling={false}>Evidence-based info • Tap any item to learn more</Text>
       </LinearGradient>
 
       {/* Tab pills */}
@@ -78,6 +97,7 @@ export default function LearnScreen() {
                 styles.tabPillText,
                 { color: tab === t.id ? "#fff" : colors.foreground },
               ]}
+              allowFontScaling={false}
             >
               {t.label}
             </Text>
@@ -233,7 +253,7 @@ export default function LearnScreen() {
         {tab === "tutorials" && (
           <>
             <Text style={[styles.sectionHint, { color: colors.mutedForeground }]}>
-              Quick walkthroughs to help you get the most from PulseGuard.
+              Quick walkthroughs to help you get the most from HEEDKEA.
             </Text>
             {guide.tutorials.map((t, i) => (
               <TouchableOpacity

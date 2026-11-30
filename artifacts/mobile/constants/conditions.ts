@@ -27,6 +27,7 @@ export interface ConditionConfig {
   dashboardCards: Array<
     | "glucose_hero"
     | "bp_hero"
+    | "wellness_hero"
     | "risk_prediction"
     | "insulin_reminder"
     | "medication_adherence"
@@ -34,6 +35,7 @@ export interface ConditionConfig {
     | "daily_stats"
     | "symptom_log"
     | "hydration"
+    | "mindfulness"
     | "quick_actions"
     | "recent_readings"
   >;
@@ -50,6 +52,7 @@ export interface ConditionConfig {
     icon: string;
     route: string;
     color: string;
+    featureKey?: keyof ConditionConfig["features"];
   }>;
   setupQuestions: SetupQuestion[];
 }
@@ -107,9 +110,9 @@ export const CONDITIONS: ConditionConfig[] = [
     ],
     alertThresholds: { glucoseLow: 70, glucoseHigh: 180 },
     quickActions: [
-      { label: "Log Glucose", icon: "water", route: "/log-glucose", color: "#0EA5E9" },
-      { label: "Log Insulin", icon: "medical", route: "/log-glucose", color: "#6366F1" },
-      { label: "Log Meal", icon: "restaurant", route: "/(tabs)/history", color: "#14B8A6" },
+      { label: "Log Glucose", icon: "water", route: "/log-glucose", color: "#0EA5E9", featureKey: "glucoseTracking" },
+      { label: "Log Insulin", icon: "medical", route: "/log-insulin", color: "#6366F1", featureKey: "insulinTracking" },
+      { label: "AI Vision", icon: "camera", route: "vision", color: "#8B5CF6", featureKey: "carbCounting" },
     ],
     setupQuestions: [
       {
@@ -199,8 +202,8 @@ export const CONDITIONS: ConditionConfig[] = [
     ],
     alertThresholds: { glucoseLow: 70, glucoseHigh: 200 },
     quickActions: [
-      { label: "Log Glucose", icon: "water", route: "/log-glucose", color: "#10B981" },
-      { label: "Log Meal", icon: "restaurant", route: "/(tabs)/history", color: "#0EA5E9" },
+      { label: "Log Glucose", icon: "water", route: "/log-glucose", color: "#10B981", featureKey: "glucoseTracking" },
+      { label: "AI Vision", icon: "camera", route: "vision", color: "#8B5CF6" },
       { label: "Medication", icon: "medkit", route: "/(tabs)/medication", color: "#14B8A6" },
     ],
     setupQuestions: [
@@ -307,8 +310,8 @@ export const CONDITIONS: ConditionConfig[] = [
       bpDiastolicLow: 60,
     },
     quickActions: [
-      { label: "Log BP", icon: "heart", route: "/log-glucose", color: "#EF4444" },
-      { label: "Log Symptoms", icon: "body", route: "/(tabs)/history", color: "#F59E0B" },
+      { label: "Log BP", icon: "heart", route: "/log-bp", color: "#EF4444", featureKey: "bpTracking" },
+      { label: "AI Vision", icon: "camera", route: "vision", color: "#8B5CF6" },
       { label: "Medication", icon: "medkit", route: "/(tabs)/medication", color: "#10B981" },
     ],
     setupQuestions: [
@@ -402,9 +405,9 @@ export const CONDITIONS: ConditionConfig[] = [
       bpDiastolicLow: 60,
     },
     quickActions: [
-      { label: "Log BP", icon: "heart", route: "/log-glucose", color: "#8B5CF6" },
-      { label: "Log Symptom", icon: "body", route: "/(tabs)/history", color: "#06B6D4" },
-      { label: "Hydration", icon: "water", route: "/(tabs)/history", color: "#10B981" },
+      { label: "Log BP", icon: "heart", route: "/log-bp", color: "#8B5CF6", featureKey: "bpTracking" },
+      { label: "AI Vision", icon: "camera", route: "vision", color: "#6366F1" },
+      { label: "Hydration", icon: "water", route: "/log-hydration", color: "#10B981" },
     ],
     setupQuestions: [
       {
@@ -454,63 +457,50 @@ export const CONDITIONS: ConditionConfig[] = [
     id: "other",
     label: "General Wellness",
     shortLabel: "Wellness",
-    tagline: "Custom health tracking",
+    tagline: "Track and optimize your daily health",
     description:
-      "Track the vitals that matter most to you with a flexible, personalized health dashboard.",
-    icon: "leaf",
+      "Log how you feel, set daily medication alerts, monitor symptoms, and share reports with your doctor.",
+    icon: "heart",
     primaryMetric: "custom",
     accentColor: "#14B8A6",
     gradientColors: ["#14B8A6", "#3B82F6"],
     features: {
-      glucoseTracking: true,
+      glucoseTracking: false,
       insulinTracking: false,
-      bpTracking: true,
+      bpTracking: false,
       carbCounting: false,
       weightTracking: true,
       symptomTracking: true,
       a1cTracking: false,
     },
     dashboardCards: [
-      "glucose_hero",
+      "wellness_hero",
       "medication_adherence",
-      "daily_stats",
       "symptom_log",
+      "hydration",
+      "mindfulness",
       "quick_actions",
-      "recent_readings",
     ],
-    alertThresholds: { glucoseLow: 70, glucoseHigh: 200 },
+    alertThresholds: {},
     quickActions: [
-      { label: "Log Reading", icon: "analytics", route: "/log-glucose", color: "#14B8A6" },
-      { label: "Log Symptom", icon: "body", route: "/(tabs)/history", color: "#3B82F6" },
+      { label: "Symptom Check", icon: "body", route: "/log-symptoms", color: "#8B5CF6" },
       { label: "Medication", icon: "medkit", route: "/(tabs)/medication", color: "#10B981" },
+      { label: "Hydration", icon: "water", route: "/log-hydration", color: "#06B6D4" },
     ],
     setupQuestions: [
       {
-        id: "gen_concern",
-        question: "What's your primary health focus?",
-        subtitle: "We'll lead with the most relevant tracking",
+        id: "wellness_focus",
+        question: "What is your main health concern?",
+        subtitle: "We will tailor your daily symptom checks",
         type: "single_choice",
         key: "primaryConcern",
         options: [
-          { value: "weight", label: "Weight management", icon: "body" },
-          { value: "energy", label: "Energy & fatigue", icon: "flash" },
-          { value: "sleep", label: "Sleep quality", icon: "moon" },
-          { value: "stress", label: "Stress & mood", icon: "happy" },
-          { value: "general", label: "General monitoring", icon: "analytics" },
+          { value: "general", label: "General Health Monitoring", icon: "analytics" },
+          { value: "fatigue", label: "Energy & Fatigue Tracking", icon: "flash" },
+          { value: "sleep", label: "Sleep Quality", icon: "moon" },
+          { value: "pain", label: "Chronic Pain/Symptom Checks", icon: "medical" },
         ],
         required: true,
-      },
-      {
-        id: "gen_activity",
-        question: "How active are you day-to-day?",
-        type: "single_choice",
-        key: "activityLevel",
-        options: [
-          { value: "sedentary", label: "Mostly sitting", icon: "desktop" },
-          { value: "lightly_active", label: "Light activity", icon: "walk" },
-          { value: "moderately_active", label: "Moderately active", icon: "bicycle" },
-          { value: "very_active", label: "Very active", icon: "fitness" },
-        ],
       },
     ],
   },

@@ -1,15 +1,17 @@
 import {
+  Inter_300Light,
   Inter_400Regular,
   Inter_500Medium,
   Inter_600SemiBold,
   Inter_700Bold,
+  Inter_800ExtraBold,
   useFonts,
 } from "@expo-google-fonts/inter";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Stack, router } from "expo-router";
 import * as SplashScreen from "expo-splash-screen";
 import React, { useEffect, useRef } from "react";
-import { AppState as RNAppState, StyleSheet, View } from "react-native";
+import { AppState as RNAppState, StyleSheet, View, ActivityIndicator } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { KeyboardProvider } from "react-native-keyboard-controller";
 import { SafeAreaProvider } from "react-native-safe-area-context";
@@ -17,6 +19,7 @@ import { SafeAreaProvider } from "react-native-safe-area-context";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { AppProvider, useApp } from "@/context/AppContext";
 import LockScreen from "./lock";
+import { NotificationBanner } from "@/components/NotificationBanner";
 
 SplashScreen.preventAutoHideAsync();
 
@@ -24,10 +27,13 @@ const queryClient = new QueryClient();
 
 function RootLayoutNav() {
   const { isOnboarded, isAuthenticated, condition, isLoading, isLocked, lock, profile } = useApp();
+
+  // Must be above any conditional returns to satisfy Rules of Hooks
   const appState = useRef(RNAppState.currentState);
 
   // Lock the app when it comes back from background
   useEffect(() => {
+    if (!profile?.pinEnabled) return;
     const sub = RNAppState.addEventListener("change", (nextState) => {
       if (
         appState.current.match(/inactive|background/) &&
@@ -40,7 +46,7 @@ function RootLayoutNav() {
       appState.current = nextState;
     });
     return () => sub.remove();
-  }, [isAuthenticated, profile.pinEnabled, lock]);
+  }, [isAuthenticated, profile?.pinEnabled, lock]);
 
   // Navigation routing
   useEffect(() => {
@@ -56,8 +62,20 @@ function RootLayoutNav() {
     }
   }, [isOnboarded, isAuthenticated, condition, isLoading]);
 
+  // Defensive check for profile — after all hooks
+  if (!profile) return null;
+
+  if (isLoading) {
+    return (
+      <View style={{ flex: 1, backgroundColor: "#0A0F1E", justifyContent: "center", alignItems: "center" }}>
+        <ActivityIndicator size="large" color="#6366F1" />
+      </View>
+    );
+  }
+
   return (
     <View style={{ flex: 1 }}>
+      <NotificationBanner />
       <Stack screenOptions={{ headerShown: false }}>
         <Stack.Screen name="onboarding" options={{ gestureEnabled: false }} />
         <Stack.Screen name="auth" options={{ gestureEnabled: false }} />
@@ -66,6 +84,7 @@ function RootLayoutNav() {
         <Stack.Screen name="(tabs)" />
         <Stack.Screen name="log-glucose" options={{ presentation: "modal" }} />
         <Stack.Screen name="log-bp" options={{ presentation: "modal" }} />
+        <Stack.Screen name="paywall" options={{ presentation: "modal" }} />
         <Stack.Screen name="learn" options={{ presentation: "card" }} />
         <Stack.Screen name="live-chat" options={{ presentation: "card" }} />
       </Stack>
@@ -82,10 +101,12 @@ function RootLayoutNav() {
 
 function AppContent() {
   const [fontsLoaded, fontError] = useFonts({
+    Inter_300Light,
     Inter_400Regular,
     Inter_500Medium,
     Inter_600SemiBold,
     Inter_700Bold,
+    Inter_800ExtraBold,
   });
 
   useEffect(() => {

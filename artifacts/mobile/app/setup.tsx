@@ -71,6 +71,22 @@ const PERSONAL_QUESTIONS: SetupQuestion[] = [
     placeholder: "+1 555 000 0000",
   },
   {
+    id: "doctor_name",
+    question: "What is your doctor's name?",
+    subtitle: "Your physician's name for your profile",
+    type: "text_input",
+    key: "doctorName",
+    placeholder: "Dr. Smith (optional)",
+  },
+  {
+    id: "doctor_phone",
+    question: "What is your doctor's phone number?",
+    subtitle: "Used to call them quickly from the dashboard",
+    type: "text_input",
+    key: "doctorPhone",
+    placeholder: "+1 555 000 0000 (optional)",
+  },
+  {
     id: "caregiver_method",
     question: "How should we contact them?",
     subtitle: "Choose what feels right for your loved one",
@@ -210,6 +226,8 @@ export default function SetupScreen() {
     if (finalAnswers.weight) u.weight = parseInt(finalAnswers.weight as string);
     if (finalAnswers.caregiverPhone) u.caregiverPhone = finalAnswers.caregiverPhone as string;
     if (finalAnswers.caregiverName) u.caregiverName = finalAnswers.caregiverName as string;
+    if (finalAnswers.doctorPhone) u.doctorPhone = finalAnswers.doctorPhone as string;
+    if (finalAnswers.doctorName) u.doctorName = finalAnswers.doctorName as string;
     if (finalAnswers.caregiverContactMethod) u.caregiverContactMethod = finalAnswers.caregiverContactMethod as string;
     if (finalAnswers.diagnosisYear) u.diagnosisYear = parseInt(finalAnswers.diagnosisYear as string);
     if (finalAnswers.bpTarget === "130_80") { u.bpSystolicTarget = 130; u.bpDiastolicTarget = 80; }

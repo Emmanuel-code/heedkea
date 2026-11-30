@@ -6,6 +6,7 @@ import React, { useEffect, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
+  Linking,
   Modal,
   Platform,
   ScrollView,
@@ -20,6 +21,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { GradientCard } from "@/components/GradientCard";
 import { useApp, CaregiverContactMethod } from "@/context/AppContext";
 import { useColors } from "@/hooks/useColors";
+import { getPIN } from "@/lib/secureStorage";
 
 interface SettingRowProps {
   label: string;
@@ -66,21 +68,43 @@ export default function SettingsScreen() {
   const insets = useSafeAreaInsets();
   const {
     profile, updateProfile, logout, phoneNumber, condition, resetSetup, getConditionConfig,
-    apiMode, apiKey, setApiMode, setApiKey, resetTour, userRole, setUserRole, agents,
+    resetTour, userRole, setUserRole, agents,
     authMode, cloudUserId, lastSyncedAt, syncEnabled, isSyncing,
     setPin, setSyncEnabled, syncToCloud, lock,
+    isPro, exportDataAsCSV, setGlucoseUnit, setEnvMode, envMode, setIsPro, clearAllData, deleteAccount,
+    apiKey, setApiKey,
   } = useApp();
   const condConfig = getConditionConfig();
   const [editingName, setEditingName] = useState(false);
   const [tempName, setTempName] = useState(profile.name);
-  const [showApiKey, setShowApiKey] = useState(false);
-  const [tempApiKey, setTempApiKey] = useState(apiKey);
   const [showContactPicker, setShowContactPicker] = useState(false);
   const [showPinSetup, setShowPinSetup] = useState(false);
+  const [hasStoredPin, setHasStoredPin] = useState(profile.pinEnabled);
+  const [showApiKey, setShowApiKey] = useState(false);
+  const [tempApiKey, setTempApiKey] = useState(apiKey || "");
   const [newPin, setNewPin] = useState("");
   const [confirmPin, setConfirmPin] = useState("");
   const [pinStep, setPinStep] = useState<"enter" | "confirm">("enter");
   const [biometricAvail, setBiometricAvail] = useState(false);
+  // ISSUE-022: State for threshold editor modal
+  const [showThresholdEditor, setShowThresholdEditor] = useState(false);
+  const [tempLow, setTempLow] = useState(String(profile.lowThreshold));
+  const [tempHigh, setTempHigh] = useState(String(profile.highThreshold));
+  const [tempBaseline, setTempBaseline] = useState(String(profile.glucoseBaseline));
+  const [editingDoctor, setEditingDoctor] = useState(false);
+  const [tempDoctorName, setTempDoctorName] = useState(profile.doctorName || "");
+  const [tempDoctorPhone, setTempDoctorPhone] = useState(profile.doctorPhone || "");
+  const [editingCaregiver, setEditingCaregiver] = useState(false);
+  const [tempCaregiverName, setTempCaregiverName] = useState(profile.caregiverName || "");
+  const [tempCaregiverPhone, setTempCaregiverPhone] = useState(profile.caregiverPhone || "");
+  const [editingMetrics, setEditingMetrics] = useState(false);
+  const [tempAge, setTempAge] = useState(String(profile.age));
+  const [tempWeight, setTempWeight] = useState(String(profile.weight));
+  const [showSensitivityPicker, setShowSensitivityPicker] = useState(false);
+
+  useEffect(() => {
+    getPIN().then((p) => setHasStoredPin(!!p));
+  }, [profile.pinEnabled]);
 
   useEffect(() => {
     LocalAuthentication.hasHardwareAsync().then((h) =>
@@ -101,6 +125,7 @@ export default function SettingsScreen() {
         setTimeout(() => {
           if (next === newPin) {
             setPin(next);
+            setHasStoredPin(true);
             updateProfile({ pinEnabled: true });
             setShowPinSetup(false);
             setNewPin(""); setConfirmPin(""); setPinStep("enter");
@@ -182,7 +207,11 @@ export default function SettingsScreen() {
           value: profile.name || "Not set",
           icon: "person",
           iconColor: colors.primary,
-          onPress: () => setEditingName(true),
+          onPress: () => {
+            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+            setTempName(profile.name || "");
+            setEditingName(true);
+          },
         },
         {
           label: "Phone",
@@ -195,12 +224,24 @@ export default function SettingsScreen() {
           value: `${profile.age} years`,
           icon: "calendar",
           iconColor: colors.primary,
+          onPress: () => {
+            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+            setTempAge(String(profile.age));
+            setTempWeight(String(profile.weight));
+            setEditingMetrics(true);
+          },
         },
         {
           label: "Weight",
           value: `${profile.weight} kg`,
           icon: "body",
           iconColor: colors.accent,
+          onPress: () => {
+            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+            setTempAge(String(profile.age));
+            setTempWeight(String(profile.weight));
+            setEditingMetrics(true);
+          },
         },
       ],
     },
@@ -212,41 +253,106 @@ export default function SettingsScreen() {
           value: `${profile.glucoseBaseline} mg/dL`,
           icon: "pulse",
           iconColor: colors.primary,
+          // ISSUE-022: Open threshold editor
+          onPress: () => {
+            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+            setTempLow(String(profile.lowThreshold));
+            setTempHigh(String(profile.highThreshold));
+            setTempBaseline(String(profile.glucoseBaseline));
+            setShowThresholdEditor(true);
+          },
         },
         {
           label: "Low Threshold",
           value: `${profile.lowThreshold} mg/dL`,
           icon: "trending-down",
           iconColor: colors.critical,
+          onPress: () => {
+            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+            setTempLow(String(profile.lowThreshold));
+            setTempHigh(String(profile.highThreshold));
+            setTempBaseline(String(profile.glucoseBaseline));
+            setShowThresholdEditor(true);
+          },
         },
         {
           label: "High Threshold",
           value: `${profile.highThreshold} mg/dL`,
           icon: "trending-up",
           iconColor: colors.warning,
+          onPress: () => {
+            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+            setTempLow(String(profile.lowThreshold));
+            setTempHigh(String(profile.highThreshold));
+            setTempBaseline(String(profile.glucoseBaseline));
+            setShowThresholdEditor(true);
+          },
+        },
+        {
+          label: "Glucose Unit",
+          value: profile.glucoseUnit,
+          icon: "options",
+          iconColor: colors.primary,
+          onPress: () => {
+            const next = profile.glucoseUnit === "mg/dL" ? "mmol/L" : "mg/dL";
+            setGlucoseUnit(next);
+            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+          },
         },
         {
           label: "Alert Sensitivity",
           value: profile.alertSensitivity.charAt(0).toUpperCase() + profile.alertSensitivity.slice(1),
           icon: "notifications",
           iconColor: colors.primary,
+          onPress: () => {
+            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+            setShowSensitivityPicker(true);
+          },
         },
       ],
     },
     {
-      title: "Caregiver",
+      title: "Health Records",
+      items: [
+        {
+          label: "Lab Results",
+          value: "Upload PDF or Photos",
+          icon: "document-attach",
+          iconColor: colors.primary,
+          onPress: () => {
+            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+            router.push("/lab-results");
+          },
+        },
+        // ISSUE-023: Vaccination Log row removed until feature is implemented
+      ],
+    },
+    {
+      title: "Caregiver & Circle",
       items: [
         {
           label: "Caregiver Name",
           value: profile.caregiverName || "Not set",
           icon: "people",
           iconColor: colors.success,
+          onPress: () => {
+            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+            setTempCaregiverName(profile.caregiverName || "");
+            setTempCaregiverPhone(profile.caregiverPhone || "");
+            setEditingCaregiver(true);
+          },
         },
         {
           label: "Caregiver Phone",
           value: profile.caregiverPhone || "Not set",
           icon: "call",
           iconColor: colors.success,
+          onPress: () => {
+            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+            setTempCaregiverName(profile.caregiverName || "");
+            setTempCaregiverPhone(profile.caregiverPhone || "");
+            setEditingCaregiver(true);
+          },
         },
         {
           label: "Contact Method",
@@ -258,13 +364,45 @@ export default function SettingsScreen() {
             setShowContactPicker(true);
           },
         },
+      ],
+    },
+    {
+      title: "Clinical Medical Support",
+      items: [
         {
-          label: "Doctor",
-          value: profile.doctorName || "Not set",
+          label: "Primary Care Doctor (Free)",
+          value: profile.doctorName ? `${profile.doctorName} (${profile.doctorPhone || "No Phone"})` : "Configure Doctor Details",
           icon: "medical",
           iconColor: colors.accent,
+          onPress: () => {
+            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+            setTempDoctorName(profile.doctorName || "");
+            setTempDoctorPhone(profile.doctorPhone || "");
+            setEditingDoctor(true);
+          }
         },
-      ],
+        {
+          label: "24/7 Clinical Support Line",
+          value: isPro ? "Call Premium Nurse Coach" : "🔒 HEEDKEA PRO Feature",
+          icon: "call-outline",
+          iconColor: isPro ? colors.success : "#D1D5DB",
+          onPress: () => {
+            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+            if (isPro) {
+              Linking.openURL("tel:+18005550199");
+            } else {
+              Alert.alert(
+                "HEEDKEA PRO Feature",
+                "Unlock instant 24/7 speed-dial access to our on-call clinical nurse help desk.",
+                [
+                  { text: "Cancel", style: "cancel" },
+                  { text: "View Plans", onPress: () => router.push("/paywall") }
+                ]
+              );
+            }
+          }
+        }
+      ]
     },
     {
       title: "Learn & Support",
@@ -313,8 +451,12 @@ export default function SettingsScreen() {
             <Switch
               value={profile.pinEnabled}
               onValueChange={(v) => {
-                if (v && !profile.pin) {
+                if (v && !hasStoredPin) {
                   setShowPinSetup(true);
+                } else if (!v) {
+                  setPin("");
+                  setHasStoredPin(false);
+                  Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
                 } else {
                   updateProfile({ pinEnabled: v });
                   Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
@@ -344,7 +486,24 @@ export default function SettingsScreen() {
             <Switch
               value={!!profile.pinEnabled}
               onValueChange={(v) => {
-                updateProfile({ pinEnabled: v });
+                // ISSUE-001: Only allow biometrics if a PIN is already set
+                if (v && !hasStoredPin) {
+                  Alert.alert(
+                    "Set PIN First",
+                    "You need to set a PIN before enabling biometric unlock.",
+                    [
+                      { text: "Cancel", style: "cancel" },
+                      { text: "Set PIN", onPress: () => { setNewPin(""); setConfirmPin(""); setPinStep("enter"); setShowPinSetup(true); } },
+                    ]
+                  );
+                  return;
+                }
+                if (!v) {
+                  setPin("");
+                  setHasStoredPin(false);
+                } else {
+                  updateProfile({ pinEnabled: v });
+                }
                 Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
               }}
               trackColor={{ false: colors.muted, true: colors.primary + "80" }}
@@ -359,6 +518,21 @@ export default function SettingsScreen() {
           onPress: () => {
             Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
             lock();
+          },
+        },
+      ],
+    },
+    {
+      title: "Circle of Care",
+      items: [
+        {
+          label: "Manage Caregivers",
+          value: `${profile.caregivers.length} Contact${profile.caregivers.length !== 1 ? 's' : ''}`,
+          icon: "people",
+          iconColor: colors.accent,
+          onPress: () => {
+            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+            router.push("/caregivers");
           },
         },
       ],
@@ -442,62 +616,44 @@ export default function SettingsScreen() {
         },
       ],
     },
+
     {
-      title: "Developer",
+      title: "Subscription",
       items: [
         {
-          label: "API Mode",
-          value: apiMode === "live" ? "Live (using your key)" : "Demo (built-in responses)",
-          icon: apiMode === "live" ? "cloud" : "construct",
-          iconColor: apiMode === "live" ? "#10B981" : "#F59E0B",
-          rightElement: (
-            <Switch
-              value={apiMode === "live"}
-              onValueChange={(v) => {
-                if (v && !apiKey) {
-                  Alert.alert(
-                    "API Key Required",
-                    "Add an API key first to enable Live mode.",
-                    [{ text: "OK" }]
-                  );
-                  return;
-                }
-                setApiMode(v ? "live" : "demo");
-                Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-              }}
-              trackColor={{ false: colors.muted, true: colors.primary + "80" }}
-              thumbColor={apiMode === "live" ? colors.primary : colors.mutedForeground}
-            />
-          ),
+          label: "Current Plan",
+          value: profile.subscriptionType === "free" ? "Free Member" : `PRO ${profile.subscriptionType.toUpperCase()}`,
+          icon: "star",
+          iconColor: isPro ? "#F59E0B" : colors.mutedForeground,
+          onPress: !isPro ? () => router.push("/paywall" as any) : undefined,
         },
-        {
-          label: "AI API Key",
-          value: apiKey ? "•••• " + apiKey.slice(-4) : "Not set",
-          icon: "key",
-          iconColor: "#6366F1",
-          onPress: () => {
-            setTempApiKey(apiKey);
-            setShowApiKey(true);
+        ...(isPro && profile.subscriptionExpiry ? [
+          {
+            label: "Next Billing Date",
+            value: new Date(profile.subscriptionExpiry).toLocaleDateString(),
+            icon: "calendar",
+            iconColor: colors.primary,
           },
-        },
-        {
-          label: "Role",
-          value: userRole.charAt(0).toUpperCase() + userRole.slice(1),
-          icon: "shield",
-          iconColor: userRole === "admin" ? "#DC2626" : colors.mutedForeground,
-          onPress: () => {
-            Alert.alert(
-              "Switch Role",
-              "Pick your role in the platform.",
-              [
-                { text: "User", onPress: () => setUserRole("user") },
-                { text: "Agent", onPress: () => setUserRole("agent") },
-                { text: "Admin", onPress: () => setUserRole("admin") },
-                { text: "Cancel", style: "cancel" },
-              ]
-            );
-          },
-        },
+          {
+            label: "Manage Subscription",
+            icon: "settings",
+            iconColor: colors.primary,
+            onPress: () => {
+              Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+              const url = Platform.OS === "ios"
+                ? "https://apps.apple.com/account/subscriptions"
+                : "https://play.google.com/store/account/subscriptions";
+              Alert.alert(
+                "Manage Subscription",
+                "You will be taken to your device's subscription settings to modify or cancel your plan.",
+                [
+                  { text: "Cancel", style: "cancel" },
+                  { text: "Open Settings", onPress: () => Linking.openURL(url) },
+                ]
+              );
+            },
+          }
+        ] : []),
       ],
     },
     {
@@ -509,21 +665,74 @@ export default function SettingsScreen() {
           iconColor: colors.success,
         },
         {
+          label: "Privacy Policy",
+          icon: "document-text",
+          iconColor: colors.primary,
+          onPress: () => {
+            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+            router.push("/privacy");
+          },
+        },
+        {
+          label: "Terms of Service",
+          icon: "shield-half",
+          iconColor: colors.primary,
+          onPress: () => {
+            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+            router.push("/terms");
+          },
+        },
+        {
           label: "Export Health Data",
           icon: "download",
           iconColor: colors.primary,
-          onPress: () => Alert.alert("Export", "Data export coming soon"),
+          onPress: () => {
+            if (!isPro) {
+              Alert.alert("PRO Feature", "Data export (CSV) is available for PRO members. Would you like to upgrade?", [
+                { text: "Later", style: "cancel" },
+                { text: "View Plans", onPress: () => router.push("/paywall" as any) },
+              ]);
+            } else {
+              exportDataAsCSV();
+            }
+          },
         },
         {
-          label: "Delete All Data",
+          label: "Delete All Health Data",
           icon: "trash",
           iconColor: colors.destructive,
           danger: true,
           onPress: () =>
             Alert.alert("Delete Data", "This will permanently delete all your health data. Are you sure?", [
               { text: "Cancel", style: "cancel" },
-              { text: "Delete", style: "destructive", onPress: () => {} },
+              { text: "Delete", style: "destructive", onPress: async () => {
+                await clearAllData();
+                Alert.alert("Success", "All health data has been deleted.");
+              } },
             ]),
+        },
+        {
+          label: "Delete Account & Cloud Profile",
+          icon: "person-remove",
+          iconColor: colors.destructive,
+          danger: true,
+          onPress: () =>
+            Alert.alert(
+              "Delete Account Permanently",
+              "This will permanently delete your account, authentication tokens, and all recorded health logs from the cloud and this device. This action cannot be undone.",
+              [
+                { text: "Cancel", style: "cancel" },
+                {
+                  text: "Delete Account",
+                  style: "destructive",
+                  onPress: async () => {
+                    const res = await deleteAccount();
+                    Alert.alert("Account Deleted", res.message || "Your account and data have been removed.");
+                    router.replace("/(tabs)/index" as any);
+                  },
+                },
+              ]
+            ),
         },
       ],
     },
@@ -542,6 +751,22 @@ export default function SettingsScreen() {
           Settings
         </Text>
 
+        <GradientCard padding={16} style={{ marginBottom: 16 }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+            <View style={{ width: 40, height: 40, borderRadius: 20, backgroundColor: colors.success + "20", alignItems: "center", justifyContent: "center" }}>
+              <Ionicons name="cloud-done" size={20} color={colors.success} />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={{ fontSize: 15, fontFamily: "Inter_700Bold", color: colors.foreground }}>
+                Cloud Sync Active
+              </Text>
+              <Text style={{ fontSize: 13, fontFamily: "Inter_400Regular", color: colors.mutedForeground }}>
+                {isSyncing ? "Syncing now..." : `Last synced: ${formatSyncTime(lastSyncedAt)}`}
+              </Text>
+            </View>
+          </View>
+        </GradientCard>
+
         {editingName && (
           <GradientCard padding={16}>
             <Text style={[styles.editLabel, { color: colors.mutedForeground }]}>Update Name</Text>
@@ -553,9 +778,15 @@ export default function SettingsScreen() {
                 autoFocus
               />
               <TouchableOpacity
+                style={[styles.editSave, { backgroundColor: colors.muted }]}
+                onPress={() => setEditingName(false)}
+              >
+                <Ionicons name="close" size={18} color={colors.foreground} />
+              </TouchableOpacity>
+              <TouchableOpacity
                 style={[styles.editSave, { backgroundColor: colors.primary }]}
                 onPress={() => {
-                  updateProfile({ name: tempName });
+                  updateProfile({ name: tempName.trim() });
                   setEditingName(false);
                   Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
                 }}
@@ -565,6 +796,185 @@ export default function SettingsScreen() {
             </View>
           </GradientCard>
         )}
+        {editingMetrics && (
+          <GradientCard padding={16} style={{ marginBottom: 16 }}>
+            <Text style={[styles.editLabel, { color: colors.mutedForeground }]}>Update Age & Weight</Text>
+            <View style={{ marginBottom: 10 }}>
+              <Text style={[styles.rowValue, { color: colors.mutedForeground, marginBottom: 4 }]}>Age (years)</Text>
+              <TextInput
+                style={[styles.editInput, { backgroundColor: colors.muted, borderColor: colors.border, color: colors.foreground }]}
+                value={tempAge}
+                onChangeText={setTempAge}
+                keyboardType="numeric"
+              />
+            </View>
+            <View style={{ marginBottom: 12 }}>
+              <Text style={[styles.rowValue, { color: colors.mutedForeground, marginBottom: 4 }]}>Weight (kg)</Text>
+              <TextInput
+                style={[styles.editInput, { backgroundColor: colors.muted, borderColor: colors.border, color: colors.foreground }]}
+                value={tempWeight}
+                onChangeText={setTempWeight}
+                keyboardType="numeric"
+              />
+            </View>
+            <View style={{ flexDirection: "row", gap: 10 }}>
+              <TouchableOpacity
+                style={[styles.editSave, { backgroundColor: colors.muted, flex: 1 }]}
+                onPress={() => setEditingMetrics(false)}
+              >
+                <Text style={{ color: colors.foreground, fontFamily: "Inter_600SemiBold", fontSize: 14 }}>Cancel</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.editSave, { backgroundColor: colors.primary, flex: 1 }]}
+                onPress={() => {
+                  const age = parseInt(tempAge, 10);
+                  const weight = parseFloat(tempWeight);
+                  if (isNaN(age) || age < 1 || age > 120 || isNaN(weight) || weight < 10 || weight > 400) {
+                    Alert.alert("Invalid Values", "Please enter a valid age (1-120) and weight (10-400 kg).");
+                    return;
+                  }
+                  updateProfile({ age, weight });
+                  setEditingMetrics(false);
+                  Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+                }}
+              >
+                <Text style={{ color: "#fff", fontFamily: "Inter_600SemiBold", fontSize: 14 }}>Save</Text>
+              </TouchableOpacity>
+            </View>
+          </GradientCard>
+        )}
+        {editingCaregiver && (
+          <GradientCard padding={16} style={{ marginBottom: 16 }}>
+            <Text style={[styles.editLabel, { color: colors.mutedForeground }]}>Update Primary Caregiver</Text>
+            <View style={{ marginBottom: 10 }}>
+              <Text style={[styles.rowValue, { color: colors.mutedForeground, marginBottom: 4 }]}>Caregiver Name</Text>
+              <TextInput
+                style={[styles.editInput, { backgroundColor: colors.muted, borderColor: colors.border, color: colors.foreground }]}
+                value={tempCaregiverName}
+                onChangeText={setTempCaregiverName}
+                placeholder="e.g. Sarah Smith"
+                placeholderTextColor={colors.mutedForeground}
+              />
+            </View>
+            <View style={{ marginBottom: 12 }}>
+              <Text style={[styles.rowValue, { color: colors.mutedForeground, marginBottom: 4 }]}>Caregiver Phone</Text>
+              <TextInput
+                style={[styles.editInput, { backgroundColor: colors.muted, borderColor: colors.border, color: colors.foreground }]}
+                value={tempCaregiverPhone}
+                onChangeText={setTempCaregiverPhone}
+                keyboardType="phone-pad"
+                placeholder="+1 555 019 2834"
+                placeholderTextColor={colors.mutedForeground}
+              />
+            </View>
+            <View style={{ flexDirection: "row", gap: 10 }}>
+              <TouchableOpacity
+                style={[styles.editSave, { backgroundColor: colors.muted, flex: 1 }]}
+                onPress={() => setEditingCaregiver(false)}
+              >
+                <Text style={{ color: colors.foreground, fontFamily: "Inter_600SemiBold", fontSize: 14 }}>Cancel</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.editSave, { backgroundColor: colors.primary, flex: 1 }]}
+                onPress={() => {
+                  updateProfile({ caregiverName: tempCaregiverName.trim(), caregiverPhone: tempCaregiverPhone.trim() });
+                  setEditingCaregiver(false);
+                  Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+                }}
+              >
+                <Text style={{ color: "#fff", fontFamily: "Inter_600SemiBold", fontSize: 14 }}>Save</Text>
+              </TouchableOpacity>
+            </View>
+          </GradientCard>
+        )}
+        {editingDoctor && (
+          <GradientCard padding={16} style={{ marginBottom: 16 }}>
+            <Text style={[styles.editLabel, { color: colors.mutedForeground }]}>Update Doctor Details</Text>
+            <View style={{ marginBottom: 10 }}>
+              <Text style={[styles.rowValue, { color: colors.mutedForeground, marginBottom: 4 }]}>Doctor Name</Text>
+              <TextInput
+                style={[styles.editInput, { backgroundColor: colors.muted, borderColor: colors.border, color: colors.foreground }]}
+                value={tempDoctorName}
+                onChangeText={setTempDoctorName}
+              />
+            </View>
+            <View style={{ marginBottom: 12 }}>
+              <Text style={[styles.rowValue, { color: colors.mutedForeground, marginBottom: 4 }]}>Doctor Phone</Text>
+              <TextInput
+                style={[styles.editInput, { backgroundColor: colors.muted, borderColor: colors.border, color: colors.foreground }]}
+                value={tempDoctorPhone}
+                onChangeText={setTempDoctorPhone}
+                keyboardType="phone-pad"
+              />
+            </View>
+            <View style={{ flexDirection: "row", gap: 10 }}>
+              <TouchableOpacity
+                style={[styles.editSave, { backgroundColor: colors.muted, flex: 1 }]}
+                onPress={() => setEditingDoctor(false)}
+              >
+                <Text style={{ color: colors.foreground, fontFamily: "Inter_600SemiBold", fontSize: 14 }}>Cancel</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.editSave, { backgroundColor: colors.primary, flex: 1 }]}
+                onPress={() => {
+                  updateProfile({ doctorName: tempDoctorName, doctorPhone: tempDoctorPhone });
+                  setEditingDoctor(false);
+                  Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+                }}
+              >
+                <Text style={{ color: "#fff", fontFamily: "Inter_600SemiBold", fontSize: 14 }}>Save</Text>
+              </TouchableOpacity>
+            </View>
+          </GradientCard>
+        )}
+
+        {/* ISSUE-022: Glucose Threshold Editor */}
+        {showThresholdEditor && (
+          <GradientCard padding={16}>
+            <Text style={[styles.editLabel, { color: colors.mutedForeground }]}>Edit Glucose Thresholds</Text>
+            {[
+              { label: "Baseline (mg/dL)", val: tempBaseline, set: setTempBaseline },
+              { label: "Low Threshold (mg/dL)", val: tempLow, set: setTempLow },
+              { label: "High Threshold (mg/dL)", val: tempHigh, set: setTempHigh },
+            ].map((field) => (
+              <View key={field.label} style={{ marginBottom: 10 }}>
+                <Text style={[styles.rowValue, { color: colors.mutedForeground, marginBottom: 4 }]}>{field.label}</Text>
+                <TextInput
+                  style={[styles.editInput, { backgroundColor: colors.muted, borderColor: colors.border, color: colors.foreground }]}
+                  value={field.val}
+                  onChangeText={field.set}
+                  keyboardType="numeric"
+                />
+              </View>
+            ))}
+            <View style={{ flexDirection: "row", gap: 10, marginTop: 4 }}>
+              <TouchableOpacity
+                style={[styles.editSave, { backgroundColor: colors.muted, flex: 1 }]}
+                onPress={() => setShowThresholdEditor(false)}
+              >
+                <Text style={{ color: colors.foreground, fontFamily: "Inter_600SemiBold", fontSize: 14 }}>Cancel</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.editSave, { backgroundColor: colors.primary, flex: 1 }]}
+                onPress={() => {
+                  const low = parseFloat(tempLow);
+                  const high = parseFloat(tempHigh);
+                  const base = parseFloat(tempBaseline);
+                  if (isNaN(low) || isNaN(high) || isNaN(base) || low >= high) {
+                    Alert.alert("Invalid Values", "Low threshold must be less than High threshold.");
+                    return;
+                  }
+                  updateProfile({ lowThreshold: low, highThreshold: high, glucoseBaseline: base });
+                  setShowThresholdEditor(false);
+                  Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+                }}
+              >
+                <Text style={{ color: "#fff", fontFamily: "Inter_600SemiBold", fontSize: 14 }}>Save</Text>
+              </TouchableOpacity>
+            </View>
+          </GradientCard>
+        )}
+
 
         {sections.map((section) => (
           <View key={section.title}>
@@ -600,7 +1010,7 @@ export default function SettingsScreen() {
         </TouchableOpacity>
 
         <Text style={[styles.version, { color: colors.mutedForeground }]}>
-          PulseGuard v1.0.0 · "We don't just track — we help you stay ahead."
+          HEEDKEA v1.0.0 · "We don't just track — we help you stay ahead."
         </Text>
       </ScrollView>
 
@@ -648,46 +1058,6 @@ export default function SettingsScreen() {
         </View>
       </Modal>
 
-      {/* API Key modal */}
-      <Modal visible={showApiKey} transparent animationType="slide" presentationStyle="overFullScreen">
-        <View style={styles.modalOverlay}>
-          <View style={[styles.modalCard, { backgroundColor: colors.card, paddingBottom: insets.bottom + 20 }]}>
-            <Text style={[styles.modalTitle, { color: colors.foreground }]}>AI API Key</Text>
-            <Text style={[styles.modalHint, { color: colors.mutedForeground }]}>
-              Paste your OpenAI or Anthropic key. Stored locally on your device only.
-            </Text>
-            <TextInput
-              value={tempApiKey}
-              onChangeText={setTempApiKey}
-              placeholder="sk-..."
-              placeholderTextColor={colors.mutedForeground}
-              autoCapitalize="none"
-              autoCorrect={false}
-              secureTextEntry
-              style={[styles.modalInput, { backgroundColor: colors.muted, borderColor: colors.border, color: colors.foreground }]}
-            />
-            <View style={styles.modalRow}>
-              <TouchableOpacity
-                style={[styles.modalBtn, { backgroundColor: colors.muted, flex: 1 }]}
-                onPress={() => setShowApiKey(false)}
-              >
-                <Text style={[styles.modalBtnText, { color: colors.foreground }]}>Cancel</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={[styles.modalBtn, { backgroundColor: colors.primary, flex: 1 }]}
-                onPress={() => {
-                  setApiKey(tempApiKey.trim());
-                  setShowApiKey(false);
-                  Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-                }}
-              >
-                <Text style={[styles.modalBtnText, { color: "#fff" }]}>Save</Text>
-              </TouchableOpacity>
-            </View>
-          </View>
-        </View>
-      </Modal>
-
       {/* Contact method picker */}
       <Modal visible={showContactPicker} transparent animationType="slide" presentationStyle="overFullScreen">
         <View style={styles.modalOverlay}>
@@ -721,6 +1091,50 @@ export default function SettingsScreen() {
             <TouchableOpacity
               style={[styles.modalBtn, { backgroundColor: colors.muted, marginTop: 8 }]}
               onPress={() => setShowContactPicker(false)}
+            >
+              <Text style={[styles.modalBtnText, { color: colors.foreground }]}>Close</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Alert Sensitivity picker */}
+      <Modal visible={showSensitivityPicker} transparent animationType="slide" presentationStyle="overFullScreen">
+        <View style={styles.modalOverlay}>
+          <View style={[styles.modalCard, { backgroundColor: colors.card, paddingBottom: insets.bottom + 20 }]}>
+            <Text style={[styles.modalTitle, { color: colors.foreground }]}>Alert Sensitivity</Text>
+            <Text style={[styles.modalHint, { color: colors.mutedForeground }]}>
+              Choose how early you want to receive glucose and blood pressure alerts.
+            </Text>
+            {([
+              { key: "high", label: "High — Earliest warnings (±10 mg/dL)" },
+              { key: "medium", label: "Medium — Balanced (±15 mg/dL)" },
+              { key: "low", label: "Low — Only major spikes (±25 mg/dL)" },
+            ] as const).map((opt) => (
+              <TouchableOpacity
+                key={opt.key}
+                style={[
+                  styles.contactOption,
+                  {
+                    backgroundColor: profile.alertSensitivity === opt.key ? colors.primary + "15" : colors.muted,
+                    borderColor: profile.alertSensitivity === opt.key ? colors.primary : colors.border,
+                  },
+                ]}
+                onPress={() => {
+                  updateProfile({ alertSensitivity: opt.key });
+                  setShowSensitivityPicker(false);
+                  Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                }}
+              >
+                <Text style={[styles.modalBtnText, { color: colors.foreground }]}>{opt.label}</Text>
+                {profile.alertSensitivity === opt.key && (
+                  <Ionicons name="checkmark-circle" size={20} color={colors.primary} />
+                )}
+              </TouchableOpacity>
+            ))}
+            <TouchableOpacity
+              style={[styles.modalBtn, { backgroundColor: colors.muted, marginTop: 8 }]}
+              onPress={() => setShowSensitivityPicker(false)}
             >
               <Text style={[styles.modalBtnText, { color: colors.foreground }]}>Close</Text>
             </TouchableOpacity>

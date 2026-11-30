@@ -1,0 +1,129 @@
+import React, { useEffect, useState } from 'react';
+import { StyleSheet, Text, View, Animated, TouchableOpacity } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
+import { useApp } from '@/context/AppContext';
+import { useColors } from '@/hooks/useColors';
+
+export function NotificationBanner() {
+  const { alerts, markAlertRead } = useApp();
+  const colors = useColors();
+  const [currentAlert, setCurrentAlert] = useState<any>(null);
+  const slideAnim = React.useRef(new Animated.Value(-100)).current;
+
+  useEffect(() => {
+    // Show the most recent unread alert
+    const unread = alerts.find(a => !a.read);
+    if (unread && (!currentAlert || unread.id !== currentAlert.id)) {
+      setCurrentAlert(unread);
+      show();
+    } else if (!unread && currentAlert) {
+      hide();
+    }
+  }, [alerts]);
+
+  const show = () => {
+    Animated.spring(slideAnim, {
+      toValue: 20,
+      useNativeDriver: true,
+      tension: 40,
+      friction: 7,
+    }).start();
+  };
+
+  const hide = () => {
+    Animated.timing(slideAnim, {
+      toValue: -150,
+      duration: 300,
+      useNativeDriver: true,
+    }).start(() => setCurrentAlert(null));
+  };
+
+  const onDismiss = () => {
+    if (currentAlert) {
+      markAlertRead(currentAlert.id);
+      hide();
+    }
+  };
+
+  if (!currentAlert) return null;
+
+  const getIcon = () => {
+    switch (currentAlert.level) {
+      case 'critical': return 'alert-circle';
+      case 'medium': return 'warning';
+      case 'low': return 'information-circle';
+      default: return 'notifications';
+    }
+  };
+
+  const getBgColor = () => {
+    switch (currentAlert.level) {
+      case 'critical': return '#EF4444';
+      case 'medium': return '#F59E0B';
+      default: return colors.card;
+    }
+  };
+
+  return (
+    <Animated.View 
+      style={[
+        styles.container, 
+        { 
+          transform: [{ translateY: slideAnim }],
+          backgroundColor: getBgColor(),
+          shadowColor: '#000',
+        }
+      ]}
+    >
+      <View style={styles.content}>
+        <Ionicons name={getIcon()} size={24} color="#fff" />
+        <View style={styles.textContainer}>
+          <Text style={styles.title}>{currentAlert.level.toUpperCase()} ALERT</Text>
+          <Text style={styles.message}>{currentAlert.message}</Text>
+        </View>
+        <TouchableOpacity onPress={onDismiss} style={styles.closeBtn}>
+          <Ionicons name="close" size={20} color="#fff" />
+        </TouchableOpacity>
+      </View>
+    </Animated.View>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: {
+    position: 'absolute',
+    top: 40,
+    left: 16,
+    right: 16,
+    borderRadius: 12,
+    padding: 16,
+    elevation: 5,
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.3,
+    shadowRadius: 8,
+    zIndex: 9999,
+  },
+  content: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  textContainer: {
+    flex: 1,
+    marginLeft: 12,
+  },
+  title: {
+    fontSize: 10,
+    fontWeight: '700',
+    color: 'rgba(255,255,255,0.8)',
+    marginBottom: 2,
+    letterSpacing: 1,
+  },
+  message: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: '#fff',
+  },
+  closeBtn: {
+    padding: 4,
+  },
+});

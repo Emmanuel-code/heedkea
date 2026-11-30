@@ -10,3 +10,18 @@ if (!supabaseUrl || !supabaseAnonKey) {
 export const supabase = createClient(supabaseUrl, supabaseAnonKey, {
   auth: { persistSession: false },
 });
+
+/**
+ * Returns a per-request Supabase client authenticated with the caller's JWT
+ * so Row-Level Security (auth.uid() = user_id) policies succeed on server routes.
+ */
+export function createAuthedSupabaseClient(accessToken: string) {
+  return createClient(supabaseUrl, supabaseAnonKey, {
+    auth: { persistSession: false },
+    global: {
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+      },
+    },
+  });
+}
