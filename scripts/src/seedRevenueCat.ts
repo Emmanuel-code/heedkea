@@ -28,31 +28,47 @@ import {
 
 const PROJECT_NAME = "HEEDKEA";
 
-const PRODUCT_IDENTIFIER = "heedkea_plus_monthly";
-const PLAY_STORE_PRODUCT_IDENTIFIER = "heedkea_plus_monthly:monthly";
-
-const PRODUCT_DISPLAY_NAME = "HEEDKEA Plus Monthly";
-const PRODUCT_USER_FACING_TITLE = "HEEDKEA Plus";
-const PRODUCT_DURATION = "P1M";
+// Aligned with the app: paywall shows HEEDKEA PRO $8.99/mo, $49.99/yr and
+// lib/purchases.ts checks entitlement "pro" (annual detected via "annual"
+// in the product identifier — keep that substring in the annual ids).
+const PRODUCTS = [
+  {
+    identifier: "heedkea_pro_monthly",
+    playStoreIdentifier: "heedkea_pro_monthly:monthly",
+    displayName: "HEEDKEA PRO Monthly",
+    duration: "P1M",
+    packageIdentifier: "$rc_monthly",
+    packageDisplayName: "Monthly",
+    prices: [
+      { amount_micros: 8990000, currency: "USD" },
+    ],
+  },
+  {
+    identifier: "heedkea_pro_annual",
+    playStoreIdentifier: "heedkea_pro_annual:annual",
+    displayName: "HEEDKEA PRO Annual",
+    duration: "P1Y",
+    packageIdentifier: "$rc_annual",
+    packageDisplayName: "Annual",
+    prices: [
+      { amount_micros: 49990000, currency: "USD" },
+    ],
+  },
+];
+const PRODUCT_USER_FACING_TITLE = "HEEDKEA PRO";
 
 const APP_STORE_APP_NAME = "HEEDKEA iOS";
 const APP_STORE_BUNDLE_ID = "com.heedkea.app";
 const PLAY_STORE_APP_NAME = "HEEDKEA Android";
 const PLAY_STORE_PACKAGE_NAME = "com.heedkea.app";
 
-const ENTITLEMENT_IDENTIFIER = "plus";
-const ENTITLEMENT_DISPLAY_NAME = "HEEDKEA Plus";
+const ENTITLEMENT_IDENTIFIER = "pro";
+const ENTITLEMENT_DISPLAY_NAME = "HEEDKEA PRO";
 
 const OFFERING_IDENTIFIER = "default";
 const OFFERING_DISPLAY_NAME = "Default Offering";
 
-const PACKAGE_IDENTIFIER = "$rc_monthly";
-const PACKAGE_DISPLAY_NAME = "Monthly";
 
-const PRODUCT_PRICES = [
-  { amount_micros: 4990000, currency: "USD" },
-  { amount_micros: 4490000, currency: "EUR" },
-];
 
 type TestStorePricesResponse = {
   object: string;
@@ -147,7 +163,7 @@ async function seedRevenueCat() {
 
   if (listProductsError) throw new Error("Failed to list products");
 
-  const ensureProductForApp = async (targetApp: App, label: string, productIdentifier: string, isTestStore: boolean): Promise<Product> => {
+  const ensureProductForApp = async (targetApp: App, label: string, productIdentifier: string, isTestStore: boolean, displayName: string, duration: string): Promise<Product> => {
     const existingProduct = existingProducts.items?.find((p) => p.store_identifier === productIdentifier && p.app_id === targetApp.id);
 
     if (existingProduct) {
@@ -159,11 +175,11 @@ async function seedRevenueCat() {
       store_identifier: productIdentifier,
       app_id: targetApp.id,
       type: "subscription",
-      display_name: PRODUCT_DISPLAY_NAME,
+      display_name: displayName,
     };
 
     if (isTestStore) {
-      body.subscription = { duration: PRODUCT_DURATION };
+      body.subscription = { duration };
       body.title = PRODUCT_USER_FACING_TITLE;
     }
 
@@ -178,27 +194,31 @@ async function seedRevenueCat() {
     return createdProduct;
   };
 
-  const testStoreProduct = await ensureProductForApp(app, "Test Store", PRODUCT_IDENTIFIER, true);
-  const appStoreProduct = await ensureProductForApp(appStoreApp, "App Store", PRODUCT_IDENTIFIER, false);
-  const playStoreProduct = await ensureProductForApp(playStoreApp, "Play Store", PLAY_STORE_PRODUCT_IDENTIFIER, false);
+  type ProductSet = { def: (typeof PRODUCTS)[number]; testStore: Product; appStore: Product; playStore: Product };
+  const productSets: ProductSet[] = [];
+  for (const def of PRODUCTS) {
+    const testStore = await ensureProductForApp(app, "Test Store", def.identifier, true, def.displayName, def.duration);
+    const appStore = await ensureProductForApp(appStoreApp, "App Store", def.identifier, false, def.displayName, def.duration);
+    const playStore = await ensureProductForApp(playStoreApp, "Play Store", def.playStoreIdentifier, false, def.displayName, def.duration);
+    productSets.push({ def, testStore, appStore, playStore });
 
-  console.log("Adding test store prices for product:", testStoreProduct.id);
-
-  const { error: priceError } = await client.post<TestStorePricesResponse>({
-    url: "/projects/{project_id}/products/{product_id}/test_store_prices",
-    path: { project_id: project.id, product_id: testStoreProduct.id },
-    body: { prices: PRODUCT_PRICES },
-  });
-
-  if (priceError) {
-    if (priceError && typeof priceError === "object" && "type" in priceError && priceError["type"] === "resource_already_exists") {
-      console.log("Test store prices already exist for this product");
+    console.log("Adding test store prices for product:", testStore.id);
+    const { error: priceError } = await client.post<TestStorePricesResponse>({
+      url: "/projects/{project_id}/products/{product_id}/test_store_prices",
+      path: { project_id: project.id, product_id: testStore.id },
+      body: { prices: def.prices },
+    });
+    if (priceError) {
+      if (priceError && typeof priceError === "object" && "type" in priceError && priceError["type"] === "resource_already_exists") {
+        console.log("Test store prices already exist for this product");
+      } else {
+        throw new Error("Failed to add test store prices");
+      }
     } else {
-      throw new Error("Failed to add test store prices");
+      console.log("Successfully added test store prices for", def.identifier);
     }
-  } else {
-    console.log("Successfully added test store prices ($4.99/mo)");
   }
+  const allProductIds = productSets.flatMap((set) => [set.testStore.id, set.appStore.id, set.playStore.id]);
 
   let entitlement: Entitlement | undefined;
   const { data: existingEntitlements, error: listEntitlementsError } = await listEntitlements({
@@ -232,7 +252,7 @@ async function seedRevenueCat() {
     client,
     path: { project_id: project.id, entitlement_id: entitlement.id },
     body: {
-      product_ids: [testStoreProduct.id, appStoreProduct.id, playStoreProduct.id],
+      product_ids: allProductIds,
     },
   });
 
@@ -284,54 +304,48 @@ async function seedRevenueCat() {
     console.log("Set offering as current");
   }
 
-  let pkg: Package | undefined;
-  const { data: existingPackages, error: listPackagesError } = await listPackages({
-    client,
-    path: { project_id: project.id, offering_id: offering.id },
-    query: { limit: 20 },
-  });
-
-  if (listPackagesError) throw new Error("Failed to list packages");
-
-  const existingPackage = existingPackages.items?.find((p) => p.lookup_key === PACKAGE_IDENTIFIER);
-
-  if (existingPackage) {
-    console.log("Package already exists:", existingPackage.id);
-    pkg = existingPackage;
-  } else {
-    const { data: newPackage, error } = await createPackages({
+  for (const set of productSets) {
+    let pkg: Package | undefined;
+    const { data: existingPackages, error: listPackagesError } = await listPackages({
       client,
       path: { project_id: project.id, offering_id: offering.id },
+      query: { limit: 20 },
+    });
+    if (listPackagesError) throw new Error("Failed to list packages");
+    const existingPackage = existingPackages.items?.find((p) => p.lookup_key === set.def.packageIdentifier);
+    if (existingPackage) {
+      console.log("Package already exists:", existingPackage.id);
+      pkg = existingPackage;
+    } else {
+      const { data: newPackage, error } = await createPackages({
+        client,
+        path: { project_id: project.id, offering_id: offering.id },
+        body: { lookup_key: set.def.packageIdentifier, display_name: set.def.packageDisplayName },
+      });
+      if (error) throw new Error("Failed to create package");
+      console.log("Created package:", newPackage.id);
+      pkg = newPackage;
+    }
+    const { error: attachPackageError } = await attachProductsToPackage({
+      client,
+      path: { project_id: project.id, package_id: pkg.id },
       body: {
-        lookup_key: PACKAGE_IDENTIFIER,
-        display_name: PACKAGE_DISPLAY_NAME,
+        products: [
+          { product_id: set.testStore.id, eligibility_criteria: "all" },
+          { product_id: set.appStore.id, eligibility_criteria: "all" },
+          { product_id: set.playStore.id, eligibility_criteria: "all" },
+        ],
       },
     });
-    if (error) throw new Error("Failed to create package");
-    console.log("Created package:", newPackage.id);
-    pkg = newPackage;
-  }
-
-  const { error: attachPackageError } = await attachProductsToPackage({
-    client,
-    path: { project_id: project.id, package_id: pkg.id },
-    body: {
-      products: [
-        { product_id: testStoreProduct.id, eligibility_criteria: "all" },
-        { product_id: appStoreProduct.id, eligibility_criteria: "all" },
-        { product_id: playStoreProduct.id, eligibility_criteria: "all" },
-      ],
-    },
-  });
-
-  if (attachPackageError) {
-    if (attachPackageError.type === "unprocessable_entity_error" && attachPackageError.message?.includes("Cannot attach product")) {
-      console.log("Skipping package attach: package already has incompatible product");
+    if (attachPackageError) {
+      if (attachPackageError.type === "unprocessable_entity_error" && attachPackageError.message?.includes("Cannot attach product")) {
+        console.log("Skipping package attach: package already has incompatible product");
+      } else {
+        throw new Error("Failed to attach products to package");
+      }
     } else {
-      throw new Error("Failed to attach products to package");
+      console.log("Attached products to package", set.def.packageIdentifier);
     }
-  } else {
-    console.log("Attached products to package");
   }
 
   const { data: testStoreApiKeys, error: testStoreApiKeysError } = await listAppPublicApiKeys({

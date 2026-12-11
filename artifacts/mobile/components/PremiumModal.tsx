@@ -87,7 +87,7 @@ export function PremiumModal({ visible, onClose }: { visible: boolean; onClose: 
             >
               <View>
                 <Text style={[styles.planTitle, { color: colors.foreground }]}>Monthly Plan</Text>
-                <Text style={[styles.planPrice, { color: colors.mutedForeground }]}>$9.99 / month</Text>
+                <Text style={[styles.planPrice, { color: colors.mutedForeground }]}>$8.99 / month</Text>
               </View>
               <Ionicons name={selectedPlan === "monthly" ? "radio-button-on" : "radio-button-off"} size={24} color={selectedPlan === "monthly" ? colors.accent : colors.border} />
             </TouchableOpacity>
@@ -101,7 +101,7 @@ export function PremiumModal({ visible, onClose }: { visible: boolean; onClose: 
                   <Text style={[styles.planTitle, { color: colors.foreground }]}>Annual Plan</Text>
                   <View style={styles.bestValueBadge}><Text style={styles.bestValueText}>BEST VALUE</Text></View>
                 </View>
-                <Text style={[styles.planPrice, { color: colors.mutedForeground }]}>$79.99 / year ($6.66/mo)</Text>
+                <Text style={[styles.planPrice, { color: colors.mutedForeground }]}>$49.99 / year ($4.17/mo)</Text>
               </View>
               <Ionicons name={selectedPlan === "annual" ? "radio-button-on" : "radio-button-off"} size={24} color={selectedPlan === "annual" ? colors.accent : colors.border} />
             </TouchableOpacity>

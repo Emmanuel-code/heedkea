@@ -170,20 +170,13 @@ export default function VoiceJournalScreen() {
       const uri = recording.getURI()!;
       setRecording(null);
 
-      let transcript: string;
       if (!apiKey) {
-        // Demo fallback
-        const demos = [
-          "I am really tired today, the monitoring is getting overwhelming",
-          "Had a good day, numbers were in range and I feel proud",
-          "Feeling hopeless about my condition, what's the point of tracking",
-          "Managing better this week, medication routine is helping",
-        ];
-        transcript = demos[Math.floor(Math.random() * demos.length)];
-        await new Promise((r) => setTimeout(r, 1500));
-      } else {
-        transcript = await transcribeAudio(uri, apiKey);
+        // Real transcription needs the AI key — never invent a transcript.
+        setStatus("error");
+        setStatusMsg("Voice transcription is not configured yet. Please type your entry instead.");
+        return;
       }
+      const transcript = await transcribeAudio(uri, apiKey);
 
       setStatusMsg(`Processing: "${transcript.slice(0, 60)}..."`);
       const analysis = await analyzeBurnout(transcript, entries, apiKey);

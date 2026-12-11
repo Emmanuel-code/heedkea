@@ -1,6 +1,11 @@
 import { Platform } from 'react-native';
 import AppleHealthKit, { HealthInputOptions } from 'react-native-health';
-import GoogleFit, { Scopes } from 'react-native-google-fit';
+// NOTE: Google Fit APIs were shut down by Google in 2025; react-native-google-fit
+// no longer works on real devices. Android health sync is disabled until a
+// Health Connect integration replaces it. Import kept (lazy) to avoid ripping
+// out the feature; do not call GoogleFit methods.
+const GoogleFit: any = null;
+const Scopes: any = {};
 
 export interface HealthData {
   value: number;
@@ -29,7 +34,7 @@ export class HealthBridge {
         });
       });
     }
-    return true; // Google Fit check happens during init
+    return false; // Android: Google Fit shut down (2025); Health Connect integration pending
   }
 
   static async authorize(): Promise<boolean> {
@@ -51,8 +56,8 @@ export class HealthBridge {
           Scopes.FITNESS_BLOOD_PRESSURE_READ,
         ],
       };
-      const result = await GoogleFit.authorize(options);
-      return result.success;
+      console.warn('[HealthBridge] Google Fit unavailable (API shut down); Health Connect pending.');
+      return false;
     }
   }
 
@@ -92,8 +97,8 @@ export class HealthBridge {
       results.push(...bp);
     } else {
       // Android / Google Fit
-      // Simulation for now as Google Fit requires specific config usually not available in Expo Go without dev client
-      console.log('[HealthBridge] Android Sync would happen here');
+      // Android health sync unavailable until Health Connect integration ships.
+      console.log('[HealthBridge] Android sync unavailable (Health Connect pending)');
     }
 
     return results.sort((a, b) => b.timestamp - a.timestamp);

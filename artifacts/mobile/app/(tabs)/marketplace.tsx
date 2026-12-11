@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
   ScrollView,
   StyleSheet,
@@ -18,57 +18,38 @@ import { BlurView } from "expo-blur";
 import * as Haptics from "expo-haptics";
 import { useApp } from "@/context/AppContext";
 import { PremiumModal } from "@/components/PremiumModal";
+import { supabase, isSupabaseConfigured } from "@/lib/supabase";
 
-// Compliant Over-The-Counter Wellness Supplies (No prescription drugs)
-const MOCK_PRODUCTS = [
-  {
-    id: "p1",
-    name: "Accu-Chek Active Strips (50ct)",
-    category: "test_strips",
-    desc: "Fast, accurate blood glucose testing strips.",
-    price: "$18.50",
-    image: "https://images.unsplash.com/photo-1631549916768-4119b2e5f926?auto=format&fit=crop&w=300&q=80",
-    shops: [
-      { name: "Osu Pharmacy", distance: "1.2 km", phone: "233555000000" },
-      { name: "HealthPlus Care", distance: "3.5 km", phone: "233555000001" },
-    ]
-  },
-  {
-    id: "p2",
-    name: "Fast-Acting Glucose Tablets (15g Carbs)",
-    category: "glucose_rescue",
-    desc: "Rapid response chewable fruit tablets for low blood sugar support.",
-    price: "$9.50",
-    image: "https://images.unsplash.com/photo-1584308666744-24d5c474f2ae?auto=format&fit=crop&w=300&q=80",
-    shops: [
-      { name: "HealthPlus Care", distance: "3.5 km", phone: "233555000001" },
-      { name: "Osu Pharmacy", distance: "1.2 km", phone: "233555000000" },
-    ]
-  },
-  {
-    id: "p3",
-    name: "Contour Next Blood Glucose Meter Kit",
-    category: "device",
-    desc: "High accuracy multi-day smart glucometer with lancets.",
-    price: "$35.00",
-    image: "https://images.unsplash.com/photo-1505751172876-fa1923c5c528?auto=format&fit=crop&w=300&q=80",
-    shops: [
-      { name: "Osu Pharmacy", distance: "1.2 km", phone: "233555000000" },
-      { name: "East Legon Meds", distance: "5.0 km", phone: "233555000002" },
-    ]
-  },
-  {
-    id: "p4",
-    name: "Thermal Insulin & Sensor Travel Cooler Case",
-    category: "accessories",
-    desc: "Insulated protective travel organizer for monitors, sensors, and supplies.",
-    price: "$22.00",
-    image: "https://images.unsplash.com/photo-1583947215259-38e31be8751f?auto=format&fit=crop&w=300&q=80",
-    shops: [
-      { name: "East Legon Meds", distance: "5.0 km", phone: "233555000002" },
-    ]
+// Real marketplace data from Supabase (shops / master_products / shop_inventory).
+// No sample listings: when no active pharmacies have inventory, the screen
+// shows an honest empty state. PRO gate below is unchanged.
+interface ShopListing { name: string; address: string; phone: string }
+interface ProductListing {
+  id: string; name: string; category: string; desc: string;
+  price: string; shops: ShopListing[];
+}
+
+async function fetchMarketplace(): Promise<ProductListing[]> {
+  if (!isSupabaseConfigured) return [];
+  const { data, error } = await supabase
+    .from("shop_inventory")
+    .select("price, in_stock, master_products(id,name,category,description), shops(name,address,whatsapp_number,subscription_status)")
+    .eq("in_stock", true);
+  if (error || !data) return [];
+  const byProduct = new Map<string, ProductListing>();
+  for (const row of data as any[]) {
+    const prod = row.master_products; const shop = row.shops;
+    if (!prod || !shop || shop.subscription_status !== "active") continue;
+    if (!byProduct.has(prod.id)) {
+      byProduct.set(prod.id, {
+        id: prod.id, name: prod.name, category: prod.category,
+        desc: prod.description ?? "", price: `GH₵${Number(row.price).toFixed(2)}`, shops: [],
+      });
+    }
+    byProduct.get(prod.id)!.shops.push({ name: shop.name, address: shop.address, phone: shop.whatsapp_number });
   }
-];
+  return [...byProduct.values()];
+}
 
 export default function MarketplaceScreen() {
   const colors = useColors();
@@ -76,6 +57,16 @@ export default function MarketplaceScreen() {
   const { condition, profile, isPro } = useApp();
   const [activeCategory, setActiveCategory] = useState<string>("all");
   const [showPremium, setShowPremium] = useState(false);
+  const [products, setProducts] = useState<ProductListing[]>([]);
+  const [loadingProducts, setLoadingProducts] = useState(true);
+
+  useEffect(() => {
+    let cancelled = false;
+    fetchMarketplace()
+      .then((rows) => { if (!cancelled) setProducts(rows); })
+      .finally(() => { if (!cancelled) setLoadingProducts(false); });
+    return () => { cancelled = true; };
+  }, []);
 
   const categories = [
     { id: "all", label: "All" },
@@ -85,11 +76,11 @@ export default function MarketplaceScreen() {
     { id: "accessories", label: "Accessories" },
   ];
 
-  const filteredProducts = activeCategory === "all" 
-    ? MOCK_PRODUCTS 
-    : MOCK_PRODUCTS.filter(p => p.category === activeCategory);
+  const filteredProducts = activeCategory === "all"
+    ? products
+    : products.filter(p => p.category === activeCategory);
 
-  const handleWhatsAppOrder = (shop: typeof MOCK_PRODUCTS[0]['shops'][0], product: typeof MOCK_PRODUCTS[0]) => {
+  const handleWhatsAppOrder = (shop: ShopListing, product: ProductListing) => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
     const message = `Hello ${shop.name}, I found you on HEEDKEA. I would like to order: ${product.name} (${product.price}). Are you currently open for delivery?`;
     const url = `whatsapp://send?phone=${shop.phone}&text=${encodeURIComponent(message)}`;
@@ -142,11 +133,11 @@ export default function MarketplaceScreen() {
           <View style={styles.heroTop}>
             <View style={[styles.aiBadge, { backgroundColor: 'rgba(255,255,255,0.2)' }]}>
               <Ionicons name="sparkles" size={14} color="#fff" />
-              <Text style={styles.aiBadgeText}>AI SUPPLY PREDICTOR</Text>
+              <Text style={styles.aiBadgeText}>SUPPLY REMINDER</Text>
             </View>
           </View>
           <Text style={styles.heroTitle}>
-            Based on your logging frequency, you might run out of test strips in ~4 days.
+            Order test strips and supplies from partner pharmacies near you.
           </Text>
           <TouchableOpacity 
             style={styles.heroBtn}
@@ -199,6 +190,14 @@ export default function MarketplaceScreen() {
 
         {/* Product Feed */}
         <View style={styles.feed}>
+          {!loadingProducts && filteredProducts.length === 0 && (
+            <View style={[styles.otcDisclaimer, { backgroundColor: colors.muted, borderColor: colors.border }]}>
+              <Ionicons name="storefront-outline" size={14} color={colors.mutedForeground} />
+              <Text style={[styles.otcDisclaimerText, { color: colors.mutedForeground }]}>
+                No pharmacies listed yet. Partner pharmacies and their real stock will appear here as they join.
+              </Text>
+            </View>
+          )}
           {filteredProducts.map(product => (
             <View key={product.id} style={[styles.productCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
               {/* Note: using a styled View instead of real Image to prevent unoptimized loading issues in scaffold */}

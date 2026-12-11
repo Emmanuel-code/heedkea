@@ -25,19 +25,11 @@ interface ChatMsg {
   timestamp: number;
 }
 
-const AGENT_REPLIES = [
-  "Thanks for reaching out — I'm reviewing your recent readings now.",
-  "That's a great question. Based on what you're describing, here's what I'd suggest...",
-  "I see your trend over the past 3 days. Let's talk about a small adjustment.",
-  "You're not alone — many people in your situation feel the same way. Let's work through this.",
-  "If those symptoms continue or worsen, please contact your prescriber today.",
-  "Have you noticed any patterns around meals or stress? That could help us narrow this down.",
-];
 
 export default function LiveChatScreen() {
   const colors = useColors();
   const insets = useSafeAreaInsets();
-  const { agents, condition, profile } = useApp();
+  const { agents, condition, profile, askAI } = useApp();
   const [selectedAgent, setSelectedAgent] = useState<SupportAgent | null>(null);
   const [messages, setMessages] = useState<ChatMsg[]>([]);
   const [input, setInput] = useState("");
@@ -69,17 +61,22 @@ export default function LiveChatScreen() {
     setInput("");
     setTimeout(() => listRef.current?.scrollToEnd({ animated: true }), 50);
 
-    // Simulated agent typing + reply
-    setTimeout(() => {
-      const reply: ChatMsg = {
-        id: "a_" + Date.now(),
-        text: AGENT_REPLIES[Math.floor(Math.random() * AGENT_REPLIES.length)],
-        fromAgent: true,
-        timestamp: Date.now(),
-      };
-      setMessages((p) => [...p, reply]);
-      setTimeout(() => listRef.current?.scrollToEnd({ animated: true }), 50);
-    }, 1200 + Math.random() * 1200);
+    // Real AI coach reply (Groq live mode, or on-device companion responses
+    // when no API key is configured — labelled honestly in the header).
+    askAI(trimmed)
+      .then((res) => {
+        setMessages((p) => [...p, {
+          id: "a_" + Date.now(), text: res.text, fromAgent: true, timestamp: Date.now(),
+        }]);
+      })
+      .catch(() => {
+        setMessages((p) => [...p, {
+          id: "a_" + Date.now(),
+          text: "I couldn't reach the coaching service just now. Please try again in a moment.",
+          fromAgent: true, timestamp: Date.now(),
+        }]);
+      })
+      .finally(() => setTimeout(() => listRef.current?.scrollToEnd({ animated: true }), 50));
   };
 
   if (!selectedAgent) {
@@ -92,7 +89,7 @@ export default function LiveChatScreen() {
           </TouchableOpacity>
           <View style={{ flex: 1 }}>
             <Text style={[styles.title, { color: colors.foreground }]}>Talk to a coach</Text>
-            <Text style={[styles.subtitle, { color: colors.mutedForeground }]}>AI-simulated coaching (demo mode)</Text>
+            <Text style={[styles.subtitle, { color: colors.mutedForeground }]}>AI health coach — not a substitute for your doctor</Text>
           </View>
         </View>
 

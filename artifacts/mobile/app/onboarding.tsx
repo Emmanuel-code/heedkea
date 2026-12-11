@@ -27,9 +27,9 @@ const SLIDES = [
   {
     id: "1",
     image: require("../assets/images/onboarding_elderly.png"),
-    title: "Predict. Prevent. Protect.",
+    title: "Track. Notice. Stay Prepared.",
     description:
-      "HEEDKEA uses smart risk prediction to help you stay ahead of health events before they happen.",
+      "HEEDKEA helps you track your readings and notice patterns over time, so you can discuss them with your healthcare provider. It does not predict or diagnose health events.",
     accent: "#0EA5E9",
   },
   {

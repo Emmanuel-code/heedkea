@@ -19,9 +19,34 @@ async function getResend() {
   }
 }
 
+// ─── Twilio SMS (real dispatch, env-gated) ──────────────────────────────────
+// Set TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_FROM_NUMBER on the server.
+// Without them SMS returns an honest "not configured" error — never fake success.
+export function twilioConfigured(): boolean {
+  return Boolean(process.env.TWILIO_ACCOUNT_SID && process.env.TWILIO_AUTH_TOKEN && process.env.TWILIO_FROM_NUMBER);
+}
+
+export async function sendTwilioSms(to: string, body: string): Promise<{ ok: boolean; sid?: string; error?: string }> {
+  if (!twilioConfigured()) return { ok: false, error: "sms_not_configured" };
+  const sid = process.env.TWILIO_ACCOUNT_SID!;
+  const auth = Buffer.from(`${sid}:${process.env.TWILIO_AUTH_TOKEN}`).toString("base64");
+  try {
+    const resp = await fetch(`https://api.twilio.com/2010-04-01/Accounts/${sid}/Messages.json`, {
+      method: "POST",
+      headers: { Authorization: `Basic ${auth}`, "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ To: to, From: process.env.TWILIO_FROM_NUMBER!, Body: body }).toString(),
+    });
+    const data: any = await resp.json().catch(() => ({}));
+    if (!resp.ok) return { ok: false, error: data?.message || `twilio_http_${resp.status}` };
+    return { ok: true, sid: data.sid };
+  } catch (err: any) {
+    return { ok: false, error: err?.message || "twilio_network_error" };
+  }
+}
+
 /**
- * Sends an emergency notification to a caregiver via email.
- * Uses Resend when RESEND_API_KEY is set; falls back to log-only in dev.
+ * Sends a caregiver notification via email (Resend) and/or SMS (Twilio).
+ * Honest errors when a channel is not configured — no simulated success.
  */
 router.post("/notify/caregiver", async (req, res) => {
   // ── Auth guard: accept either internal API key or valid Supabase user JWT ──
@@ -43,10 +68,10 @@ router.post("/notify/caregiver", async (req, res) => {
     return res.status(401).json({ ok: false, message: "Unauthorized" });
   }
 
-  const { caregiverName, caregiverEmail, patientName, message, level } = req.body;
+  const { caregiverName, caregiverEmail, caregiverPhone, patientName, message, level } = req.body;
 
-  if (!caregiverEmail) {
-    return res.status(400).json({ ok: false, message: "Caregiver email is required" });
+  if (!caregiverEmail && !caregiverPhone) {
+    return res.status(400).json({ ok: false, message: "Caregiver email or phone is required" });
   }
 
   const subject = `[HEEDKEA] ${(level ?? "alert").toUpperCase()} Alert for ${patientName ?? "your patient"}`;
@@ -69,28 +94,47 @@ router.post("/notify/caregiver", async (req, res) => {
     </div>
   `;
 
-  // ── Attempt to send via Resend ──────────────────────────────────────────────
-  const resend = await getResend();
-  if (resend && process.env.RESEND_API_KEY) {
-    try {
-      await resend.emails.send({
-        from: "HEEDKEA Alerts <onboarding@resend.dev>",
-        to: [caregiverEmail],
-        subject,
-        html: htmlBody,
-      });
-      logger.info({ to: caregiverEmail, level }, "Caregiver email sent via Resend");
-      return res.json({ ok: true, via: "email" });
-    } catch (err: any) {
-      logger.error({ err: err?.message }, "Resend email failed");
-      return res.status(500).json({ ok: false, message: "Email delivery failed" });
+  const channels: string[] = [];
+  const failures: string[] = [];
+
+  if (caregiverEmail) {
+    const resend = await getResend();
+    if (resend && process.env.RESEND_API_KEY) {
+      try {
+        await resend.emails.send({
+          from: "HEEDKEA Alerts <onboarding@resend.dev>",
+          to: [caregiverEmail],
+          subject,
+          html: htmlBody,
+        });
+        channels.push("email");
+      } catch (err: any) {
+        logger.error({ err: err?.message }, "Resend email failed");
+        failures.push("email_delivery_failed");
+      }
+    } else {
+      failures.push("email_not_configured");
     }
   }
 
-  // ── Dev fallback: log only ──────────────────────────────────────────────────
-  logger.warn({ to: caregiverEmail, subject, message }, 
-    "⚠️  Email NOT sent — Add RESEND_API_KEY to .env to enable real emails (free at resend.com)");
-  return res.json({ ok: true, via: "simulated" });
+  if (caregiverPhone) {
+    const sms = await sendTwilioSms(caregiverPhone, `[HEEDKEA] ${subject}: ${message}`);
+    if (sms.ok) channels.push("sms");
+    else failures.push(sms.error || "sms_failed");
+  }
+
+  if (channels.length === 0) {
+    const notConfigured = failures.every((f) => f.endsWith("not_configured"));
+    return res.status(notConfigured ? 503 : 500).json({
+      ok: false,
+      message: notConfigured
+        ? "Notification channels not configured on server (set RESEND_API_KEY and/or TWILIO_* env vars)"
+        : "Notification delivery failed",
+      failures,
+    });
+  }
+  logger.info({ channels, level }, "Caregiver notification sent");
+  return res.json({ ok: true, via: channels.join("+"), channels, failures });
 });
 
 /**
@@ -165,20 +209,30 @@ router.post("/notify/emergency", async (req, res) => {
     }
   }
 
-  // 2. Simulated / Twilio SMS dispatch
+  // 2. Real Twilio SMS dispatch (env-gated; failures reported honestly)
+  const failures: string[] = [];
   for (const c of contactList) {
     if (c.phone) {
-      notifiedCount++;
-      deliveryChannels.push(`sms:${c.phone}`);
-      logger.info(
-        { incidentId, to: c.phone, patient: safePatient },
-        "Emergency SMS dispatched via server gateway"
+      const sms = await sendTwilioSms(
+        c.phone,
+        `HEEDKEA EMERGENCY: ${safePatient} — ${readingValue || "critical reading"}. ${message || "Please contact them immediately."}${locationAddress ? ` Location: ${locationAddress}` : ""}`
       );
+      if (sms.ok) {
+        notifiedCount++;
+        deliveryChannels.push(`sms:${c.phone}`);
+      } else {
+        failures.push(`sms:${c.phone}:${sms.error}`);
+        logger.error({ incidentId, to: c.phone, error: sms.error }, "Emergency SMS failed");
+      }
     }
   }
+  if (!resend || !process.env.RESEND_API_KEY) {
+    if (contactList.some((c) => c.email)) failures.push("email_not_configured");
+  }
 
-  res.json({
-    ok: true,
+  res.status(notifiedCount > 0 ? 200 : 503).json({
+    ok: notifiedCount > 0,
+    failures,
     incidentId,
     timestamp: now,
     contactsNotified: notifiedCount,

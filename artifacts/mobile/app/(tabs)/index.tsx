@@ -745,7 +745,7 @@ function RiskCard({ condition, riskLevel, accentColor }: { condition: string; ri
   const riskLabels: Record<string, { title: string; subtitle: string }> = {
     type1_diabetes: { title: "Hypoglycemia Risk", subtitle: "Next 2 hours · Based on recent readings" },
     type2_diabetes: { title: "Glucose Spike Risk", subtitle: "Next 2 hours · Post-meal risk" },
-    hypertension: { title: "BP Spike Risk", subtitle: "Next 4 hours · Stroke & crisis risk" },
+    hypertension: { title: "BP Spike Risk", subtitle: "Next 4 hours · Readings to discuss with your doctor" },
     hypotension: { title: "Fainting / Dip Risk", subtitle: "Based on recent trends & symptoms" },
     other: { title: "Health Risk Index", subtitle: "Combined vitals assessment" },
   };

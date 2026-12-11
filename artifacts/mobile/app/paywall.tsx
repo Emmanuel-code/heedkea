@@ -120,13 +120,13 @@ export default function PaywallScreen() {
           <FeatureItem text="AI Voice Logging & Food Recognition" />
           <FeatureItem text="Unlimited Care Circle / Family Guardians" />
           <FeatureItem text="Doctor-Ready Clinical PDF & CSV Summaries" />
-          <FeatureItem text="Digital Twin Predictive Glucose Simulations" />
+          <FeatureItem text="Digital Twin pattern insights from your own readings" />
         </View>
 
         {/* Social Proof Banner */}
         <View style={styles.socialProof}>
           <Ionicons name="shield-checkmark" size={18} color="#10B981" />
-          <Text style={styles.socialProofText}>Trusted by 10,000+ patients managing diabetes & hypertension</Text>
+          <Text style={styles.socialProofText}>Built for people managing diabetes & hypertension</Text>
         </View>
 
         {loading ? (
@@ -135,7 +135,7 @@ export default function PaywallScreen() {
           <View style={styles.plans}>
             <TouchableOpacity
               style={[styles.planCard, styles.planCardPrimary]}
-              onPress={() => handlePurchase(offerings?.annual || { identifier: "annual_pro" })}
+              onPress={() => offerings?.annual ? handlePurchase(offerings.annual) : Alert.alert("Plans unavailable", "Subscription plans could not be loaded. Check your connection and try again.")}
               disabled={purchasing}
             >
               <View style={styles.popularBadge}>
@@ -148,7 +148,7 @@ export default function PaywallScreen() {
             
             <TouchableOpacity
               style={styles.planCard}
-              onPress={() => handlePurchase(offerings?.monthly || { identifier: "monthly_pro" })}
+              onPress={() => offerings?.monthly ? handlePurchase(offerings.monthly) : Alert.alert("Plans unavailable", "Subscription plans could not be loaded. Check your connection and try again.")}
               disabled={purchasing}
             >
               <Text style={styles.planTitle}>Monthly Flexibility</Text>

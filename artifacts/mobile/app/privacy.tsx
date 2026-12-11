@@ -43,10 +43,6 @@ export default function PrivacyPolicyScreen() {
       body: "We may update this privacy policy from time to time. Significant changes will be communicated via an in-app notification. Continued use of HEEDKEA after changes constitutes your acceptance of the updated policy.",
     },
     {
-      title: "8. Changes to This Policy",
-      body: "We may update this privacy policy from time to time. Significant changes will be communicated via an in-app notification. Continued use of HEEDKEA after changes constitutes your acceptance of the updated policy.",
-    },
-    {
       title: "9. Your Privacy Rights (CCPA / GDPR)",
       body: "Depending on your jurisdiction, you may have the right to: (a) access the personal data we hold about you; (b) correct inaccurate data; (c) request deletion of your data; (d) opt out of any data sharing. To exercise any of these rights, contact us at heedkea@gmail.com or use the 'Delete Account' option in Settings. We will respond within 30 days.",
     },

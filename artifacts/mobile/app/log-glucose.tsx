@@ -200,7 +200,7 @@ export default function LogGlucoseScreen() {
               <Text style={styles.proTitle}>PRO Safety Enabled</Text>
             </View>
             <Text style={styles.proDesc}>
-              Critical readings will automatically broadcast to your emergency contacts via WhatsApp/SMS.
+              For critical readings, seek emergency care first. You can then alert your emergency contacts via WhatsApp/SMS from the app.
             </Text>
           </GradientCard>
         )}

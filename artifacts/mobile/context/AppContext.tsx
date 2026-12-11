@@ -1198,7 +1198,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           headers,
           body: JSON.stringify({
             caregiverName: target.name,
-            caregiverEmail: target.email || "demo-caregiver@HEEDKEA.com",
+            caregiverEmail: target.email || undefined,
+            caregiverPhone: (target as any).phone || undefined,
             patientName: patientName || "Your Patient",
             message,
             level
@@ -1206,8 +1207,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         });
       });
 
-      await Promise.all(promises);
-      return { ok: true, via: "multi-channel" };
+      const responses = await Promise.all(promises);
+      const anyOk = responses.some((r) => r.ok);
+      return { ok: anyOk, via: anyOk ? "multi-channel" : "delivery_failed" };
     } catch (err) {
       console.error("Notification failed:", err);
       return { ok: false, via: "error" };

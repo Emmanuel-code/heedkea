@@ -1,4 +1,4 @@
-﻿import React, { useState } from "react";
+import React, { useState } from "react";
 import {
   StyleSheet,
   Text,
@@ -17,11 +17,12 @@ import { useApp } from "@/context/AppContext";
 import { GradientCard } from "@/components/GradientCard";
 import * as Haptics from "expo-haptics";
 import * as DocumentPicker from "expo-document-picker";
+import * as FileSystem from "expo-file-system";
 
 export default function LabResultsScreen() {
   const colors = useColors();
   const insets = useSafeAreaInsets();
-  const { isPro } = useApp();
+  const { isPro, analyzeDocument } = useApp();
   
   const [analyzing, setAnalyzing] = useState(false);
   const [results, setResults] = useState<any>(null);
@@ -46,29 +47,37 @@ export default function LabResultsScreen() {
       setAnalyzing(true);
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
 
-      // ISSUE-020: AI analysis is simulated — real backend (Supabase Edge Function + OpenAI Vision)
-      // must replace this setTimeout before PRO launch.
-      // Placeholder: show demo result with a clear disclaimer.
-      setTimeout(() => {
-        setAnalyzing(false);
-        setResults({
-          isDemo: true, // flag so disclaimer is shown
-          date: new Date().toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" }),
-          hba1c: "6.8%",
-          glucose_fasting: "112 mg/dL",
-          cholesterol: "185 mg/dL",
-          summary: "Your HbA1c has improved by 0.4% since your last check. Fasting glucose is slightly above target but stable. Cholesterol levels are within normal range.",
-          recommendations: [
-            "Maintain current metformin dosage.",
-            "Continue evening walks (30 min).",
-            "Next check-up in 3 months."
-          ]
-        });
-        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-      }, 3000);
+      // Real AI analysis of the actual uploaded document (Gemini via
+      // labAnalysisService). No demo/fake results: failures show an error.
+      const asset = doc.assets[0];
+      const base64 = await FileSystem.readAsStringAsync(asset.uri, {
+        encoding: FileSystem.EncodingType.Base64,
+      });
+      const analysis = await analyzeDocument(base64, asset.mimeType || "image/jpeg");
+      setAnalyzing(false);
+      if (!analysis.success) {
+        Alert.alert(
+          "Analysis failed",
+          "HEEDKEA could not analyze this document. Check your connection and that the photo/PDF is clear, then try again."
+        );
+        return;
+      }
+      const marker = (name: string) =>
+        analysis.markers.find((m) => m.name.toLowerCase().includes(name));
+      const hba1c = marker("a1c");
+      const glucose = marker("glucose");
+      setResults({
+        date: new Date().toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" }),
+        hba1c: hba1c ? `${hba1c.value}${hba1c.unit ? " " + hba1c.unit : ""}` : "—",
+        glucose_fasting: glucose ? `${glucose.value}${glucose.unit ? " " + glucose.unit : ""}` : "—",
+        summary: analysis.summary,
+        recommendations: [analysis.recommendation, analysis.physicianNote].filter(Boolean),
+      });
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
 
     } catch (err) {
-      Alert.alert("Error", "Failed to upload document.");
+      setAnalyzing(false);
+      Alert.alert("Error", "Failed to read or analyze the document. Please try again.");
     }
   };
 
@@ -129,12 +138,11 @@ export default function LabResultsScreen() {
                 </View>
               </View>
 
-              {/* ISSUE-020: Disclaimer banner on demo/simulated results */}
-              {results.isDemo && (
+              {true && (
                 <View style={[styles.disclaimerBanner, { backgroundColor: "rgba(251,191,36,0.15)", borderColor: "rgba(251,191,36,0.4)" }]}>
                   <Ionicons name="information-circle" size={16} color="#F59E0B" />
                   <Text style={[styles.disclaimerText, { color: "#F59E0B" }]}>
-                    Demo result — AI analysis coming soon. This is not a substitute for professional medical advice.
+                    AI-generated summary of your document. This is not a substitute for professional medical advice — confirm with your doctor.
                   </Text>
                 </View>
               )}

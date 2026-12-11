@@ -44,7 +44,7 @@ function classifyIntent(message: string): string {
   return "general";
 }
 
-function demoRespond(message: string, ctx: AIContext): AIResponse {
+function localRespond(message: string, ctx: AIContext): AIResponse {
   const intent = classifyIntent(message);
   const isBP = ctx.condition === "hypertension" || ctx.condition === "hypotension";
   const guide = ctx.condition ? getTreatmentGuide(ctx.condition) : null;
@@ -129,7 +129,7 @@ function demoRespond(message: string, ctx: AIContext): AIResponse {
     case "emergency":
       if (!guide) return { text: "If this is a medical emergency, call your local emergency number now.", source: "local" };
       return {
-        text: `Call emergency services if you experience: ${guide.whenToCall911.slice(0, 3).join("; ")}. Your emergency contact will also be notified by SMS for critical alerts.`,
+        text: `Call emergency services if you experience: ${guide.whenToCall911.slice(0, 3).join("; ")}. Please also alert your emergency contact directly for critical readings.`,
         source: "local",
       };
 
@@ -228,7 +228,7 @@ MANDATORY RULES:
     throw new Error("Invalid API response");
   } catch (err) {
     console.error("Groq AI Error:", err);
-    return { ...demoRespond(message, ctx), source: "error" };
+    return { ...localRespond(message, ctx), source: "error" };
   }
 }
 
@@ -242,9 +242,7 @@ export async function askAI(
     const res = await liveRespond(message, ctx, apiKey);
     return { ...res, source: "cloud" };
   }
-  // Simulate slight thinking delay for natural feel
-  await new Promise((r) => setTimeout(r, 350 + Math.random() * 350));
-  return { ...demoRespond(message, ctx), source: "local" };
+  return { ...localRespond(message, ctx), source: "local" };
 }
 
 export async function transcribeAudio(uri: string, apiKey: string): Promise<string> {

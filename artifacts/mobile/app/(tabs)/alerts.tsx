@@ -138,7 +138,7 @@ export default function AlertsScreen() {
               </Text>
             </View>
             <Text style={[styles.criticalDesc, { color: colors.mutedForeground }]}>
-              Critical alerts have been escalated to your caregiver via SMS.
+              Critical alert recorded. If you have set up caregiver alerts, open WhatsApp/SMS to notify them — HEEDKEA does not send SMS automatically yet.
             </Text>
           </GradientCard>
         )}
@@ -169,7 +169,7 @@ export default function AlertsScreen() {
           <Text style={[styles.sectionTitle, { color: colors.foreground }]}>Alert System</Text>
           <View style={styles.levelList}>
             {[
-              { level: "critical", label: "Critical", desc: "Immediate action required. Caregiver notified via SMS.", color: colors.critical },
+              { level: "critical", label: "Critical", desc: "Immediate action required. Seek emergency care and notify your caregiver.", color: colors.critical },
               { level: "medium", label: "Medium", desc: "Glucose elevated. Monitor closely.", color: colors.warning },
               { level: "low", label: "Low", desc: "Minor variation from target range.", color: colors.warning },
             ].map((item) => (

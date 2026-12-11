@@ -1,5 +1,6 @@
 import { Router } from "express";
 import crypto from "crypto";
+import { sendTwilioSms, twilioConfigured } from "./notify.js";
 
 const router = Router();
 
@@ -31,7 +32,7 @@ function checkRateLimit(
   return true;
 }
 
-router.post("/auth/otp/request", (req, res) => {
+router.post("/auth/otp/request", async (req, res) => {
   const { phone } = req.body as { phone?: string };
   if (!phone) {
     res.status(400).json({ error: "phone required" });
@@ -44,18 +45,26 @@ router.post("/auth/otp/request", (req, res) => {
     return;
   }
 
+  if (!twilioConfigured()) {
+    // Honest failure: no SMS provider configured. Use Supabase phone OTP,
+    // or set TWILIO_ACCOUNT_SID / TWILIO_AUTH_TOKEN / TWILIO_FROM_NUMBER.
+    res.status(503).json({ error: "sms_not_configured", message: "SMS sending is not configured on the server." });
+    return;
+  }
+
   // Generate cryptographically random 6-digit OTP
   const otp = String(crypto.randomInt(100000, 999999));
   const userId = "usr_" + crypto.createHash("sha256").update(phone).digest("hex").slice(0, 16);
-  otpStore.set(phone, { otp, userId, expiresAt: Date.now() + 10 * 60 * 1000 });
 
-  req.log.info({ phone: phone.slice(-4) }, "OTP requested");
-
-  // TODO (production): Send OTP via Twilio Verify or Supabase phone auth
-  // For development/demo environments only, log to server (never to client):
-  if (process.env.NODE_ENV !== "production") {
-    req.log.info({ otp }, "DEV: OTP value (remove before production)");
+  const sms = await sendTwilioSms(phone, `Your HEEDKEA verification code is ${otp}. It expires in 10 minutes.`);
+  if (!sms.ok) {
+    req.log.error({ error: sms.error }, "OTP SMS dispatch failed");
+    res.status(502).json({ error: "sms_delivery_failed", message: "Could not send the code. Please try again." });
+    return;
   }
+  // Store only after the SMS actually went out.
+  otpStore.set(phone, { otp, userId, expiresAt: Date.now() + 10 * 60 * 1000 });
+  req.log.info({ phone: phone.slice(-4) }, "OTP sent via Twilio");
 
   res.json({ ok: true, message: "OTP sent. Check your messages." });
 });

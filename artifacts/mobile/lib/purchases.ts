@@ -50,15 +50,12 @@ export const initPurchases = async (userId?: string) => {
   }
 };
 
-const MOCK_OFFERINGS = {
-  monthly: { identifier: "monthly", product: { priceString: "$9.99" } },
-  annual: { identifier: "annual", product: { priceString: "$79.99" } },
-};
-
 export const getOfferings = async (): Promise<any | null> => {
+  // Real offerings only. In Expo Go/web or when RevenueCat is unreachable,
+  // return null so the paywall shows an honest "plans unavailable" state
+  // (display copy prices $8.99/$49.99 remain as labels only).
   if (Platform.OS === "web" || !Purchases || Constants.appOwnership === "expo") {
-    // Return mock offerings for testing in Expo Go or Web
-    return MOCK_OFFERINGS;
+    return null;
   }
   try {
     const offerings = await Purchases.getOfferings();
@@ -68,21 +65,12 @@ export const getOfferings = async (): Promise<any | null> => {
   } catch (e) {
     console.error("Error fetching offerings", e);
   }
-  return MOCK_OFFERINGS; // Fallback
+  return null;
 };
 
 export const purchasePackage = async (pack: any): Promise<SubscriptionStatus> => {
   if (Platform.OS === "web" || !Purchases || Constants.appOwnership === "expo") {
-    // Simulate a successful purchase for testing
-    return new Promise((resolve) => {
-      setTimeout(() => {
-        resolve({
-          isPro: true,
-          type: pack.identifier === "annual" ? "annual" : "monthly",
-          expiryDate: Date.now() + (pack.identifier === "annual" ? 31536000000 : 2592000000),
-        });
-      }, 1500);
-    });
+    throw new Error("Purchases are not available in this build. Install HEEDKEA from Google Play to subscribe.");
   }
   try {
     const { customerInfo } = await Purchases.purchasePackage(pack);
