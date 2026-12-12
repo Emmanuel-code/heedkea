@@ -302,6 +302,31 @@ async function dispatchContacts(args: {
   emailHtmlFor: (contact: DispatchContact) => string;
   emailFrom?: string;
 }): Promise<ContactResult[]> {
+  // Accepted in-app caregivers are recipients even if the patient never
+  // duplicated them as a saved contact (invite -> accept must alert).
+  try {
+    const client = createServiceSupabaseClient() ??
+      (args.authToken ? createAuthedSupabaseClient(args.authToken) : null);
+    if (client) {
+      const { data: links } = await client
+        .from("caregiver_links")
+        .select("caregiver_email, caregiver_name")
+        .eq("patient_id", args.userId)
+        .eq("status", "accepted");
+      const have = new Set(args.contacts.map((c) => (c.email ?? "").toLowerCase()));
+      for (const l of links ?? []) {
+        const email = typeof l.caregiver_email === "string" ? l.caregiver_email.toLowerCase() : "";
+        if (email && !have.has(email)) {
+          args.contacts.push({ name: l.caregiver_name || "Caregiver", email });
+          have.add(email);
+        }
+      }
+    }
+  } catch (err) { logger.warn({ err }, "Accepted-link merge failed"); }
+  // Cap AFTER merging so linked caregivers cannot push dispatch past the
+  // per-alert contact limit; extras fail honestly, never silently.
+  args.contacts = args.contacts.map((c, i) =>
+    i >= MAX_CONTACTS && !c.invalid ? { ...c, invalid: `over_${MAX_CONTACTS}_contact_limit` } : c);
   const settled = await Promise.allSettled(
     args.contacts.map(async (contact): Promise<ContactResult> => {
       const result: ContactResult = { name: contact.name, status: "failed", channels: [], failures: [], channelStatus: {} };
@@ -576,14 +601,17 @@ router.post(
     const readingValue = boundedString(body.readingValue, 200) ?? undefined;
     const locationAddress = boundedString(body.locationAddress, 300) ?? undefined;
 
-    if (!Array.isArray(body.contacts) || body.contacts.length === 0) {
+    // Contacts may be empty when the patient's only caregivers are
+    // accepted in-app links — dispatchContacts merges those server-side.
+    if (body.contacts !== undefined && !Array.isArray(body.contacts)) {
       return res
         .status(400)
-        .json({ ok: false, error: "invalid_payload", message: "At least one emergency contact is required." });
+        .json({ ok: false, error: "invalid_payload", message: "contacts must be a list." });
     }
+    if (!Array.isArray(body.contacts)) body.contacts = [];
 
     // Validate per contact; a bad contact fails alone, the rest still send.
-    const parsed: DispatchContact[] = body.contacts.map((raw) => {
+    const parsed: DispatchContact[] = (body.contacts as unknown[]).map((raw) => {
       if (!raw || typeof raw !== "object") return { name: "Emergency contact", invalid: "contact_not_an_object" };
       const c = raw as Record<string, unknown>;
       const name = boundedString(c.name, 120) ?? "Emergency contact";
@@ -722,6 +750,42 @@ router.post(
     }
     if (existing?.status === "accepted") {
       return res.json({ ok: true, status: "accepted", emailSent: false, message: "This caregiver already accepted and receives in-app alerts." });
+    }
+    // Free plan = 1 caregiver total (saved contacts + invites). PRO lifts
+    // it; is_pro is client-synced (no server entitlement check yet).
+    if (!existing) {
+      const { data: prof } = await client
+        .from("user_profiles")
+        .select("caregiver_phone, caregiver_email, caregivers, is_pro")
+        .maybeSingle();
+      if (!prof?.is_pro) {
+        const identities = new Set<string>();
+        const addId = (phone: unknown, email: unknown) => {
+          const e = typeof email === "string" ? email.trim().toLowerCase() : "";
+          const ph = typeof phone === "string" ? phone.replace(/\D/g, "") : "";
+          if (e) identities.add(e); else if (ph) identities.add(ph);
+        };
+        addId(prof?.caregiver_phone, prof?.caregiver_email);
+        if (Array.isArray(prof?.caregivers)) {
+          for (const cg of prof.caregivers as Array<Record<string, unknown>>) {
+            if (cg && typeof cg === "object") addId(cg.phone, cg.email);
+          }
+        }
+        const { data: links } = await client
+          .from("caregiver_links")
+          .select("caregiver_email")
+          .eq("patient_id", req.authUserId!)
+          .in("status", ["pending", "accepted"]);
+        for (const l of links ?? []) {
+          if (typeof l.caregiver_email === "string") identities.add(l.caregiver_email.toLowerCase());
+        }
+        if (!identities.has(email) && identities.size >= 1) {
+          return res.status(403).json({
+            ok: false, error: "pro_required",
+            message: "The free plan includes 1 caregiver. Upgrade to HEEDKEA PRO for unlimited caregivers, or remove your current caregiver first.",
+          });
+        }
+      }
     }
     let linkId = existing?.id as string | undefined;
     if (!linkId) {

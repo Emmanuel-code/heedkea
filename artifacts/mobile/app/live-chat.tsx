@@ -67,6 +67,16 @@ export default function LiveChatScreen() {
   const send = async (override?: string) => {
     const trimmed = (override ?? input).trim();
     if (!trimmed || sending || !isPro) return; // AI companion chat is PRO (see lib/purchases PRO_FEATURES)
+    // Emergency intercept: never send a possible emergency to the AI.
+    if (/critical symptoms|chest pain|can'?t breathe|cannot breathe|faint|unconscious|severe bleeding|stroke|heart attack/i.test(trimmed)) {
+      setMessages((p) => [...p,
+        { id: "u_" + Date.now(), text: trimmed, fromAI: false, timestamp: Date.now() },
+        { id: "a_" + Date.now(), text: `This could be an emergency — do not wait for an AI reply. Call ${emergencyNumber} now, or press SOS on the Home screen to alert your caregivers. If someone is with you, tell them what you feel.`, fromAI: true, timestamp: Date.now() },
+      ]);
+      setInput("");
+      scrollToEnd();
+      return;
+    }
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     setMessages((p) => [...p, { id: "u_" + Date.now(), text: trimmed, fromAI: false, timestamp: Date.now() }]);
     setInput("");

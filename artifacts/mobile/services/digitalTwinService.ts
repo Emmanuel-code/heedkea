@@ -50,11 +50,13 @@ function buildLocalPrediction(
   const pts: PredictionPoint[] = [];
   let current = baselineValue;
 
-  // Simplified heuristic model for offline/demo fallback
-  const carbEffect = scenario.carbsGrams * 1.2;
-  const exerciseEffect = -(scenario.exerciseMinutes * 1.5);
-  const medicationEffect = scenario.medicationTaken ? -15 : 10;
-  const stressEffect = (scenario.stressLevel - 1) * 8;
+  const isBP = condition.includes("hypertension") || condition.includes("hypotension");
+  // Simplified heuristic model for offline/demo fallback. BP gets its own
+  // systolic model — never the glucose carb model with mmHg labels.
+  const carbEffect = isBP ? scenario.carbsGrams * 0.08 : scenario.carbsGrams * 1.2;
+  const exerciseEffect = isBP ? -(scenario.exerciseMinutes * 0.15) : -(scenario.exerciseMinutes * 1.5);
+  const medicationEffect = isBP ? (scenario.medicationTaken ? -6 : 8) : scenario.medicationTaken ? -15 : 10;
+  const stressEffect = isBP ? (scenario.stressLevel - 1) * 3 : (scenario.stressLevel - 1) * 8;
 
   for (let h = 0; h <= 8; h++) {
     let val = current;
@@ -63,7 +65,7 @@ function buildLocalPrediction(
     if (h === 3) val += medicationEffect + exerciseEffect * 0.4;
     if (h === 4) val += stressEffect * 0.5 + exerciseEffect * 0.3;
     if (h >= 5) val = current + (val - current) * (1 - (h - 4) * 0.15);
-    val = Math.max(50, Math.min(400, Math.round(val)));
+    val = Math.max(isBP ? 70 : 50, Math.min(isBP ? 220 : 400, Math.round(val)));
     pts.push({ hourOffset: h, predictedValue: val, confidence: h < 3 ? 0.4 : 0.25 }); // rough estimate, not a forecast
   }
 
@@ -72,8 +74,9 @@ function buildLocalPrediction(
   const trough = Math.min(...values);
   const peakHour = pts.findIndex((p) => p.predictedValue === peak);
   const troughHour = pts.findIndex((p) => p.predictedValue === trough);
-  const overallRisk: DigitalTwinResult["overallRisk"] =
-    peak > 250 || trough < 60 ? "danger" : peak > 180 || trough < 80 ? "caution" : "safe";
+  const overallRisk: DigitalTwinResult["overallRisk"] = isBP
+    ? peak >= 180 || trough < 90 ? "danger" : peak >= 140 || trough < 100 ? "caution" : "safe"
+    : peak > 250 || trough < 60 ? "danger" : peak > 180 || trough < 80 ? "caution" : "safe";
 
   return {
     success: true,
@@ -91,11 +94,17 @@ function buildLocalPrediction(
       overallRisk === "safe"
         ? "This rough estimate does not show a large swing, but estimates can be wrong — keep measuring as usual."
         : overallRisk === "caution"
-        ? `This estimate suggests your glucose might ${peak > 180 ? "rise above 180" : "dip below 80"} around hour ${peak > 180 ? peakHour : troughHour}. It is not a prediction; confirm with real measurements.`
+        ? isBP
+          ? `This estimate suggests your systolic pressure might ${peak >= 140 ? "rise to 140 or above" : "dip below 100"} around hour ${peak >= 140 ? peakHour : troughHour}. It is not a prediction; confirm with real measurements.`
+          : `This estimate suggests your glucose might ${peak > 180 ? "rise above 180" : "dip below 80"} around hour ${peak > 180 ? peakHour : troughHour}. It is not a prediction; confirm with real measurements.`
         : `This estimate suggests a possible ${peak > 250 ? "large rise" : "large drop"}. It is not a prediction — measure for real and follow your clinician's plan.`,
     actionTips:
       overallRisk === "safe"
         ? ["Continue with your plan.", "Stay hydrated."]
+        : isBP
+        ? peak >= 140
+          ? ["Rest quietly and re-measure after 5 minutes.", "Reduce salt, and take prescribed medication as directed."]
+          : ["Sit or lie down if you feel dizzy.", "Drink water and re-measure; seek care if symptoms continue."]
         : peak > 180
         ? ["Consider reducing carb intake.", "A 15-minute walk after the meal can lower the spike."]
         : ["Have a 15g carb snack ready.", "Monitor closely every 30 minutes."],

@@ -64,6 +64,14 @@ const PERSONAL_QUESTIONS: SetupQuestion[] = [
     key: "caregiverPhone",
     placeholder: "+233 24 000 0000 (optional)",
   },
+  {
+    id: "caregiver_email",
+    question: "Their email (for automatic alerts)",
+    subtitle: "Automatic in-app/email alerts need your caregiver's email. Optional — you can add or invite them later in Circle of Care.",
+    type: "text_input",
+    key: "caregiverEmail",
+    placeholder: "caregiver@example.com (optional)",
+  },
 ];
 
 const COUNTRY_QUESTION: SetupQuestion = {
@@ -93,7 +101,7 @@ const USED_CONDITION_KEYS = new Set(["diagnosisYear", "weight", "bpTarget"]);
 export default function SetupScreen() {
   const colors = useColors();
   const insets = useSafeAreaInsets();
-  const { condition, updateProfile, emergencyCountry, setEmergencyCountry } = useApp();
+  const { condition, updateProfile, emergencyCountry, setEmergencyCountry, profile } = useApp();
   const config = getConditionConfig(condition ?? "type2_diabetes");
 
   const isDiabetes = condition === "type1_diabetes" || condition === "type2_diabetes";
@@ -105,10 +113,16 @@ export default function SetupScreen() {
     ...PERSONAL_QUESTIONS.slice(2),
   ];
   const [currentIndex, setCurrentIndex] = useState(0);
-  const [answers, setAnswers] = useState<Record<string, string | string[]>>({ glucoseUnit: "mmol/L", emergencyCountry });
+  const [answers, setAnswers] = useState<Record<string, string | string[]>>({
+    glucoseUnit: profile.glucoseUnit || "mmol/L", emergencyCountry,
+    name: profile.name || "", age: profile.age ? String(profile.age) : "",
+    caregiverName: profile.caregiverName || "", caregiverPhone: profile.caregiverPhone || "",
+    caregiverEmail: profile.caregiverEmail || "",
+    weight: profile.weight ? String(profile.weight) : "",
+  });
   const [countrySearch, setCountrySearch] = useState("");
   const [error, setError] = useState("");
-  const [textVal, setTextVal] = useState("");
+  const [textVal, setTextVal] = useState(profile.name || "");
   const [numberVal, setNumberVal] = useState("");
   const [selectedYear, setSelectedYear] = useState(YEAR_NOW - 5);
   const [multiSel, setMultiSel] = useState<string[]>([]);
@@ -180,8 +194,17 @@ export default function SetupScreen() {
     setError("");
     const val = overrideVal !== undefined ? overrideVal : collectAnswer();
     if (!val && current.required && current.type !== "single_choice") {
+      setError(current.key === "name" ? "Please enter your name so alerts and reports can identify you." : "Please answer this question to continue.");
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
       return;
+    }
+    if (current.key === "caregiverPhone" && typeof val === "string" && val.trim()) {
+      const digits = val.replace(/\D/g, "");
+      if (digits.length < 7 || digits.length > 15) {
+        setError("That phone number doesn't look complete. Check it, or skip this step.");
+        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
+        return;
+      }
     }
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     const newAnswers = { ...answers, [current.key]: val };
@@ -239,6 +262,7 @@ export default function SetupScreen() {
     if (finalAnswers.weight) u.weight = parseInt(finalAnswers.weight as string);
     if (finalAnswers.caregiverPhone) u.caregiverPhone = finalAnswers.caregiverPhone as string;
     if (finalAnswers.caregiverName) u.caregiverName = finalAnswers.caregiverName as string;
+    if (finalAnswers.caregiverEmail) u.caregiverEmail = (finalAnswers.caregiverEmail as string).trim().toLowerCase();
     if (finalAnswers.doctorPhone) u.doctorPhone = finalAnswers.doctorPhone as string;
     if (finalAnswers.doctorName) u.doctorName = finalAnswers.doctorName as string;
     if (finalAnswers.glucoseUnit) u.glucoseUnit = finalAnswers.glucoseUnit as string;

@@ -325,7 +325,7 @@ export const CONDITIONS: ConditionConfig[] = [
         options: [
           { value: "130_80", label: "Below 130/80", subtitle: "Standard target" },
           { value: "140_90", label: "Below 140/90", subtitle: "Relaxed target" },
-          { value: "doctor_set", label: "My doctor set it", subtitle: "Custom target" },
+          { value: "doctor_set", label: "My doctor set it", subtitle: "Uses 130/80 for now — set your exact target in Settings" },
           { value: "unknown", label: "Not sure yet", subtitle: "We'll use 130/80" },
         ],
         required: true,

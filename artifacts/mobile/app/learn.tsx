@@ -64,7 +64,7 @@ function guideSteps(title: string, description: string, emergencyNumber: string)
   if (t.includes("caregiver") || t.includes("circle") || t.includes("family")) {
     return [
       "Open Circle of Care from Settings and add a caregiver with a correct phone number or email.",
-      "Free accounts can add 1 caregiver and critical-reading alerts to that caregiver are free; HEEDKEA PRO only lifts the limit so you can add more than one. Automatic SMS/email alerts need a cloud account — in local mode HEEDKEA opens a message for you to send yourself.",
+      "Free accounts can add 1 caregiver and critical-reading alerts to that caregiver are free; HEEDKEA PRO only lifts the limit so you can add more than one. Automatic in-app/email alerts need a cloud account — in local mode HEEDKEA opens a message for you to send yourself.",
       "Caregivers can receive critical-reading alerts and summaries you send — they cannot watch your readings live.",
       "Check the contact details are correct; alerts cannot reach a wrong number.",
     ];
@@ -88,7 +88,12 @@ function qualifyDosing(text: string): string {
 export default function LearnScreen() {
   const colors = useColors();
   const insets = useSafeAreaInsets();
-  const { condition, getConditionConfig, emergencyNumber } = useApp();
+  const { condition, getConditionConfig, emergencyNumber, profile } = useApp();
+  // Guide thresholds are written in mg/dL; show mmol/L users their unit.
+  const unitize = (text: string) =>
+    profile.glucoseUnit === "mmol/L"
+      ? text.replace(/(\d+(?:\.\d+)?)\s*mg\/dL/g, (_m, n) => `${(Number(n) / 18).toFixed(1)} mmol/L`)
+      : text;
   const condConfig = getConditionConfig();
   const guide = getTreatmentGuide(condition ?? "type2_diabetes");
   const accent = condConfig.accentColor;
@@ -101,7 +106,7 @@ export default function LearnScreen() {
     try {
       await Share.share({
         title: `${condConfig.label} Management Guide - HEEDKEA`,
-        message: `📚 Helpful ${condConfig.label} Guide & Clinical Best Practices from HEEDKEA:\n\nIncludes meal tips, medication schedules, and lifestyle routines to stay in healthy range.\n\nGet HEEDKEA: https://play.google.com/store/apps/details?id=com.heedkea.app`,
+        message: `I use HEEDKEA to track my ${condConfig.label.toLowerCase()} readings and medications. The app includes a general management guide with meal tips and routines.\n\nGet HEEDKEA: https://play.google.com/store/apps/details?id=com.heedkea.app`,
       });
     } catch (e) {
       console.error(e);
@@ -120,7 +125,7 @@ export default function LearnScreen() {
           <TouchableOpacity onPress={() => router.back()} style={styles.backBtn} accessibilityRole="button" accessibilityLabel="Go back">
             <Ionicons name="chevron-back" size={24} color="#fff" />
           </TouchableOpacity>
-          <TouchableOpacity onPress={handleShareGuide} style={styles.backBtn} accessibilityLabel="Share health guide">
+          <TouchableOpacity onPress={handleShareGuide} style={styles.backBtn} accessibilityRole="button" accessibilityLabel="Share HEEDKEA with someone">
             <Ionicons name="share-social" size={20} color="#fff" />
           </TouchableOpacity>
         </View>
@@ -179,7 +184,7 @@ export default function LearnScreen() {
               {guide.whenToCallEmergency.map((s, i) => (
                 <View key={i} style={styles.bulletRow}>
                   <View style={[styles.bullet, { backgroundColor: "#DC2626" }]} />
-                  <Text style={[styles.bulletText, { color: "#7F1D1D" }]}>{s}</Text>
+                  <Text style={[styles.bulletText, { color: "#7F1D1D" }]}>{unitize(s)}</Text>
                 </View>
               ))}
               <TouchableOpacity

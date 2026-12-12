@@ -274,6 +274,7 @@ export async function upsertProfile(
       condition_answers: profile.conditionAnswers,
       pin_enabled: profile.pinEnabled,
       notifications_enabled: profile.notificationsEnabled,
+      is_pro: profile.subscriptionType !== "free" && (!profile.subscriptionExpiry || profile.subscriptionExpiry > Date.now()),
       updated_at: new Date().toISOString(),
     });
   });

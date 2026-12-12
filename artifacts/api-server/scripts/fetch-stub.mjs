@@ -51,6 +51,12 @@ globalThis.fetch = async (input, init = {}) => {
     return json({ data: (Array.isArray(body) ? body : [body]).map(() => ({ status: "ok", id: "stub-ticket" })) });
   }
   if (url.includes("/rest/v1/caregiver_links") && method === "GET") {
+    // Accepted-link merge/binding: auntie accepted but was never saved as
+    // a contact. Invite existence lookup (caregiver_email=eq.) stays empty.
+    if (url.includes("caregiver_email=eq.")) return json([]);
+    if (url.includes("status=eq.accepted") || url.includes("status=in.")) {
+      return json([{ id: "link-auntie", caregiver_email: "auntie@example.com", caregiver_name: "Auntie", caregiver_user_id: null, status: "accepted" }]);
+    }
     return json([]);
   }
   if (url.includes("/rest/v1/caregiver_links") && method === "POST") {

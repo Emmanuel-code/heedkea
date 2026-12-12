@@ -30,7 +30,7 @@ const GROUPS = [
     options: [
       { id: "type1_diabetes", label: "Type 1 Diabetes", desc: "For autoimmune insulin-dependent diabetes" },
       { id: "type2_diabetes", label: "Type 2 Diabetes", desc: "For insulin-resistant or lifestyle-managed diabetes" },
-      { id: "type2_diabetes", label: "I don't know which type", desc: "We'll set up standard blood glucose logs to start" }
+      { id: "type2_diabetes", label: "I don't know which type", desc: "Starts with standard glucose logs — you can change the type later in Settings" }
     ]
   },
   {
@@ -43,7 +43,7 @@ const GROUPS = [
     options: [
       { id: "hypertension", label: "Hypertension (High BP)", desc: "For managing high blood pressure levels" },
       { id: "hypotension", label: "Hypotension (Low BP)", desc: "For monitoring low blood pressure or orthostatic symptoms" },
-      { id: "hypertension", label: "I don't know yet", desc: "We'll setup standard blood pressure checks to start" }
+      { id: "hypertension", label: "I don't know yet", desc: "Starts with standard BP checks — you can change this later in Settings" }
     ]
   },
   {
@@ -77,17 +77,8 @@ export default function ConditionSelectScreen() {
       setSelectedLabel("General Wellness & Self-Care");
       setExpandedGroup(null);
     } else {
-      const nextExpanded = expandedGroup === groupId ? null : groupId;
-      setExpandedGroup(nextExpanded);
-      if (nextExpanded) {
-        // No silent pre-selection: the user picks the exact option.
-        setSelected(null);
-        setSelectedLabel(null);
-      } else {
-        // If collapsed and the selected option belonged to this group, clear selection
-        setSelected(null);
-        setSelectedLabel(null);
-      }
+      // Expanding/collapsing never clears a selection already made.
+      setExpandedGroup(expandedGroup === groupId ? null : groupId);
     }
   };
 
@@ -102,7 +93,7 @@ export default function ConditionSelectScreen() {
     setConfirming(true);
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
     setCondition(selected);
-    setTimeout(() => router.replace("/setup"), 400);
+    router.replace("/setup");
   };
 
   const selectedConfig = CONDITIONS.find((c) => c.id === selected);
@@ -132,7 +123,7 @@ export default function ConditionSelectScreen() {
 
       <ScrollView
         style={styles.scroll}
-        contentContainerStyle={[styles.scrollContent, { paddingBottom: insets.bottom + 120 }]}
+        contentContainerStyle={[styles.scrollContent, { paddingBottom: insets.bottom + 190 }]}
         showsVerticalScrollIndicator={false}
       >
         {GROUPS.map((group) => {

@@ -4,6 +4,8 @@ import * as LocalAuthentication from "expo-local-authentication";
 import { LinearGradient } from "expo-linear-gradient";
 import React, { useEffect, useRef, useState } from "react";
 import {
+  Alert,
+  Linking,
   StyleSheet,
   Text,
   TouchableOpacity,
@@ -22,7 +24,7 @@ const LOCKOUT_UNTIL_KEY = "pinLockoutUntil";
 export default function LockScreen() {
   const colors = useColors();
   const insets = useSafeAreaInsets();
-  const { unlock, profile, logout, setPin: setContextPin } = useApp();
+  const { unlock, profile, logout, setPin: setContextPin, emergencyNumber } = useApp();
   const [mode, setMode] = useState<"unlock" | "set_new" | "confirm_new">("unlock");
   const [newPin, setNewPin] = useState("");
   const [pin, setPin] = useState("");
@@ -193,8 +195,8 @@ export default function LockScreen() {
 
   return (
     <LinearGradient
-      colors={[colors.gradientStart + "20", colors.background, colors.background]}
-      style={[styles.container, { paddingTop: insets.top + 40, paddingBottom: insets.bottom + 20 }]}
+      colors={[colors.background, colors.background, colors.background]}
+      style={[styles.container, { backgroundColor: colors.background, paddingTop: insets.top + 40, paddingBottom: insets.bottom + 20 }]}
     >
       {/* Header */}
       <View style={styles.header}>
@@ -299,15 +301,32 @@ export default function LockScreen() {
         </TouchableOpacity>
       )}
 
-      {attempts >= 5 && mode === "unlock" && (
+      <TouchableOpacity
+        style={[styles.signOutBtn, { backgroundColor: colors.destructive, borderColor: colors.destructive, minHeight: 52 }]}
+        onPress={() => { void Linking.openURL(`tel:${emergencyNumber}`).catch(() => {}); }}
+        accessibilityLabel={`Call emergency number ${emergencyNumber}`}
+        accessibilityRole="button"
+      >
+        <Ionicons name="call" size={18} color="#fff" />
+        <Text style={[styles.signOutText, { color: "#fff" }]}>Emergency? Call {emergencyNumber}</Text>
+      </TouchableOpacity>
+
+      {mode === "unlock" && profile.pinEnabled && (
         <TouchableOpacity
-          style={[styles.signOutBtn, { backgroundColor: colors.destructive + "15", borderColor: colors.destructive }]}
-          onPress={logout}
-          accessibilityLabel="Sign out and clear all data"
+          style={[styles.signOutBtn, { backgroundColor: colors.destructive + "15", borderColor: colors.destructive, minHeight: 48 }]}
+          onPress={() => Alert.alert(
+            "Forgot your PIN?",
+            "Signing out erases HEEDKEA data from this phone. Cloud-synced data comes back when you sign in again; local-only data that was never backed up will be lost.",
+            [
+              { text: "Cancel", style: "cancel" },
+              { text: "Sign out & clear", style: "destructive", onPress: () => { void logout(); } },
+            ],
+          )}
+          accessibilityLabel="Forgot PIN, sign out and clear data"
           accessibilityRole="button"
         >
           <Ionicons name="log-out" size={16} color={colors.destructive} />
-          <Text style={[styles.signOutText, { color: colors.destructive }]}>Sign out & clear data</Text>
+          <Text style={[styles.signOutText, { color: colors.destructive }]}>Forgot PIN? Sign out & clear data</Text>
         </TouchableOpacity>
       )}
     </LinearGradient>

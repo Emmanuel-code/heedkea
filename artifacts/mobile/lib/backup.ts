@@ -4,7 +4,7 @@
  * to survive a phone change without an account. Import MERGES by id — it
  * never wipes what is already on the device.
  */
-export const BACKUP_VERSION = 1;
+export const BACKUP_VERSION = 2;
 
 export interface HeedkeaBackup {
   app: "heedkea";
@@ -20,13 +20,23 @@ export interface HeedkeaBackup {
   alerts: Array<Record<string, unknown>>;
   /** hydration_YYYY-MM-DD -> glasses */
   hydration: Record<string, number>;
+  labResults: Array<Record<string, unknown>>;
+  journalEntries: Array<Record<string, unknown>>;
+  emergencyCountry: string | null;
 }
 
 const arr = (v: unknown): Array<Record<string, unknown>> =>
   Array.isArray(v) ? v.filter((x): x is Record<string, unknown> => !!x && typeof x === "object") : [];
 
-export function buildBackup(input: Omit<HeedkeaBackup, "app" | "version" | "exportedAt">, now = Date.now()): HeedkeaBackup {
-  return { app: "heedkea", version: BACKUP_VERSION, exportedAt: now, ...input };
+export function buildBackup(
+  input: Omit<HeedkeaBackup, "app" | "version" | "exportedAt" | "labResults" | "journalEntries" | "emergencyCountry"> &
+    Partial<Pick<HeedkeaBackup, "labResults" | "journalEntries" | "emergencyCountry">>,
+  now = Date.now(),
+): HeedkeaBackup {
+  return {
+    app: "heedkea", version: BACKUP_VERSION, exportedAt: now,
+    labResults: [], journalEntries: [], emergencyCountry: null, ...input,
+  };
 }
 
 export function parseBackup(json: string): HeedkeaBackup {
@@ -64,6 +74,9 @@ export function parseBackup(json: string): HeedkeaBackup {
     medications: arr(b.medications),
     alerts: arr(b.alerts),
     hydration,
+    labResults: arr(b.labResults),
+    journalEntries: arr(b.journalEntries),
+    emergencyCountry: typeof b.emergencyCountry === "string" ? b.emergencyCountry : null,
   };
 }
 

@@ -3,24 +3,38 @@ import { StyleSheet, Text, View, Animated, TouchableOpacity } from 'react-native
 import { Ionicons } from '@expo/vector-icons';
 import { useApp } from '@/context/AppContext';
 import { useColors } from '@/hooks/useColors';
+import { router, usePathname } from 'expo-router';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+
+// One banner per alert per app session — old unread alerts live in the
+// Alerts tab (badge), they must not hijack every screen on every launch.
+const shownThisSession = new Set<string>();
 
 export function NotificationBanner() {
   const { alerts, markAlertRead } = useApp();
   const colors = useColors();
+  const pathname = usePathname();
+  const insets = useSafeAreaInsets();
+  // Home already shows the newest unread alert inline; the overlay banner
+  // is only for the Alerts tab so the same alert never appears twice.
+  const onBannerScreen = pathname === '/alerts' || pathname.endsWith('/(tabs)/alerts');
   const [currentAlert, setCurrentAlert] = useState<any>(null);
   const slideAnim = React.useRef(new Animated.Value(-100)).current;
 
   useEffect(() => {
     // Show the most recent unread alert
-    const unread = alerts.find(a => !a.read);
+    if (!onBannerScreen) { if (currentAlert) hide(); return; }
+    const unread = alerts.find(a => !a.read && !shownThisSession.has(a.id) &&
+      Date.now() - (a.timestamp ?? 0) < 24 * 60 * 60 * 1000);
     if (unread && (!currentAlert || unread.id !== currentAlert.id)) {
+      shownThisSession.add(unread.id);
       setCurrentAlert(unread);
       show();
     } else if (!unread && currentAlert) {
       hide();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [alerts]);
+  }, [alerts, onBannerScreen]);
 
   useEffect(() => {
     return () => slideAnim.stopAnimation();
@@ -88,10 +102,16 @@ export function NotificationBanner() {
           transform: [{ translateY: slideAnim }],
           backgroundColor: getBgColor(),
           shadowColor: '#000',
+          top: insets.top + 8,
         }
       ]}
     >
-      <View style={styles.content}>
+      <TouchableOpacity
+        style={styles.content}
+        accessibilityRole="button"
+        accessibilityLabel="Open alerts"
+        onPress={() => { onDismiss(); router.push('/(tabs)/alerts' as any); }}
+      >
         <Ionicons name={getIcon()} size={24} color={textColor} />
         <View style={styles.textContainer}>
           <Text style={[styles.title, { color: textColor }]}>{currentAlert.level.toUpperCase()} ALERT</Text>
@@ -105,7 +125,7 @@ export function NotificationBanner() {
         >
           <Ionicons name="close" size={20} color={textColor} />
         </TouchableOpacity>
-      </View>
+      </TouchableOpacity>
     </Animated.View>
   );
 }

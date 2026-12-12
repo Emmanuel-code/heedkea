@@ -17,11 +17,13 @@ import { useApp } from "@/context/AppContext";
 import { useColors } from "@/hooks/useColors";
 import * as Haptics from "expo-haptics";
 import { runWhatIfSimulation, WhatIfScenario, DigitalTwinResult } from "@/services/digitalTwinService";
+import { formatGlucose } from "@/lib/units";
+import { useWindowDimensions } from "react-native";
 
-const CHART_W = 320;
 const CHART_H = 140;
 
-function PredictionChart({ predictions, condition }: { predictions: DigitalTwinResult["predictions"]; condition: string }) {
+function PredictionChart({ predictions, condition, width }: { predictions: DigitalTwinResult["predictions"]; condition: string; width: number }) {
+  const CHART_W = Math.max(200, width);
   if (!predictions || predictions.length < 2) return null;
   const isGlucose = !condition.includes("hypertension") && !condition.includes("hypotension");
   const values = predictions.map((p) => p.predictedValue);
@@ -142,6 +144,13 @@ export default function DigitalTwinScreen() {
     timeOfDay: "evening",
   });
   const [result, setResult] = useState<DigitalTwinResult | null>(null);
+  const { width: windowWidth } = useWindowDimensions();
+  const chartWidth = windowWidth - 32 - 40 - 44; // screen pad + card pad + y-axis
+  const fmt = (v: number) => (isGlucose ? formatGlucose(v, profile.glucoseUnit || "mg/dL") : `${Math.round(v)} mmHg`);
+  const updateScenario = (fn: (s: WhatIfScenario) => WhatIfScenario) => {
+    setResult(null); // stale result must not sit under changed controls
+    setScenario(fn);
+  };
   const [loading, setLoading] = useState(false);
 
   const handleSimulate = useCallback(async () => {
@@ -174,7 +183,6 @@ export default function DigitalTwinScreen() {
     ? result.overallRisk === "safe" ? "#047857" : result.overallRisk === "caution" ? "#B45309" : "#B91C1C"
     : colors.primary;
 
-  const unit = isGlucose ? (profile.glucoseUnit || "mg/dL") : "mmHg";
 
   return (
     <View style={[styles.container, { backgroundColor: colors.background }]}>
@@ -204,9 +212,7 @@ export default function DigitalTwinScreen() {
         {/* Current baseline */}
         <LinearGradient colors={["#4338CA", "#6D28D9"]} style={styles.baselineCard} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }}>
           <Text style={styles.baselineLabel}>Current {isGlucose ? "Glucose" : "BP"}</Text>
-          <Text style={styles.baselineValue}>
-            {latestReading} {unit}
-          </Text>
+          <Text style={styles.baselineValue}>{fmt(latestReading)}</Text>
           <Text style={styles.baselineNote}>
             {hasReading
               ? "Estimate starts from your latest logged reading"
@@ -225,25 +231,25 @@ export default function DigitalTwinScreen() {
           <Text style={[styles.sectionTitle, { color: colors.foreground }]}>Your Scenario</Text>
 
           <SliderRow
-            label="Carbohydrates"
+            label={isGlucose ? "Carbohydrates" : "Salty / heavy meal"}
             value={scenario.carbsGrams}
             min={0} max={200} step={5} unit="g" color="#B45309"
-            onDecrease={() => setScenario((s) => ({ ...s, carbsGrams: Math.max(0, s.carbsGrams - 10) }))}
-            onIncrease={() => setScenario((s) => ({ ...s, carbsGrams: Math.min(200, s.carbsGrams + 10) }))}
+            onDecrease={() => updateScenario((s) => ({ ...s, carbsGrams: Math.max(0, s.carbsGrams - 10) }))}
+            onIncrease={() => updateScenario((s) => ({ ...s, carbsGrams: Math.min(200, s.carbsGrams + 10) }))}
           />
           <SliderRow
             label="Exercise Planned"
             value={scenario.exerciseMinutes}
             min={0} max={120} step={10} unit="min" color="#047857"
-            onDecrease={() => setScenario((s) => ({ ...s, exerciseMinutes: Math.max(0, s.exerciseMinutes - 10) }))}
-            onIncrease={() => setScenario((s) => ({ ...s, exerciseMinutes: Math.min(120, s.exerciseMinutes + 10) }))}
+            onDecrease={() => updateScenario((s) => ({ ...s, exerciseMinutes: Math.max(0, s.exerciseMinutes - 10) }))}
+            onIncrease={() => updateScenario((s) => ({ ...s, exerciseMinutes: Math.min(120, s.exerciseMinutes + 10) }))}
           />
           <SliderRow
             label="Stress Level"
             value={scenario.stressLevel}
             min={1} max={5} step={1} unit="/5" color="#B91C1C"
-            onDecrease={() => setScenario((s) => ({ ...s, stressLevel: Math.max(1, s.stressLevel - 1) }))}
-            onIncrease={() => setScenario((s) => ({ ...s, stressLevel: Math.min(5, s.stressLevel + 1) }))}
+            onDecrease={() => updateScenario((s) => ({ ...s, stressLevel: Math.max(1, s.stressLevel - 1) }))}
+            onIncrease={() => updateScenario((s) => ({ ...s, stressLevel: Math.min(5, s.stressLevel + 1) }))}
           />
 
           {/* Medication toggle */}
@@ -251,7 +257,7 @@ export default function DigitalTwinScreen() {
             style={[styles.toggleRow, { backgroundColor: scenario.medicationTaken ? "#047857" + "15" : colors.muted, borderColor: scenario.medicationTaken ? "#047857" : colors.border }]}
             onPress={() => {
               Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-              setScenario((s) => ({ ...s, medicationTaken: !s.medicationTaken }));
+              updateScenario((s) => ({ ...s, medicationTaken: !s.medicationTaken }));
             }}
             accessibilityRole="switch"
             accessibilityState={{ checked: scenario.medicationTaken }}
@@ -279,7 +285,7 @@ export default function DigitalTwinScreen() {
                 style={[styles.pill, { backgroundColor: scenario.mealType === m.id ? "#4F46E5" : colors.muted, borderColor: scenario.mealType === m.id ? "#4F46E5" : colors.border }]}
                 onPress={() => {
                   Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-                  setScenario((s) => ({ ...s, mealType: m.id, carbsGrams: m.carbs }));
+                  updateScenario((s) => ({ ...s, mealType: m.id, carbsGrams: m.carbs }));
                 }}
                 accessibilityRole="button"
                 accessibilityState={{ selected: scenario.mealType === m.id }}
@@ -328,16 +334,15 @@ export default function DigitalTwinScreen() {
             {/* Chart */}
             <View style={styles.chartContainer}>
               <View style={styles.chartYAxis}>
-                {[result.predictions[0]?.predictedValue, result.peakValue, result.troughValue]
-                  .filter(Boolean)
-                  .slice(0, 3)
+                {[result.peakValue, Math.round(((result.peakValue ?? 0) + (result.troughValue ?? 0)) / 2), result.troughValue]
+                  .filter((v): v is number => typeof v === "number")
                   .map((v, i) => (
                     <Text key={i} style={[styles.chartAxisLabel, { color: colors.mutedForeground }]}>
-                      {Math.round(v!)}
+                      {isGlucose ? formatGlucose(v, profile.glucoseUnit || "mg/dL").replace(/\s*(mg\/dL|mmol\/L)$/, "") : Math.round(v)}
                     </Text>
                   ))}
               </View>
-              <PredictionChart predictions={result.predictions} condition={condition ?? ""} />
+              <PredictionChart predictions={result.predictions} condition={condition ?? ""} width={chartWidth} />
             </View>
             <View style={styles.chartXAxis}>
               {[0, 2, 4, 6, 8].map((h) => (
@@ -350,14 +355,14 @@ export default function DigitalTwinScreen() {
             {/* Stats */}
             <View style={styles.statRow}>
               <View style={styles.stat}>
-                <Text style={[styles.statVal, { color: "#B91C1C" }]}>{result.peakValue ?? "--"}</Text>
-                <Text style={[styles.statLabel, { color: colors.mutedForeground }]}>Estimated peak {unit}</Text>
+                <Text style={[styles.statVal, { color: "#B91C1C" }]}>{result.peakValue != null ? fmt(result.peakValue) : "--"}</Text>
+                <Text style={[styles.statLabel, { color: colors.mutedForeground }]}>Estimated peak</Text>
                 <Text style={[styles.statSub, { color: colors.mutedForeground }]}>at +{result.peakHour ?? 0}h</Text>
               </View>
               <View style={[styles.statDiv, { backgroundColor: colors.border }]} />
               <View style={styles.stat}>
-                <Text style={[styles.statVal, { color: "#6366F1" }]}>{result.troughValue ?? "--"}</Text>
-                <Text style={[styles.statLabel, { color: colors.mutedForeground }]}>Estimated low {unit}</Text>
+                <Text style={[styles.statVal, { color: "#6366F1" }]}>{result.troughValue != null ? fmt(result.troughValue) : "--"}</Text>
+                <Text style={[styles.statLabel, { color: colors.mutedForeground }]}>Estimated low</Text>
                 <Text style={[styles.statSub, { color: colors.mutedForeground }]}>at +{result.troughHour ?? 0}h</Text>
               </View>
             </View>

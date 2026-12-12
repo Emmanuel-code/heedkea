@@ -7,6 +7,7 @@ import {
   ScrollView,
   Animated,
   Alert,
+  Linking,
   Modal,
   Platform,
 } from "react-native";
@@ -23,7 +24,6 @@ import { analyzeBurnout, BurnoutEntry } from "@/services/burnoutService";
 import { transcribeAudio } from "@/services/aiService";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import * as FileSystem from "expo-file-system";
-import { Linking } from "react-native";
 
 const MAX_RECORDING_SECONDS = 120;
 
@@ -205,11 +205,19 @@ export default function VoiceJournalScreen() {
   };
 
   const handleRecord = async () => {
+    if (!process.env.EXPO_PUBLIC_API_URL) {
+      setStatus("error");
+      setStatusMsg("Voice transcription is not configured in this build yet, so recording is off — nothing was recorded.");
+      return;
+    }
     try {
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
       const { status: perm } = await Audio.requestPermissionsAsync();
       if (perm !== "granted") {
-        Alert.alert("Permission needed", "Please allow microphone access to use voice journaling.");
+        Alert.alert("Permission needed", "Please allow microphone access to use voice journaling.", [
+          { text: "Cancel", style: "cancel" },
+          { text: "Open Settings", onPress: () => { void Linking.openSettings().catch(() => {}); } },
+        ]);
         return;
       }
       await Audio.setAudioModeAsync({ allowsRecordingIOS: true, playsInSilentModeIOS: true });
@@ -346,7 +354,7 @@ export default function VoiceJournalScreen() {
             start={{ x: 0, y: 0 }}
             end={{ x: 1, y: 1 }}
           >
-            <Text style={styles.summaryLabel}>7-Day Wellbeing Score</Text>
+            <Text style={styles.summaryLabel}>Burnout score — lower is better (average of last 7 entries)</Text>
             <Text style={styles.summaryScore}>{weeklyAvg}/10</Text>
             <Text style={styles.summaryNote}>
               {weeklyAvg <= 3 ? "🌟 Thriving — you're doing great" : weeklyAvg <= 6 ? "🌤 Managing — keep up your routines" : weeklyAvg <= 8 ? "⚠️ Struggling — consider talking to someone" : "🆘 In crisis — please reach out for support"}
@@ -366,6 +374,7 @@ export default function VoiceJournalScreen() {
                 style={[styles.micBtn, { backgroundColor: micColor }]}
                 onPress={handleMicPress}
                 disabled={status === "processing"}
+                accessibilityRole="button"
                 accessibilityLabel={status === "recording" ? "Stop recording" : "Start recording"}
               >
                 <Ionicons
@@ -394,11 +403,15 @@ export default function VoiceJournalScreen() {
             </>
           )}
           <Text style={[styles.privacyNote, { color: colors.mutedForeground }]}>
-            Entries are stored on this device. When transcription is configured, your recording is sent to the AI service to transcribe it, then the audio file is deleted from this device.
+            Entries are stored on this device. Your recording is sent to Groq (via HEEDKEA's server) to transcribe it, then the audio file is deleted from this device. The transcript stays on this device.
           </Text>
 
           {status === "done" && (
-            <TouchableOpacity onPress={() => { setStatus("idle"); setStatusMsg("Tap the mic to start your private journal entry"); }}>
+            <TouchableOpacity
+              onPress={() => { setStatus("idle"); setStatusMsg("Tap the mic to start your private journal entry"); }}
+              accessibilityRole="button" accessibilityLabel="Start a new journal entry"
+              style={{ minHeight: 48, justifyContent: "center", alignSelf: "center", paddingHorizontal: 16 }}
+            >
               <Text style={[styles.resetBtn, { color: "#6366F1" }]}>+ New Entry</Text>
             </TouchableOpacity>
           )}
@@ -408,7 +421,7 @@ export default function VoiceJournalScreen() {
         {entries.length > 0 && (
           <View style={{ gap: 12 }}>
             <Text style={[styles.sectionTitle, { color: colors.foreground }]}>Recent Entries</Text>
-            {entries.slice(0, 10).map((e) => (
+            {entries.slice(0, 30).map((e) => (
               <JournalEntryCard key={e.id} entry={e} onDelete={deleteEntry} />
             ))}
           </View>

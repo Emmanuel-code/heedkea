@@ -81,7 +81,12 @@ export async function getCurrentLocationAddress(): Promise<{ coords: Location.Lo
   const withTimeout = <T,>(p: Promise<T>, ms: number): Promise<T | null> =>
     Promise.race([p.catch(() => null), new Promise<null>((r) => setTimeout(() => r(null), ms))]);
   try {
-    const perm = await Location.getForegroundPermissionsAsync().catch(() => null);
+    let perm = await Location.getForegroundPermissionsAsync().catch(() => null);
+    // Ask at the SOS moment only — never background tracking. Deny still
+    // sends the SOS, just without location.
+    if (perm && perm.status !== 'granted' && perm.canAskAgain) {
+      perm = await Location.requestForegroundPermissionsAsync().catch(() => perm);
+    }
     if (!perm || perm.status !== 'granted') {
       return { coords: null, address: 'Location not shared (permission not granted)' };
     }

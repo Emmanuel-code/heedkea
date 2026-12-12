@@ -16,11 +16,14 @@ import { Ionicons } from "@expo/vector-icons";
 import { useColors } from "@/hooks/useColors";
 import * as Haptics from "expo-haptics";
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import { useApp } from "@/context/AppContext";
 import { isPlausibleA1C } from "@/lib/clinical";
 
 export default function LogA1CScreen() {
   const colors = useColors();
   const insets = useSafeAreaInsets();
+  const { addHealthEvent, healthEvents } = useApp();
+  const pastA1c = healthEvents.filter((e) => e.kind === "a1c");
   
   const [value, setValue] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -35,6 +38,9 @@ export default function LogA1CScreen() {
     try {
       const a1cData = { value: numVal, timestamp: Date.now() };
       await AsyncStorage.setItem("latestA1C", JSON.stringify(a1cData));
+      // Dated history record in the synced store — previous values are
+      // kept, and it appears in History + CSV + backup.
+      addHealthEvent({ kind: "a1c", a1cValue: numVal });
     } catch {
       // Failure must never look like success.
       setSubmitting(false);
@@ -83,6 +89,16 @@ export default function LogA1CScreen() {
           <Text style={[styles.infoText, { color: colors.mutedForeground }]}>
             Hemoglobin A1c (HbA1c) is a blood test that shows your average blood sugar levels over the past 2 to 3 months. Normal range is usually below 5.7%.
           </Text>
+          {pastA1c.length > 0 && (
+            <View style={{ gap: 6, marginTop: 8 }}>
+              <Text style={[styles.label, { color: colors.mutedForeground }]}>PAST A1C RESULTS</Text>
+              {pastA1c.slice(0, 10).map((e) => (
+                <Text key={e.id} style={{ fontSize: 15, fontFamily: "Inter_500Medium", color: colors.foreground, textAlign: "center" }}>
+                  {e.a1cValue}% · {new Date(e.timestamp).toLocaleDateString()}
+                </Text>
+              ))}
+            </View>
+          )}
         </View>
       </ScrollView>
 
@@ -108,7 +124,7 @@ const styles = StyleSheet.create({
     flexDirection: "row", alignItems: "center", justifyContent: "space-between",
     paddingHorizontal: 16, paddingBottom: 12,
   },
-  backBtn: { width: 40, height: 40, justifyContent: "center" },
+  backBtn: { width: 48, height: 48, justifyContent: "center" },
   headerTitle: { fontSize: 18, fontFamily: "Inter_700Bold" },
   scroll: { padding: 20, gap: 32 },
   inputSection: { alignItems: "center", marginTop: 20 },

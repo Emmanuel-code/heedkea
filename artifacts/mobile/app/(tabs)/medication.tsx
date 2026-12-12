@@ -16,6 +16,7 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { GradientCard } from "@/components/GradientCard";
 import { useApp } from "@/context/AppContext";
+import { localDateKey } from "@/lib/clinical";
 import { useColors } from "@/hooks/useColors";
 import { checkDrugInteractions, DrugInteractionResult, INTERACTION_DISCLAIMER } from "@/services/drugInteractionService";
 
@@ -41,7 +42,7 @@ export default function MedicationScreen() {
     { label: "Three times daily", times: ["07:00", "13:00", "19:00"] },
   ];
 
-  const today = new Date().toISOString().split("T")[0];
+  const today = localDateKey();
   const adherence = getMedicationAdherence();
 
   const getAdherenceForDate = (dateStr: string) => {
@@ -61,7 +62,7 @@ export default function MedicationScreen() {
   const past7Days = Array.from({ length: 7 }).map((_, i) => {
     const d = new Date();
     d.setDate(d.getDate() - i);
-    const dateStr = d.toISOString().split("T")[0];
+    const dateStr = localDateKey(d);
     const dayName = d.toLocaleDateString([], { weekday: "short" });
     const dayNum = d.getDate();
     const pct = getAdherenceForDate(dateStr);

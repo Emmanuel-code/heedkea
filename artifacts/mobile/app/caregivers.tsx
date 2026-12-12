@@ -22,7 +22,7 @@ import { GradientCard } from "@/components/GradientCard";
 import * as Haptics from "expo-haptics";
 import { canAddCaregiver, distinctCaregiverCount, MAX_AUTOMATIC_ALERT_CONTACTS } from "@/lib/proGates";
 import {
-  CaregiverLink, AlertDelivery, fetchMyCaregiverLinks, fetchPendingInvitesForMe,
+  CaregiverLink, AlertDelivery, fetchMyCaregiverLinks, fetchPendingInvitesForMe, fetchAcceptedLinksForMe,
   respondToInvite, revokeCaregiverLink, inviteCaregiverByEmail, fetchAlertDeliveries,
   linkStatusLabel, deliveryStatusLabel,
 } from "@/lib/caregiverLinks";
@@ -38,6 +38,7 @@ export default function CaregiversScreen() {
   const [newEmail, setNewEmail] = useState("");
   const [links, setLinks] = useState<CaregiverLink[]>([]);
   const [pendingForMe, setPendingForMe] = useState<CaregiverLink[]>([]);
+  const [caringFor, setCaringFor] = useState<CaregiverLink[]>([]);
   const [deliveries, setDeliveries] = useState<AlertDelivery[]>([]);
   const [inviteEmail, setInviteEmail] = useState("");
   const [inviteName, setInviteName] = useState("");
@@ -47,12 +48,13 @@ export default function CaregiversScreen() {
   const refreshLinks = useCallback(async () => {
     if (authMode !== "account" || !cloudUserId) return;
     try {
-      const [mine, forMe, hist] = await Promise.all([
+      const [mine, forMe, hist, caring] = await Promise.all([
         fetchMyCaregiverLinks(cloudUserId),
         fetchPendingInvitesForMe(),
         fetchAlertDeliveries(cloudUserId).catch(() => [] as AlertDelivery[]),
+        fetchAcceptedLinksForMe().catch(() => [] as CaregiverLink[]),
       ]);
-      setLinks(mine); setPendingForMe(forMe); setDeliveries(hist); setLinksError("");
+      setLinks(mine); setPendingForMe(forMe); setDeliveries(hist); setCaringFor(caring); setLinksError("");
     } catch {
       setLinksError("Caregiver invites could not be loaded. Check your connection — if this keeps happening, the database update may not be applied yet.");
     }
@@ -69,7 +71,10 @@ export default function CaregiversScreen() {
       profile.caregiverEmail?.trim().toLowerCase() === email ||
       profile.caregivers.some((c) => c.email?.trim().toLowerCase() === email) ||
       links.some((l) => l.caregiver_email === email);
-    if (!alreadySaved && !canAddCaregiver(isPro, profile)) { showProGate(); return; }
+    const totalCaregivers = distinctCaregiverCount(profile) +
+      links.filter((l) => l.caregiver_email !== profile.caregiverEmail?.trim().toLowerCase() &&
+        !profile.caregivers.some((c) => c.email?.trim().toLowerCase() === l.caregiver_email)).length;
+    if (!alreadySaved && !isPro && totalCaregivers >= 1) { showProGate(); return; }
     setInviteBusy(true);
     const result = await inviteCaregiverByEmail({
       email, name: inviteName, patientName: profile.name || "A HEEDKEA user",
@@ -254,7 +259,7 @@ export default function CaregiversScreen() {
         <View style={styles.introCard}>
           <Text style={[styles.introTitle, { color: colors.foreground }]}>Emergency Notifications</Text>
           <Text style={[styles.introSub, { color: colors.mutedForeground }]}>
-            When you log a critical reading, HEEDKEA can alert these contacts. Alerting is free on every plan — HEEDKEA PRO only lets you add more than one caregiver. Free includes 1 caregiver in total, including a primary caregiver saved in Settings. Automatic alerts go to up to {MAX_AUTOMATIC_ALERT_CONTACTS} contacts per alert (your primary caregiver first, then this list in order), so contacts beyond the first {MAX_AUTOMATIC_ALERT_CONTACTS} will not receive automatic alerts. Delivery depends on their phone, network, and the contact details you save — it is not guaranteed or instant.
+            Critical readings and SOS can alert these contacts in-app and by email. Alerting is free — PRO only lifts the 1-caregiver limit (primary caregiver included). Automatic alerts go to the first {MAX_AUTOMATIC_ALERT_CONTACTS} contacts; delivery is not guaranteed or instant.
           </Text>
           {authMode !== "account" && (
             <View style={{ marginTop: 12, padding: 12, borderRadius: 12, backgroundColor: colors.warning + "22", borderWidth: 1, borderColor: colors.warning }}>
@@ -318,6 +323,35 @@ export default function CaregiversScreen() {
           </View>
         )}
 
+        {authMode === "account" && caringFor.length > 0 && (
+          <View style={{ marginBottom: 16, padding: 16, borderRadius: 16, backgroundColor: colors.card, borderWidth: 1, borderColor: colors.border }}>
+            <Text style={{ fontSize: 16, fontFamily: "Inter_700Bold", color: colors.foreground }}>People you care for</Text>
+            {caringFor.map((link) => (
+              <View key={link.id} style={{ flexDirection: "row", alignItems: "center", gap: 10, marginTop: 12 }}>
+                <Ionicons name="heart" size={20} color={colors.success} />
+                <Text style={{ flex: 1, fontSize: 14, fontFamily: "Inter_600SemiBold", color: colors.foreground }}>
+                  {link.patient_name || "A HEEDKEA user"}
+                </Text>
+                <TouchableOpacity
+                  style={{ minHeight: 48, justifyContent: "center", paddingHorizontal: 8 }}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Stop receiving alerts for ${link.patient_name || "this person"}`}
+                  onPress={() => Alert.alert("Stop receiving their alerts?",
+                    `You will no longer get critical or SOS alerts for ${link.patient_name || "this person"}.`,
+                    [{ text: "Cancel", style: "cancel" },
+                     { text: "Leave", style: "destructive", onPress: async () => {
+                        const r = await revokeCaregiverLink(link.id);
+                        Alert.alert("Caregiver link", r.ok ? "You left. Their alerts will no longer reach you." : r.message);
+                        refreshLinks();
+                     } }])}
+                >
+                  <Text style={{ color: colors.destructive, fontSize: 14, fontFamily: "Inter_600SemiBold" }}>Leave</Text>
+                </TouchableOpacity>
+              </View>
+            ))}
+          </View>
+        )}
+
         {authMode === "account" && (
           <View style={{ marginBottom: 16, padding: 16, borderRadius: 16, backgroundColor: colors.card, borderWidth: 1, borderColor: colors.border }}>
             <Text style={{ fontSize: 16, fontFamily: "Inter_700Bold", color: colors.foreground }}>Invite caregiver by email</Text>
@@ -360,6 +394,18 @@ export default function CaregiversScreen() {
                     {link.caregiver_email} · {linkStatusLabel(link.status)}
                   </Text>
                 </View>
+                {link.status === "pending" && (
+                  <TouchableOpacity
+                    style={{ minHeight: 48, justifyContent: "center", paddingHorizontal: 6 }}
+                    accessibilityRole="button" accessibilityLabel={`Resend invite to ${link.caregiver_email}`}
+                    onPress={async () => {
+                      const r = await inviteCaregiverByEmail({ email: link.caregiver_email, name: link.caregiver_name, patientName: profile.name || "A HEEDKEA user" });
+                      Alert.alert("Caregiver invite", r.message);
+                    }}
+                  >
+                    <Text style={{ color: colors.accent, fontSize: 13, fontFamily: "Inter_600SemiBold" }}>Resend</Text>
+                  </TouchableOpacity>
+                )}
                 <TouchableOpacity onPress={() => handleRevoke(link)} style={styles.iconBtn} accessibilityRole="button" accessibilityLabel={`Remove caregiver link for ${link.caregiver_email}`}>
                   <Ionicons name="trash-outline" size={20} color={colors.destructive} />
                 </TouchableOpacity>
@@ -377,7 +423,7 @@ export default function CaregiversScreen() {
                   {deliveryStatusLabel(d.channel, d.status)} — {d.caregiver_name || d.caregiver_email || "caregiver"}
                 </Text>
                 <Text style={{ fontSize: 12, fontFamily: "Inter_400Regular", color: colors.mutedForeground }}>
-                  {new Date(d.created_at).toLocaleString()} · {d.level}
+                  {new Date(d.created_at).toLocaleString()} · {d.level === "critical" ? "Critical/SOS" : d.level}{d.status !== "sent" && d.detail ? ` · ${d.detail.replace(/_/g, " ")}` : ""}
                 </Text>
               </View>
             ))}
@@ -412,6 +458,7 @@ export default function CaregiversScreen() {
                     <Text style={[styles.cardName, { color: colors.foreground }]}>{item.name}</Text>
                     {item.email ? <Text style={[styles.cardDetail, { color: colors.mutedForeground }]}>{item.email}</Text> : null}
                     {item.phone ? <Text style={[styles.cardDetail, { color: colors.mutedForeground }]}>{item.phone}</Text> : null}
+                    {!item.email ? <Text style={[styles.cardDetail, { color: colors.destructive }]}>No email — automatic alerts cannot reach them. Add an email or invite them above.</Text> : null}
                   </View>
                   <TouchableOpacity onPress={() => handleRemove(item.id)} accessibilityRole="button" accessibilityLabel={`Remove ${item.name} from your care circle`} style={styles.iconBtn}>
                     <Ionicons name="trash-outline" size={20} color={colors.destructive} />
@@ -502,7 +549,7 @@ export default function CaregiversScreen() {
             </View>
 
             <View style={styles.inputGroup}>
-              <Text style={[styles.inputLabel, { color: colors.mutedForeground }]}>EMAIL ADDRESS (REPORTS)</Text>
+              <Text style={[styles.inputLabel, { color: colors.mutedForeground }]}>EMAIL ADDRESS (AUTOMATIC ALERTS + REPORTS)</Text>
               <TextInput
                 style={[styles.input, { backgroundColor: colors.muted, color: colors.foreground, borderColor: colors.border }]}
                 placeholder="ama@example.com"
@@ -516,7 +563,7 @@ export default function CaregiversScreen() {
             </View>
 
             <View style={styles.inputGroup}>
-              <Text style={[styles.inputLabel, { color: colors.mutedForeground }]}>PHONE NUMBER (ALERTS)</Text>
+              <Text style={[styles.inputLabel, { color: colors.mutedForeground }]}>PHONE NUMBER (SOS MESSAGE / SMS IF ENABLED)</Text>
               <TextInput
                 style={[styles.input, { backgroundColor: colors.muted, color: colors.foreground, borderColor: colors.border }]}
                 placeholder="+233 24 000 0000"
@@ -578,7 +625,7 @@ const styles = StyleSheet.create({
   cardDetail: { fontSize: 13, fontFamily: "Inter_400Regular", marginTop: 2 },
   emptyState: { alignItems: "center", marginTop: 60, gap: 16 },
   emptyText: { fontSize: 15, fontFamily: "Inter_400Regular" },
-  emptyAddBtn: { paddingHorizontal: 24, paddingVertical: 14, borderRadius: 12 },
+  emptyAddBtn: { paddingHorizontal: 24, paddingVertical: 14, borderRadius: 12, minHeight: 52, justifyContent: "center" },
   emptyAddBtnText: { color: "#fff", fontSize: 15, fontFamily: "Inter_600SemiBold" },
   modalOverlay: { flex: 1, justifyContent: "center" },
   modalScroll: { flexGrow: 1, justifyContent: "center", padding: 20 },

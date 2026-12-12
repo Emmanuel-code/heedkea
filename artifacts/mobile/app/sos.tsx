@@ -32,7 +32,7 @@ type SOSPhase = "ready" | "confirming" | "locating" | "broadcasting" | "speaking
 export default function SOSScreen() {
   const colors = useColors();
   const insets = useSafeAreaInsets();
-  const { profile, condition, getLatestGlucose, getLatestBP, automaticAlertsWarning, emergencyNumber } = useApp();
+  const { profile, condition, getLatestGlucose, getLatestBP, automaticAlertsWarning, emergencyNumber, broadcastEmergency, authMode, cloudUserId } = useApp();
 
   const [phase, setPhase] = useState<SOSPhase>("ready");
   const [locationAddress, setLocationAddress] = useState<string | null>(null);
@@ -73,7 +73,15 @@ export default function SOSScreen() {
     (profile.caregivers ?? []).forEach((cg) => push(cg.name, cg.phone, cg.email));
     return list;
   })();
-  const hasCaregivers = contacts.length > 0;
+  const [linkedCount, setLinkedCount] = useState(0);
+  useEffect(() => {
+    if (authMode !== "account" || !cloudUserId) return;
+    import("@/lib/caregiverLinks")
+      .then((m) => m.fetchMyCaregiverLinks(cloudUserId))
+      .then((links) => setLinkedCount(links.filter((l) => l.status === "accepted").length))
+      .catch(() => {});
+  }, [authMode, cloudUserId]);
+  const hasCaregivers = contacts.length > 0 || linkedCount > 0;
 
   // Pulsing animation (stopped on phase change/unmount — no stacked loops)
   useEffect(() => {
@@ -130,14 +138,10 @@ export default function SOSScreen() {
 
       setPhase("broadcasting");
       const message = `SOS pressed by patient. ${condition ? `Patient condition: ${condition.replace(/_/g, " ")}.` : ""} Immediate attention required.`;
-      const broadcastResult = await broadcastEmergencyAlert(
-        profile.name || "Patient",
-        contacts,
-        message,
-        readingValue,
-        address,
-        { force: true, eventKey: `sos:${Date.now()}`, emergencyNumber } // manual SOS after confirm countdown always attempts
-      );
+      // Context broadcast merges accepted in-app caregiver links too.
+      const broadcastResult = await broadcastEmergency(message, readingValue, {
+        force: true, eventKey: `sos:${Date.now()}`, locationAddress: address,
+      });
       setResult(broadcastResult);
 
       setPhase("speaking");
@@ -225,7 +229,7 @@ export default function SOSScreen() {
                 <LinearGradient colors={["#B91C1C", "#DC2626"]} style={styles.sosBtnInner} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }}>
                   <Ionicons name="alert-circle" size={48} color="#fff" />
                   <Text style={styles.sosBtnText}>SOS</Text>
-                  <Text style={styles.sosBtnSub}>{hasCaregivers ? "Tap, then confirm" : "No contacts set — tap for options"}</Text>
+                  <Text style={styles.sosBtnSub}>{hasCaregivers ? "Tap, then confirm" : "Tap for options"}</Text>
                 </LinearGradient>
               </TouchableOpacity>
             </>
@@ -234,7 +238,13 @@ export default function SOSScreen() {
               {phase === "locating" && <Ionicons name="location" size={48} color="#B45309" />}
               {phase === "broadcasting" && <Ionicons name="radio" size={48} color="#B91C1C" />}
               {phase === "speaking" && <Ionicons name="volume-high" size={48} color="#6366F1" />}
-              {phase === "complete" && <Ionicons name="checkmark-circle" size={48} color="#047857" />}
+              {phase === "complete" && (
+                <Ionicons
+                  name={result?.status === "server_dispatched" ? "checkmark-circle" : "warning"}
+                  size={48}
+                  color={result?.status === "server_dispatched" ? "#047857" : "#B45309"}
+                />
+              )}
               <Text style={styles.phaseText}>
                 {phase === "confirming" && `Sending SOS in ${countdown}s — tap Cancel if this was a mistake`}
                 {phase === "locating" && "Getting your location..."}
@@ -272,7 +282,7 @@ export default function SOSScreen() {
           </View>
           <View style={styles.medRow}>
             <Text style={styles.medKey}>Condition</Text>
-            <Text style={styles.medVal}>{condition?.replace("_", " ") ?? "Not set"}</Text>
+            <Text style={styles.medVal}>{condition ? condition.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()) : "Not set"}</Text>
           </View>
           <View style={styles.medRow}>
             <Text style={styles.medKey}>Last Reading</Text>
@@ -316,7 +326,7 @@ export default function SOSScreen() {
         {(phase === "speaking" || phase === "complete") && (
           <TouchableOpacity
             style={[styles.ttsBtn, { backgroundColor: isSpeaking ? "#6366F1" + "20" : "#6366F1", borderColor: "#6366F1" }]}
-            onPress={isSpeaking ? stopSpeaking : handleRepeatScript}
+            onPress={isSpeaking ? () => { stopSpeaking(); setIsSpeaking(false); } : handleRepeatScript}
             accessibilityLabel={isSpeaking ? "Stop emergency script" : "Repeat emergency script"}
             accessibilityRole="button"
           >
@@ -357,7 +367,7 @@ const styles = StyleSheet.create({
   container: { flex: 1 },
   content: { paddingHorizontal: 20, gap: 20 },
   header: { flexDirection: "row", alignItems: "center", gap: 14 },
-  backBtn: { width: 40, height: 40, borderRadius: 20, backgroundColor: "rgba(255,255,255,0.1)", alignItems: "center", justifyContent: "center" },
+  backBtn: { width: 48, height: 48, borderRadius: 24, backgroundColor: "rgba(255,255,255,0.1)", alignItems: "center", justifyContent: "center" },
   headerTitle: { color: "#fff", fontSize: 20, fontFamily: "Inter_700Bold" },
   disclaimerBanner: { flexDirection: "row", alignItems: "flex-start", gap: 10, padding: 12, borderRadius: 12, backgroundColor: "rgba(245, 158, 11, 0.12)", borderWidth: 1, borderColor: "rgba(245, 158, 11, 0.3)" },
   disclaimerText: { flex: 1, color: "#E2E8F0", fontSize: 12, fontFamily: "Inter_400Regular", lineHeight: 17 },
@@ -369,7 +379,7 @@ const styles = StyleSheet.create({
   sosBtn: { width: 150, height: 150, borderRadius: 75, overflow: "hidden", elevation: 12, shadowColor: "#B91C1C", shadowOpacity: 0.5, shadowRadius: 20 },
   sosBtnInner: { flex: 1, alignItems: "center", justifyContent: "center", gap: 4 },
   sosBtnText: { color: "#fff", fontSize: 28, fontFamily: "Inter_800ExtraBold" },
-  sosBtnSub: { color: "rgba(255,255,255,0.7)", fontSize: 12, fontFamily: "Inter_500Medium" },
+  sosBtnSub: { color: "rgba(255,255,255,0.85)", fontSize: 12, fontFamily: "Inter_500Medium", textAlign: "center", paddingHorizontal: 16 },
   statusCircle: { alignItems: "center", gap: 12, padding: 24 },
   phaseText: { color: "#fff", fontSize: 18, fontFamily: "Inter_600SemiBold", textAlign: "center" },
   medCard: { borderRadius: 16, padding: 16, borderWidth: 1, gap: 10 },

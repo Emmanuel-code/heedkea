@@ -115,6 +115,7 @@ export default function SettingsScreen() {
   const [editingCaregiver, setEditingCaregiver] = useState(false);
   const [tempCaregiverName, setTempCaregiverName] = useState(profile.caregiverName || "");
   const [tempCaregiverPhone, setTempCaregiverPhone] = useState(profile.caregiverPhone || "");
+  const [tempCaregiverEmail, setTempCaregiverEmail] = useState(profile.caregiverEmail || "");
   const [editingMetrics, setEditingMetrics] = useState(false);
   const [tempAge, setTempAge] = useState(String(profile.age));
   const [tempWeight, setTempWeight] = useState(String(profile.weight));
@@ -483,6 +484,7 @@ export default function SettingsScreen() {
             Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
             setTempCaregiverName(profile.caregiverName || "");
             setTempCaregiverPhone(profile.caregiverPhone || "");
+            setTempCaregiverEmail(profile.caregiverEmail || "");
             setEditingCaregiver(true);
           },
         },
@@ -495,6 +497,20 @@ export default function SettingsScreen() {
             Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
             setTempCaregiverName(profile.caregiverName || "");
             setTempCaregiverPhone(profile.caregiverPhone || "");
+            setTempCaregiverEmail(profile.caregiverEmail || "");
+            setEditingCaregiver(true);
+          },
+        },
+        {
+          label: "Caregiver Email (alerts)",
+          value: profile.caregiverEmail || "Not set — add for automatic alerts",
+          icon: "mail",
+          iconColor: colors.success,
+          onPress: () => {
+            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+            setTempCaregiverName(profile.caregiverName || "");
+            setTempCaregiverPhone(profile.caregiverPhone || "");
+            setTempCaregiverEmail(profile.caregiverEmail || "");
             setEditingCaregiver(true);
           },
         },
@@ -728,10 +744,10 @@ export default function SettingsScreen() {
             onPress: () => {
               Alert.alert(
                 "Enable Cloud Sync",
-                "Sign out and create an account to enable cloud sync. Your local data will be preserved.",
+                "Create an account to enable cloud sync. Everything on this phone is kept and uploads to your new account.",
                 [
                   { text: "Cancel", style: "cancel" },
-                  { text: "Set Up Account", onPress: logout },
+                  { text: "Set Up Account", onPress: () => { void logout({ keepLocalData: true }); } },
                 ]
               );
             },
@@ -981,7 +997,7 @@ export default function SettingsScreen() {
               No account = data only on this phone
             </Text>
             <Text style={{ fontSize: 13, fontFamily: "Inter_400Regular", color: colors.foreground, lineHeight: 19, marginTop: 4 }}>
-              Export a backup or create an account before changing phones, or your readings, medications, and caregivers will not move with you. Automatic caregiver SMS/email alerts also need a cloud account — in local mode HEEDKEA opens a message for you to send yourself.
+              Export a backup or create an account before changing phones, or your readings, medications, and caregivers will not move with you. Automatic caregiver in-app/email alerts also need a cloud account — in local mode HEEDKEA opens a message for you to send yourself.
             </Text>
           </View>
         )}
@@ -1086,6 +1102,24 @@ export default function SettingsScreen() {
                 placeholderTextColor={colors.mutedForeground}
               />
             </View>
+            <View style={{ marginBottom: 12 }}>
+              <Text style={[styles.rowValue, { color: colors.mutedForeground, marginBottom: 4, textAlign: "left" }]}>Caregiver Email (automatic alerts)</Text>
+              <TextInput
+                style={[styles.editInput, { backgroundColor: colors.muted, borderColor: colors.border, color: colors.foreground }]}
+                value={tempCaregiverEmail}
+                onChangeText={setTempCaregiverEmail}
+                keyboardType="email-address"
+                autoCapitalize="none"
+                autoCorrect={false}
+                placeholder="caregiver@example.com"
+                placeholderTextColor={colors.mutedForeground}
+              />
+              {!tempCaregiverEmail.trim() && (
+                <Text style={{ color: colors.destructive, fontSize: 12, marginTop: 6 }}>
+                  Without an email, automatic in-app/email alerts cannot reach this caregiver — only a message you send yourself.
+                </Text>
+              )}
+            </View>
             <View style={{ flexDirection: "row", gap: 10 }}>
               <TouchableOpacity
                 style={[styles.editSave, { backgroundColor: colors.muted, flex: 1 }]}
@@ -1096,7 +1130,12 @@ export default function SettingsScreen() {
               <TouchableOpacity
                 style={[styles.editSave, { backgroundColor: colors.primary, flex: 1 }]}
                 onPress={() => {
-                  updateProfile({ caregiverName: tempCaregiverName.trim(), caregiverPhone: tempCaregiverPhone.trim() });
+                  const email = tempCaregiverEmail.trim().toLowerCase();
+                  if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+                    Alert.alert("Check the email", "That caregiver email does not look valid. Fix it, or leave it empty.");
+                    return;
+                  }
+                  updateProfile({ caregiverName: tempCaregiverName.trim(), caregiverPhone: tempCaregiverPhone.trim(), caregiverEmail: email });
                   setEditingCaregiver(false);
                   Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
                 }}
@@ -1231,10 +1270,10 @@ export default function SettingsScreen() {
           onPress={() => {
             Alert.alert(
               "Sign out?",
-              "Signing out does not delete anything: your readings, profile, and PIN stay on this device. Use Delete options above to erase data.",
+              "Signing out erases HEEDKEA data from this phone (readings, profile, PIN) so the next person cannot see it. Anything synced to your cloud account stays in the cloud and comes back when you sign in again. Local-only data that was never synced or backed up will be lost.",
               [
                 { text: "Cancel", style: "cancel" },
-                { text: "Sign Out", style: "destructive", onPress: logout },
+                { text: "Sign Out", style: "destructive", onPress: () => { void logout(); } },
               ]
             );
           }}
@@ -1368,11 +1407,11 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     borderBottomWidth: 1,
   },
-  rowLeft: { flexDirection: "row", alignItems: "center", gap: 12, flex: 1 },
+  rowLeft: { flexDirection: "row", alignItems: "center", gap: 12, flex: 1, flexShrink: 1, minWidth: 0 },
   rowIcon: { width: 32, height: 32, borderRadius: 8, alignItems: "center", justifyContent: "center" },
-  rowLabel: { fontSize: 15, fontFamily: "Inter_400Regular", flex: 1 },
-  rowRight: { flexDirection: "row", alignItems: "center", gap: 8 },
-  rowValue: { fontSize: 14, fontFamily: "Inter_400Regular" },
+  rowLabel: { fontSize: 15, fontFamily: "Inter_400Regular", flex: 1, flexShrink: 1 },
+  rowRight: { flexDirection: "row", alignItems: "center", gap: 8, flexShrink: 1, maxWidth: "55%" },
+  rowValue: { fontSize: 14, fontFamily: "Inter_400Regular", flexShrink: 1, textAlign: "right" },
   editLabel: { fontSize: 13, fontFamily: "Inter_500Medium", marginBottom: 8 },
   editRow: { flexDirection: "row", gap: 10 },
   editInput: {
@@ -1384,7 +1423,7 @@ const styles = StyleSheet.create({
     fontSize: 15,
     fontFamily: "Inter_400Regular",
   },
-  editSave: { width: 44, height: 44, borderRadius: 12, alignItems: "center", justifyContent: "center" },
+  editSave: { width: 48, height: 48, borderRadius: 12, alignItems: "center", justifyContent: "center" },
   logoutBtn: {
     flexDirection: "row",
     alignItems: "center",
@@ -1412,7 +1451,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16, paddingVertical: 14, borderRadius: 12, borderWidth: 1.5,
   },
   modalContainer: {
-    flex: 1, alignItems: "center", paddingHorizontal: 24, paddingTop: 24, gap: 24,
+    flex: 1, alignItems: "stretch", paddingHorizontal: 24, paddingTop: 24, gap: 24,
   },
   modalHeader: {
     flexDirection: "row", alignItems: "center", justifyContent: "space-between", width: "100%",

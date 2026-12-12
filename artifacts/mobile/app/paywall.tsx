@@ -7,6 +7,8 @@ import {
   ActivityIndicator,
   ScrollView,
   Alert,
+  Linking,
+  Platform,
 } from "react-native";
 import { useRouter } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -29,6 +31,11 @@ export default function PaywallScreen() {
   const [loading, setLoading] = useState(true);
   const [purchasing, setPurchasing] = useState(false);
   const [unavailable, setUnavailable] = useState<string | null>(null);
+  const [selected, setSelected] = useState<"annual" | "monthly">("annual");
+  const annualProduct = offerings?.annual?.product;
+  const perMonth = annualProduct && typeof annualProduct.price === "number" && annualProduct.currencyCode
+    ? `${annualProduct.currencyCode} ${(annualProduct.price / 12).toFixed(2)}/month, billed yearly. Cancel anytime.`
+    : "Billed yearly. Cancel anytime.";
 
   const loadOfferings = async () => {
     setLoading(true);
@@ -108,7 +115,18 @@ export default function PaywallScreen() {
         <View style={styles.content}>
           <Ionicons name="checkmark-circle" size={80} color="#047857" />
           <Text style={styles.title}>You are a PRO User!</Text>
-          <Text style={styles.subtitle}>Thank you for supporting HEEDKEA. On a new phone, sign in with the same Google Play (or Apple ID) account and tap Restore Purchases in Settings to bring PRO with you.</Text>
+          <Text style={styles.subtitle}>Thank you for supporting HEEDKEA. On a new phone, sign in with the same Google Play (or Apple ID) account and tap Restore Purchases to bring PRO with you.</Text>
+          <TouchableOpacity onPress={handleRestore} disabled={purchasing} style={styles.restoreBtn} accessibilityRole="button" accessibilityLabel="Restore previous purchases">
+            <Text style={styles.restoreText}>Restore Purchases</Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            onPress={() => { void Linking.openURL(Platform.OS === "ios"
+              ? "https://apps.apple.com/account/subscriptions"
+              : "https://play.google.com/store/account/subscriptions").catch(() => {}); }}
+            style={styles.restoreBtn} accessibilityRole="link" accessibilityLabel="Manage or cancel subscription in the store"
+          >
+            <Text style={styles.restoreText}>Manage / cancel in {Platform.OS === "ios" ? "App Store" : "Google Play"}</Text>
+          </TouchableOpacity>
         </View>
       </View>
     );
@@ -159,30 +177,49 @@ export default function PaywallScreen() {
         ) : (
           <View style={styles.plans}>
             <TouchableOpacity
-              style={[styles.planCard, styles.planCardPrimary]}
-              onPress={() => offerings?.annual ? handlePurchase(offerings.annual) : Alert.alert("Plans unavailable", unavailable ?? "Subscription plans could not be loaded. Check your connection and try again.")}
+              style={[styles.planCard, styles.planCardPrimary, selected === "annual" && { borderColor: "#FBBF24", borderWidth: 2 }]}
+              onPress={() => setSelected("annual")}
               disabled={purchasing}
-              accessibilityRole="button"
-              accessibilityLabel={`Subscribe annually, ${offerings?.annual?.product?.priceString || PRO_PRICE_ANNUAL} per year`}
+              accessibilityRole="radio"
+              accessibilityState={{ selected: selected === "annual" }}
+              accessibilityLabel={`Select annual plan, ${offerings?.annual?.product?.priceString || PRO_PRICE_ANNUAL} per year`}
             >
               <View style={styles.popularBadge}>
                 <Text style={styles.popularText}>MOST POPULAR</Text>
               </View>
               <Text style={styles.planTitle}>Annual Plan</Text>
               <Text style={styles.planPrice}>{offerings?.annual?.product?.priceString || PRO_PRICE_ANNUAL} / year</Text>
-              <Text style={styles.planTrial}>{PRO_PRICE_ANNUAL_PER_MONTH}/month, billed yearly. Cancel anytime.</Text>
+              <Text style={styles.planTrial}>{perMonth}</Text>
             </TouchableOpacity>
 
             <TouchableOpacity
-              style={styles.planCard}
-              onPress={() => offerings?.monthly ? handlePurchase(offerings.monthly) : Alert.alert("Plans unavailable", unavailable ?? "Subscription plans could not be loaded. Check your connection and try again.")}
+              style={[styles.planCard, selected === "monthly" && { borderColor: "#FBBF24", borderWidth: 2 }]}
+              onPress={() => setSelected("monthly")}
               disabled={purchasing}
-              accessibilityRole="button"
-              accessibilityLabel={`Subscribe monthly, ${offerings?.monthly?.product?.priceString || PRO_PRICE_MONTHLY} per month`}
+              accessibilityRole="radio"
+              accessibilityState={{ selected: selected === "monthly" }}
+              accessibilityLabel={`Select monthly plan, ${offerings?.monthly?.product?.priceString || PRO_PRICE_MONTHLY} per month`}
             >
               <Text style={styles.planTitle}>Monthly Plan</Text>
               <Text style={styles.planPrice}>{offerings?.monthly?.product?.priceString || PRO_PRICE_MONTHLY} / month</Text>
               <Text style={styles.cancelAnytime}>Cancel anytime</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={[styles.retryBtn, { alignSelf: "stretch", alignItems: "center", marginTop: 4 }]}
+              disabled={purchasing}
+              accessibilityRole="button"
+              accessibilityLabel={`Subscribe to the ${selected} plan`}
+              onPress={() => {
+                const pack = selected === "annual" ? offerings?.annual : offerings?.monthly;
+                if (pack) handlePurchase(pack);
+                else Alert.alert("Plans unavailable", unavailable ?? "Subscription plans could not be loaded. Check your connection and try again.");
+              }}
+            >
+              <Text style={styles.retryBtnText}>
+                Subscribe — {selected === "annual"
+                  ? `${offerings?.annual?.product?.priceString || PRO_PRICE_ANNUAL}/year`
+                  : `${offerings?.monthly?.product?.priceString || PRO_PRICE_MONTHLY}/month`}
+              </Text>
             </TouchableOpacity>
           </View>
         )}

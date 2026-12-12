@@ -57,6 +57,21 @@ export async function fetchMyCaregiverLinks(patientId: string): Promise<Caregive
   return (data ?? []) as CaregiverLink[];
 }
 
+/** Accepted links where I am the caregiver (people I care for). */
+export async function fetchAcceptedLinksForMe(): Promise<CaregiverLink[]> {
+  const { data: sessionData } = await supabase.auth.getSession();
+  const myId = sessionData.session?.user?.id;
+  if (!myId) return [];
+  const { data, error } = await supabase
+    .from("caregiver_links")
+    .select(LINK_COLUMNS)
+    .eq("caregiver_user_id", myId)
+    .eq("status", "accepted")
+    .order("created_at", { ascending: true });
+  if (error) throw new Error(error.message);
+  return (data ?? []) as CaregiverLink[];
+}
+
 /** Pending invites addressed to the signed-in user's email. */
 export async function fetchPendingInvitesForMe(): Promise<CaregiverLink[]> {
   const { data, error } = await supabase
@@ -78,7 +93,7 @@ export async function respondToInvite(
   const { data: sessionData } = await supabase.auth.getSession();
   const userId = sessionData.session?.user?.id;
   if (!userId) return { ok: false, message: "Sign in with the invited email first." };
-  const { error } = await supabase
+  const { data: updated, error } = await supabase
     .from("caregiver_links")
     .update({
       status: accept ? "accepted" : "declined",
@@ -86,7 +101,11 @@ export async function respondToInvite(
       responded_at: new Date().toISOString(),
     })
     .eq("id", linkId)
-    .eq("status", "pending");
+    .eq("status", "pending")
+    .select("id");
+  if (!error && (!updated || updated.length === 0)) {
+    return { ok: false, message: "This invite is no longer open — it may have been removed. Ask them to invite you again." };
+  }
   if (error) {
     return { ok: false, message: "Could not save your answer. Check your connection and try again." };
   }
@@ -99,11 +118,12 @@ export async function respondToInvite(
 }
 
 export async function revokeCaregiverLink(linkId: string): Promise<{ ok: boolean; message: string }> {
-  const { error } = await supabase
+  const { data: updated, error } = await supabase
     .from("caregiver_links")
     .update({ status: "revoked", responded_at: new Date().toISOString() })
-    .eq("id", linkId);
-  if (error) return { ok: false, message: "Could not remove that caregiver link. Try again." };
+    .eq("id", linkId)
+    .select("id");
+  if (error || !updated || updated.length === 0) return { ok: false, message: "Could not remove that caregiver link. Try again." };
   return { ok: true, message: "Caregiver link removed. They will no longer get in-app alerts." };
 }
 

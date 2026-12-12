@@ -251,7 +251,7 @@ export default function LogGlucoseScreen() {
         }}
       >
         <View style={{ flex: 1, backgroundColor: "rgba(0,0,0,0.5)", justifyContent: "flex-end" }}>
-          <View style={{ backgroundColor: colors.background, borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: 24, maxHeight: "90%", gap: 20 }}>
+          <ScrollView style={{ backgroundColor: colors.background, borderTopLeftRadius: 24, borderTopRightRadius: 24, maxHeight: "92%" }} contentContainerStyle={{ padding: 24, gap: 20 }}>
             
             {!showSafetyCheck ? (
               <>
@@ -287,6 +287,7 @@ export default function LogGlucoseScreen() {
                   </Text>
                 </View>
 
+                {criticalType !== "low" && (
                 <View style={{ gap: 10 }}>
                   <Text style={{ fontSize: 14, fontFamily: "Inter_700Bold", color: colors.mutedForeground }}>
                     MEDICATION CHECKLIST
@@ -297,9 +298,7 @@ export default function LogGlucoseScreen() {
                     </Text>
                   ) : (
                     <ScrollView style={{ maxHeight: 150 }} contentContainerStyle={{ gap: 8 }}>
-                      {medications
-                        .filter((med) => !(criticalType === "low" && med.type === "insulin"))
-                        .map((med) => {
+                      {medications.map((med) => {
                         const todayDate = localDateKey();
                         const takenArray = med.taken[todayDate] ?? [];
                         const isTaken = takenArray[0] === true;
@@ -323,6 +322,7 @@ export default function LogGlucoseScreen() {
                     </ScrollView>
                   )}
                 </View>
+                )}
 
                 <View style={{ flexDirection: "row", gap: 12, marginTop: 10 }}>
                   <TouchableOpacity
@@ -331,7 +331,7 @@ export default function LogGlucoseScreen() {
                       const result = await broadcastEmergency(
                         `Glucose level critical at ${value} ${displayUnit}! Need immediate assistance.`,
                         `${value} ${displayUnit}`,
-                        { eventKey }
+                        { force: true, eventKey: `sos-manual:${Date.now()}` }
                       );
                       setEmergencyStatus(result.message);
                       Alert.alert("Emergency alert status", result.message);
@@ -350,7 +350,7 @@ export default function LogGlucoseScreen() {
                       if (profile.doctorPhone) {
                         Linking.openURL(`tel:${profile.doctorPhone}`);
                       } else {
-                        Alert.alert("Error", "No doctor phone number set. Please configure in settings.");
+                        Alert.alert("No doctor number saved", "Add your doctor's phone in Settings so this button can call them.", [{ text: "Cancel", style: "cancel" }, { text: "Open Settings", onPress: () => { setShowCriticalModal(false); router.push("/(tabs)/settings" as any); } }]);
                       }
                     }}
                     style={{ flex: 1, height: 48, borderRadius: 12, borderWidth: 1.5, borderColor: colors.primary, alignItems: "center", justifyContent: "center", flexDirection: "row", gap: 6 }}
@@ -468,7 +468,7 @@ export default function LogGlucoseScreen() {
                               const result = await broadcastEmergency(
                                 `EMERGENCY: User flagged high-risk symptoms during critical ${criticalType} glucose check-in (${value} ${displayUnit}).`,
                                 `${value} ${displayUnit}`,
-                                { eventKey }
+                                { force: true, eventKey: `sos-safety:${Date.now()}` }
                               );
                               Alert.alert("Emergency alert status", result.message, [
                                 { text: "OK", onPress: () => { setShowCriticalModal(false); router.back(); } },
@@ -503,7 +503,7 @@ export default function LogGlucoseScreen() {
               </>
             )}
 
-          </View>
+          </ScrollView>
         </View>
       </Modal>
     </KeyboardAvoidingView>

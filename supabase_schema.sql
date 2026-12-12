@@ -36,6 +36,7 @@ create table if not exists public.user_profiles (
   notifications_enabled boolean default true,
   auth_mode text default 'local',
   sync_enabled boolean default true,
+  is_pro boolean default false, -- client-synced; no server entitlement check yet
   created_at timestamptz default now(),
   updated_at timestamptz default now()
 );
@@ -317,6 +318,8 @@ create index if not exists health_events_user_timestamp on public.health_events(
 -- HEEDKEA with that same email, sees the pending invite (RLS matches the
 -- JWT email), and accepts/declines in the app. Accepted links receive
 -- Expo push alerts; email (Resend) is the fallback for everyone else.
+alter table public.user_profiles add column if not exists is_pro boolean default false;
+
 create table if not exists public.caregiver_links (
   id uuid primary key default uuid_generate_v4(),
   patient_id uuid not null references auth.users(id) on delete cascade,
@@ -363,6 +366,12 @@ create policy "Caregiver responds to invite"
     caregiver_user_id = auth.uid()
     and status in ('accepted', 'declined')
   );
+
+drop policy if exists "Caregiver leaves accepted link" on public.caregiver_links;
+create policy "Caregiver leaves accepted link"
+  on public.caregiver_links for update
+  using (status = 'accepted' and auth.uid() = caregiver_user_id)
+  with check (status = 'revoked' and caregiver_user_id = auth.uid());
 
 -- Column guard: a responding caregiver may only set status/responded_at/
 -- caregiver_user_id(=self)/updated_at — never rewrite patient or email.

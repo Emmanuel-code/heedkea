@@ -30,6 +30,7 @@ export default function LabResultsScreen() {
   const [analyzing, setAnalyzing] = useState(false);
   const [phase, setPhase] = useState("");
   const [results, setResults] = useState<any>(null);
+  const [history, setHistory] = useState<any[]>([]);
   const [lastAsset, setLastAsset] = useState<any>(null);
   const [failed, setFailed] = useState(false);
   const [failMessage, setFailMessage] = useState("");
@@ -41,7 +42,7 @@ export default function LabResultsScreen() {
       .then((raw) => {
         if (!raw) return;
         const list = JSON.parse(raw);
-        if (Array.isArray(list) && list[0]) setResults(list[0]);
+        if (Array.isArray(list)) { setHistory(list); if (list[0]) setResults(list[0]); }
       })
       .catch(() => {});
   }, []);
@@ -112,6 +113,7 @@ export default function LabResultsScreen() {
         const raw = await AsyncStorage.getItem(LAB_RESULTS_KEY);
         const list = raw ? JSON.parse(raw) : [];
         const next = [result, ...(Array.isArray(list) ? list : [])].slice(0, 20);
+        setHistory(next);
         await AsyncStorage.setItem(LAB_RESULTS_KEY, JSON.stringify(next));
       } catch {
         // Saving is best-effort; the result is still shown.
@@ -180,6 +182,20 @@ export default function LabResultsScreen() {
     runToken.current++; // in-flight result will be ignored
     setAnalyzing(false);
     setPhase("");
+    Alert.alert("Analysis cancelled",
+      "HEEDKEA will ignore the result. If the document was already sent to Google Gemini, cancelling here cannot unsend it.");
+  };
+
+  const deleteHistoryItem = (item: any) => {
+    Alert.alert("Delete this lab analysis?", "It will be removed from this phone.", [
+      { text: "Cancel", style: "cancel" },
+      { text: "Delete", style: "destructive", onPress: async () => {
+        const next = history.filter((h) => h !== item);
+        setHistory(next);
+        if (results === item) setResults(next[0] ?? null);
+        await AsyncStorage.setItem(LAB_RESULTS_KEY, JSON.stringify(next)).catch(() => {});
+      } },
+    ]);
   };
 
   return (
@@ -253,7 +269,7 @@ export default function LabResultsScreen() {
           <View style={styles.resultsContainer}>
             <GradientCard padding={20}>
               <View style={styles.resultHeader}>
-                <Text style={[styles.resultDate, { color: colors.foreground }]}>{results.date}</Text>
+                <Text style={[styles.resultDate, { color: colors.foreground }]}>Analysed {results.date}</Text>
                 <View style={[styles.aiBadge, { backgroundColor: colors.accent + "20" }]}><Text style={[styles.aiBadgeText, { color: colors.accent }]}>AI ANALYZED</Text></View>
               </View>
               
@@ -263,7 +279,7 @@ export default function LabResultsScreen() {
                   <Text style={[styles.metricValue, { color: colors.foreground }]}>{results.hba1c}</Text>
                 </View>
                 <View style={[styles.metricItem, { backgroundColor: colors.muted }]}>
-                  <Text style={[styles.metricLabel, { color: colors.mutedForeground }]}>Fasting Glucose</Text>
+                  <Text style={[styles.metricLabel, { color: colors.mutedForeground }]}>Glucose (as labelled on report)</Text>
                   <Text style={[styles.metricValue, { color: colors.foreground }]}>{results.glucose_fasting}</Text>
                 </View>
               </View>
@@ -291,11 +307,14 @@ export default function LabResultsScreen() {
                 </View>
               )}
 
+              {results.summary ? (
               <View style={styles.summarySection}>
                 <Text style={[styles.sectionTitle, { color: colors.mutedForeground }]}>AI SUMMARY</Text>
                 <Text style={[styles.summaryText, { color: colors.foreground }]}>{results.summary}</Text>
               </View>
+              ) : null}
 
+              {Array.isArray(results.recommendations) && results.recommendations.length > 0 && (
               <View style={styles.recSection}>
                 <Text style={[styles.sectionTitle, { color: colors.mutedForeground }]}>RECOMMENDATIONS</Text>
                 {results.recommendations.map((rec: string, i: number) => (
@@ -305,16 +324,45 @@ export default function LabResultsScreen() {
                   </View>
                 ))}
               </View>
+              )}
             </GradientCard>
 
             <TouchableOpacity
               style={[styles.reUploadBtn, { borderColor: colors.border }]}
-              onPress={() => setResults(null)}
+              onPress={handleUpload}
               accessibilityLabel="Upload another lab report"
               accessibilityRole="button"
             >
               <Text style={[styles.reUploadText, { color: colors.mutedForeground }]}>Upload Another Report</Text>
             </TouchableOpacity>
+
+            {history.length > 1 && (
+              <View style={{ gap: 8 }}>
+                <Text style={[styles.sectionTitle, { color: colors.mutedForeground }]}>PAST ANALYSES ON THIS PHONE</Text>
+                {history.map((h, i) => (
+                  <View key={i} style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                    <TouchableOpacity
+                      style={{ flex: 1, minHeight: 48, justifyContent: "center" }}
+                      onPress={() => setResults(h)}
+                      accessibilityRole="button"
+                      accessibilityLabel={`View lab analysis from ${h.date}`}
+                    >
+                      <Text style={{ color: h === results ? colors.primary : colors.foreground, fontSize: 14, fontFamily: "Inter_600SemiBold" }}>
+                        {h.date} · HbA1c {h.hba1c} · Glucose {h.glucose_fasting}
+                      </Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      style={{ minWidth: 48, minHeight: 48, alignItems: "center", justifyContent: "center" }}
+                      onPress={() => deleteHistoryItem(h)}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Delete lab analysis from ${h.date}`}
+                    >
+                      <Ionicons name="trash-outline" size={20} color={colors.destructive} />
+                    </TouchableOpacity>
+                  </View>
+                ))}
+              </View>
+            )}
           </View>
         )}
       </ScrollView>
@@ -359,5 +407,5 @@ const styles = StyleSheet.create({
   disclaimerText: { flex: 1, fontSize: 12, fontFamily: "Inter_400Regular", lineHeight: 18 },
   markerRow: { flexDirection: "row", justifyContent: "space-between", gap: 12, paddingVertical: 8, borderBottomWidth: 1 },
   markerName: { flex: 1, fontSize: 14, fontFamily: "Inter_500Medium" },
-  markerValue: { fontSize: 14, fontFamily: "Inter_600SemiBold", textAlign: "right" },
+  markerValue: { fontSize: 14, fontFamily: "Inter_600SemiBold", textAlign: "right", flexShrink: 1, maxWidth: "45%" },
 });

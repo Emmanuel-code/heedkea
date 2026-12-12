@@ -145,9 +145,9 @@ try {
     body: { patientName: "P", message: "help", readingValue: "40 mg/dL", contacts: [...contacts6, { name: "Bad", phone: "123" }] },
   });
   const elapsed = Date.now() - t0;
-  check("emergency 6 valid + 1 invalid: partial, 6 notified, invalid fails alone",
-    emergency.status === 200 && emergency.body?.contactsNotified === 6 && emergency.body?.partial === true
-    && emergency.body?.results?.length === 7,
+  check("emergency 6 valid + 1 invalid + accepted link: partial, 7 notified, invalid fails alone",
+    emergency.status === 200 && emergency.body?.contactsNotified === 7 && emergency.body?.partial === true
+    && emergency.body?.results?.length === 8,
     `got ${emergency.status} notified=${emergency.body?.contactsNotified}`);
   check("dispatch is parallel (6x700ms stubs finish well under sequential 4.2s)",
     elapsed < 2500, `${elapsed}ms`);
@@ -162,19 +162,20 @@ try {
     headers: auth,
     body: { patientName: "P", message: "help", contacts: contacts11 },
   });
-  check("11 contacts: 10 dispatched, 1 skipped, partial (never 400)",
-    over.status === 200 && over.body?.contactsNotified === 10 && over.body?.partial === true
-    && over.body?.results?.[10]?.status === "skipped",
+  // Accepted link merges into dispatch and counts toward the 10 cap.
+  check("11 contacts + accepted link: cap enforced, extras skipped/failed, partial (never 400)",
+    over.status === 200 && over.body?.contactsNotified === 9 && over.body?.partial === true
+    && over.body?.results?.some((r) => r.status === "skipped"),
     `got ${over.status} notified=${over.body?.contactsNotified}`);
 
-  // Per-account cap: 17 messages already sent this hour (1 + 6 + 10);
-  // another 6-contact dispatch may send only 3 more (cap 20/hour).
+  // Per-account cap (20/hour): earlier dispatches incl. merged accepted
+  // link consumed most of it; this dispatch is capped part-way.
   const capped = await call("POST", "/api/notify/emergency", {
     headers: auth,
     body: { patientName: "P", message: "help", contacts: contacts6 },
   });
   check("per-account hourly cap enforced inside dispatch (partial, cap failures named)",
-    capped.status === 200 && capped.body?.contactsNotified === 3
+    capped.status === 200 && capped.body?.contactsNotified === 1
     && capped.body?.failures?.includes("account_hourly_cap"),
     `notified=${capped.body?.contactsNotified} failures=${JSON.stringify(capped.body?.failures)}`);
 
@@ -267,15 +268,39 @@ try {
     && emailCgBody?.results?.[0]?.channelStatus?.push === "no_app",
     `got ${emailCg.status} ${JSON.stringify(emailCgBody?.results?.[0]?.channelStatus)}`);
 
-  // Caregiver invite by email: creates pending link + sends invite email.
+  // Caregiver invite by email: inviting the already-saved caregiver
+  // creates a pending link + sends the invite email.
   const invite = await fetch(`http://127.0.0.1:${port2}/api/caregivers/invite`, {
     method: "POST", headers: auth,
-    body: JSON.stringify({ email: "auntie@example.com", name: "Auntie", patientName: "P" }),
+    body: JSON.stringify({ email: "mum@example.com", name: "Mum", patientName: "P" }),
   });
   const inviteBody = await invite.json().catch(() => null);
   check("caregiver invite -> pending + emailSent",
     invite.status === 200 && inviteBody?.ok === true && inviteBody?.status === "pending" && inviteBody?.emailSent === true,
     `got ${invite.status} ${JSON.stringify(inviteBody)}`);
+
+  // Free-plan gate: a brand-new second caregiver needs PRO (stub profile
+  // already has a primary caregiver and is not PRO).
+  const invite2 = await fetch(`http://127.0.0.1:${port2}/api/caregivers/invite`, {
+    method: "POST", headers: auth,
+    body: JSON.stringify({ email: "uncle@example.com", name: "Uncle", patientName: "P" }),
+  });
+  const invite2Body = await invite2.json().catch(() => null);
+  check("second caregiver invite on free plan -> 403 pro_required",
+    invite2.status === 403 && invite2Body?.error === "pro_required",
+    `got ${invite2.status} ${JSON.stringify(invite2Body)}`);
+  // SOS with NO saved contacts still alerts the accepted in-app
+  // caregiver (server merges accepted links into dispatch).
+  const sos = await fetch(`http://127.0.0.1:${port2}/api/notify/emergency`, {
+    method: "POST", headers: auth,
+    body: JSON.stringify({ patientName: "P", contacts: [], message: "SOS", readingValue: "Glucose 21.8" }),
+  });
+  const sosBody = await sos.json().catch(() => null);
+  check("emergency with only accepted link -> dispatched to linked caregiver",
+    sos.status === 200 && sosBody?.contactsNotified === 1
+    && sosBody?.results?.[0]?.channelStatus?.email === "sent",
+    `got ${sos.status} ${JSON.stringify(sosBody?.results)}`);
+
   const del2 = await fetch(`http://127.0.0.1:${port2}/api/auth/account`, { method: "DELETE", headers: auth });
   const del2Body = await del2.json().catch(() => null);
   check("deletion with service role -> complete (auth user removed)",

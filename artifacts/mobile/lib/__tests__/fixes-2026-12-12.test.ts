@@ -76,3 +76,22 @@ test("backup: round-trip, validation, merge never overwrites", () => {
   assert.equal(added, 1);
   assert.equal(merged.find((x) => x.id === "g1").value, 999);
 });
+
+test("backup v2: lab results, journal, emergency country round-trip; v1 still parses", () => {
+  const backup = buildBackup({
+    condition: "hypertension", profile: { name: "Kojo" },
+    glucoseReadings: [], bpReadings: [], symptomEntries: [], healthEvents: [],
+    medications: [], alerts: [], hydration: {},
+    labResults: [{ date: "Dec 1", hba1c: "7.1 %" }],
+    journalEntries: [{ id: "j1", transcript: "tired" }],
+    emergencyCountry: "GH",
+  }, 456);
+  assert.equal(backup.version, 2);
+  const parsed = parseBackup(JSON.stringify(backup));
+  assert.equal(parsed.labResults.length, 1);
+  assert.equal(parsed.journalEntries.length, 1);
+  assert.equal(parsed.emergencyCountry, "GH");
+  const v1 = parseBackup(JSON.stringify({ app: "heedkea", version: 1, glucoseReadings: [] }));
+  assert.deepEqual(v1.labResults, []);
+  assert.equal(v1.emergencyCountry, null);
+});

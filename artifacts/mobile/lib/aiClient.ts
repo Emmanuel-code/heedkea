@@ -25,7 +25,7 @@ export function getApiUrl(): string | null {
 }
 
 export const AI_NOT_CONFIGURED_MESSAGE =
-  "AI unavailable — server not configured. Set EXPO_PUBLIC_API_URL to the deployed HEEDKEA api-server.";
+  "AI is not available in this build yet. Your tracking, alerts and SOS still work.";
 
 async function authHeaders(): Promise<Record<string, string>> {
   try {

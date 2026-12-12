@@ -20,7 +20,8 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useColors } from "@/hooks/useColors";
 import { useApp, AuthMode } from "@/context/AppContext";
-import { supabase } from "@/lib/supabase";
+import { supabase, isSupabaseConfigured } from "@/lib/supabase";
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import { isWeakPin } from "@/lib/clinical";
 import {
   normalizeEmail, validateEmail, validatePasswordPair,
@@ -145,6 +146,27 @@ export default function AuthScreen() {
   const [emailMode, setEmailMode] = useState<"sign_in" | "sign_up">("sign_in");
   const [needsConfirmResend, setNeedsConfirmResend] = useState(false);
   const otpRefs = useRef<(TextInput | null)[]>([]);
+  const scrollRef = useRef<ScrollView>(null);
+  const [resendCooldown, setResendCooldown] = useState(0);
+
+  // Every step starts at the top; passwords never carry across steps.
+  useEffect(() => {
+    scrollRef.current?.scrollTo({ y: 0, animated: false });
+    if (step !== "email") { setPassword(""); setConfirmPassword(""); }
+  }, [step]);
+
+  // First-time users default to Create account, returning to Sign in.
+  useEffect(() => {
+    AsyncStorage.getItem("cloudUserId")
+      .then((id) => { if (!id) setEmailMode("sign_up"); })
+      .catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    if (resendCooldown <= 0) return;
+    const t = setTimeout(() => setResendCooldown((c) => c - 1), 1000);
+    return () => clearTimeout(t);
+  }, [resendCooldown]);
 
   const formatPhone = (text: string) => {
     const digits = text.replace(/\D/g, "");
@@ -257,8 +279,8 @@ export default function AuthScreen() {
 
   const sendOTP = async () => {
     const digits = phone.replace(/\D/g, "").replace(/^0+/, "");
-    if (digits.length < 7) {
-      setError("Please enter a valid phone number");
+    if (digits.length < 7 || countryCode.replace(/\D/g, "").length + digits.length > 15) {
+      setError("Please enter a valid phone number for the selected country code");
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
       return;
     }
@@ -283,6 +305,8 @@ export default function AuthScreen() {
         return;
       }
       setPhoneNumber(digits);
+      setOtp(["", "", "", "", "", ""]);
+      setResendCooldown(30);
       setStep("otp");
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
     } catch (e: any) {
@@ -509,7 +533,7 @@ export default function AuthScreen() {
         style={[styles.container, { paddingTop: insets.top, paddingBottom: insets.bottom }]}
       >
         <KeyboardAvoidingView style={styles.kav} behavior={Platform.OS === "ios" ? "padding" : undefined}>
-          <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
+          <ScrollView ref={scrollRef} contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
 
             {/* Logo */}
             <View style={styles.logoArea}>
@@ -528,9 +552,15 @@ export default function AuthScreen() {
                   Your health data is private. Choose what works best for you.
                 </Text>
 
+                {!isSupabaseConfigured && (
+                  <Text style={[styles.errorText, { color: colors.destructive }]}>
+                    Accounts are not available in this build yet — use “Keep it private” below. Your data stays on this phone and you can add an account later.
+                  </Text>
+                )}
                 <TouchableOpacity
-                  style={[styles.modeCard, { backgroundColor: colors.card, borderColor: colors.accent, borderWidth: 2 }]}
-                  onPress={() => chooseMode("account")} activeOpacity={0.85}
+                  style={[styles.modeCard, { backgroundColor: colors.card, borderColor: colors.accent, borderWidth: 2, opacity: isSupabaseConfigured ? 1 : 0.5 }]}
+                  onPress={() => isSupabaseConfigured && chooseMode("account")} activeOpacity={0.85}
+                  disabled={!isSupabaseConfigured}
                   accessibilityLabel="Use an email account with cloud sync"
                   accessibilityRole="button"
                 >
@@ -539,7 +569,7 @@ export default function AuthScreen() {
                       <Ionicons name="mail" size={28} color={colors.accent} />
                     </View>
                     <View style={{ flex: 1 }}>
-                      <Text style={[styles.modeTitle, { color: colors.foreground }]}>Email account</Text>
+                      <Text style={[styles.modeTitle, { color: colors.foreground }]}>Email account · Recommended</Text>
                       <Text style={[styles.modeSubtitle, { color: colors.mutedForeground }]}>
                         Sign up or sign in with email and password. Your records sync to the cloud, so a new phone restores your readings, medications, caregivers and profile.
                       </Text>
@@ -556,8 +586,9 @@ export default function AuthScreen() {
                 </TouchableOpacity>
 
                 <TouchableOpacity
-                  style={[styles.modeCard, { backgroundColor: colors.card, borderColor: colors.border, borderWidth: 1.5 }]}
-                  onPress={choosePhone} activeOpacity={0.85}
+                  style={[styles.modeCard, { backgroundColor: colors.card, borderColor: colors.border, borderWidth: 1.5, opacity: isSupabaseConfigured ? 1 : 0.5 }]}
+                  onPress={() => isSupabaseConfigured && choosePhone()} activeOpacity={0.85}
+                  disabled={!isSupabaseConfigured}
                   accessibilityLabel="Use a phone number account with cloud sync"
                   accessibilityRole="button"
                 >
@@ -575,7 +606,7 @@ export default function AuthScreen() {
                 </TouchableOpacity>
 
                 <TouchableOpacity
-                  style={[styles.modeCard, { backgroundColor: colors.card, borderColor: colors.primary, borderWidth: 2 }]}
+                  style={[styles.modeCard, { backgroundColor: colors.card, borderColor: colors.border, borderWidth: 1.5 }]}
                   onPress={() => chooseMode("local")} activeOpacity={0.85}
                 >
                   <LinearGradient colors={[colors.primary + "15", "transparent"]} style={styles.modeGrad}>
@@ -658,7 +689,7 @@ export default function AuthScreen() {
                 </View>
                 {step === "pin_setup" && (
                   <TouchableOpacity onPress={skipPin} style={styles.skipBtn}>
-                    <Text style={[styles.skipText, { color: colors.mutedForeground }]}>Skip — use biometrics or no lock</Text>
+                    <Text style={[styles.skipText, { color: colors.mutedForeground }]}>Skip — no lock (set a PIN later in Settings)</Text>
                   </TouchableOpacity>
                 )}
               </View>
@@ -720,7 +751,7 @@ export default function AuthScreen() {
                 </TouchableOpacity>
                 <Text style={[styles.stepTitle, { color: colors.foreground }]}>Check your messages</Text>
                 <Text style={[styles.stepSubtitle, { color: colors.mutedForeground }]}>
-                  Enter the 6-digit code sent to {phone}
+                  Enter the 6-digit code sent to {countryCode} {phone.replace(/\D/g, "").replace(/^0+/, "")}. Codes expire after a few minutes.
                 </Text>
                 <View style={styles.otpContainer}>
                   {otp.map((digit, i) => (
@@ -753,8 +784,10 @@ export default function AuthScreen() {
                     <Text style={[styles.loadingText, { color: colors.mutedForeground }]}>Verifying...</Text>
                   </View>
                 )}
-                <TouchableOpacity onPress={sendOTP} style={styles.resendBtn} disabled={isLoading}>
-                  <Text style={[styles.resendText, { color: colors.primary }]}>Resend code</Text>
+                <TouchableOpacity onPress={sendOTP} style={styles.resendBtn} disabled={isLoading || resendCooldown > 0} accessibilityRole="button">
+                  <Text style={[styles.resendText, { color: resendCooldown > 0 ? colors.mutedForeground : colors.primary }]}>
+                    {resendCooldown > 0 ? `Resend code in ${resendCooldown}s` : "Resend code"}
+                  </Text>
                 </TouchableOpacity>
               </View>
             )}
@@ -1128,7 +1161,7 @@ const styles = StyleSheet.create({
   modeGrad: { flexDirection: "row", gap: 14, padding: 18 },
   modeIcon: { width: 52, height: 52, borderRadius: 26, alignItems: "center", justifyContent: "center" },
   modeTitle: { fontSize: 17, fontFamily: "Inter_700Bold", marginBottom: 4 },
-  modeSubtitle: { fontSize: 12, fontFamily: "Inter_400Regular", lineHeight: 18, marginBottom: 10 },
+  modeSubtitle: { fontSize: 14, fontFamily: "Inter_400Regular", lineHeight: 18, marginBottom: 10 },
   modeBullets: { gap: 4 },
   modeBulletRow: { flexDirection: "row", alignItems: "center", gap: 6 },
   modeBulletText: { fontSize: 12, fontFamily: "Inter_400Regular" },
@@ -1138,13 +1171,13 @@ const styles = StyleSheet.create({
   numPad: { flexDirection: "row", flexWrap: "wrap", gap: 12, justifyContent: "center", marginTop: 8 },
   numKey: { width: 80, height: 72, borderRadius: 16, borderWidth: 1, alignItems: "center", justifyContent: "center" },
   numKeyText: { fontSize: 24, fontFamily: "Inter_600SemiBold" },
-  skipBtn: { alignItems: "center", paddingTop: 4 },
+  skipBtn: { alignItems: "center", justifyContent: "center", minHeight: 48, paddingHorizontal: 16 },
   skipText: { fontSize: 13, fontFamily: "Inter_400Regular" },
   inputWrapper: { flexDirection: "row", alignItems: "center", borderWidth: 1.5, borderRadius: 14, paddingHorizontal: 16, paddingVertical: 14, gap: 12 },
   countryCode: { fontSize: 16, fontFamily: "Inter_600SemiBold" },
   phoneInput: { flex: 1, minWidth: 0, fontSize: 18, fontFamily: "Inter_500Medium" },
   otpContainer: { flexDirection: "row", gap: 10, justifyContent: "center" },
-  otpBox: { width: 48, height: 56, borderWidth: 1.5, borderRadius: 12, fontSize: 22, fontFamily: "Inter_700Bold" },
+  otpBox: { flex: 1, maxWidth: 52, height: 56, borderWidth: 1.5, borderRadius: 12, fontSize: 22, fontFamily: "Inter_700Bold" },
   errorText: { fontSize: 13, fontFamily: "Inter_400Regular" },
   primaryBtn: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 10, paddingVertical: 18, borderRadius: 14 },
   primaryBtnText: { color: "#fff", fontSize: 17, fontFamily: "Inter_600SemiBold" },

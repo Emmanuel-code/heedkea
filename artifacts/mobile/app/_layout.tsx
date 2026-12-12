@@ -10,7 +10,7 @@ import {
 import { Stack, router } from "expo-router";
 import * as SplashScreen from "expo-splash-screen";
 import React, { useEffect, useRef } from "react";
-import { AppState as RNAppState, StyleSheet, View, ActivityIndicator } from "react-native";
+import { AppState as RNAppState, StyleSheet, View, ActivityIndicator, Text, TouchableOpacity } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { KeyboardProvider } from "react-native-keyboard-controller";
 import { SafeAreaProvider } from "react-native-safe-area-context";
@@ -23,7 +23,7 @@ import { NotificationBanner } from "@/components/NotificationBanner";
 SplashScreen.preventAutoHideAsync();
 
 function RootLayoutNav() {
-  const { isOnboarded, isAuthenticated, condition, isLoading, isLocked, lock, profile, passwordResetPending, authLinkError } = useApp();
+  const { isOnboarded, isAuthenticated, condition, isLoading, isLocked, lock, profile, passwordResetPending, authLinkError, clearAuthLinkError, pinSetupNeeded, dismissPinSetup } = useApp();
 
   // Must be above any conditional returns to satisfy Rules of Hooks
   const appState = useRef(RNAppState.currentState);
@@ -45,22 +45,34 @@ function RootLayoutNav() {
     return () => sub.remove();
   }, [isAuthenticated, profile?.pinEnabled, lock]);
 
-  // Navigation routing
+  // Navigation routing — only when the gate state actually changes, so
+  // deep links / in-app navigation are not bounced back Home.
+  const gateRef = useRef<string>("");
   useEffect(() => {
     if (isLoading) return;
-    if (passwordResetPending || authLinkError) {
-      // Recovery / expired-link landing: /auth shows the reset form or
-      // the honest link error, even for an already signed-in user.
-      router.replace("/auth");
-    } else if (!isOnboarded) {
-      router.replace("/onboarding");
-    } else if (!isAuthenticated) {
-      router.replace("/auth");
-    } else if (!condition) {
-      router.replace("/condition-select");
-    } else {
+    const gate = passwordResetPending
+      ? "reset"
+      : authLinkError && !isAuthenticated
+        ? "link-error"
+        : !isOnboarded
+          ? "onboarding"
+          : !isAuthenticated
+            ? "auth"
+            : !condition
+              ? "condition"
+              : "tabs";
+    if (gate === gateRef.current) return;
+    const prev = gateRef.current;
+    gateRef.current = gate;
+    if (gate === "reset" || gate === "link-error") router.replace("/auth");
+    else if (gate === "onboarding") router.replace("/onboarding");
+    else if (gate === "auth") router.replace("/auth");
+    else if (gate === "condition") router.replace("/condition-select");
+    else if (prev === "" || prev === "auth" || prev === "onboarding" || prev === "reset" || prev === "link-error") {
       router.replace("/(tabs)");
     }
+    // condition -> tabs: setup navigates itself. Other transitions into
+    // "tabs" must not kill deep links / in-app navigation.
   }, [isOnboarded, isAuthenticated, condition, isLoading, passwordResetPending, authLinkError]);
 
   // Defensive check for profile — after all hooks
@@ -77,6 +89,39 @@ function RootLayoutNav() {
   return (
     <View style={{ flex: 1 }}>
       <NotificationBanner />
+      {authLinkError && isAuthenticated && !passwordResetPending && (
+        <View style={{ position: "absolute", top: 52, left: 16, right: 16, zIndex: 9998, backgroundColor: "#7C2D12", borderRadius: 12, padding: 14, flexDirection: "row", gap: 10, alignItems: "center" }}>
+          <Text style={{ flex: 1, color: "#fff", fontSize: 13, lineHeight: 18 }}>{authLinkError}</Text>
+          <TouchableOpacity
+            onPress={clearAuthLinkError}
+            accessibilityRole="button" accessibilityLabel="Dismiss link error"
+            style={{ minWidth: 48, minHeight: 48, alignItems: "center", justifyContent: "center" }}
+          >
+            <Text style={{ color: "#fff", fontWeight: "700" }}>OK</Text>
+          </TouchableOpacity>
+        </View>
+      )}
+      {pinSetupNeeded && isAuthenticated && !isLocked && !passwordResetPending && (
+        <View style={{ position: "absolute", bottom: 150, left: 16, right: 16, zIndex: 9997, backgroundColor: "#1E3A5F", borderRadius: 12, padding: 14, flexDirection: "row", gap: 10, alignItems: "center" }}>
+          <Text style={{ flex: 1, color: "#fff", fontSize: 13, lineHeight: 18 }}>
+            No PIN is set on this phone. Set one so your health data stays private if someone picks up your phone.
+          </Text>
+          <TouchableOpacity
+            onPress={() => { dismissPinSetup(); router.push("/(tabs)/settings" as any); }}
+            accessibilityRole="button" accessibilityLabel="Set a PIN in Settings"
+            style={{ minHeight: 48, justifyContent: "center", paddingHorizontal: 8 }}
+          >
+            <Text style={{ color: "#93C5FD", fontWeight: "700" }}>Set PIN</Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            onPress={dismissPinSetup}
+            accessibilityRole="button" accessibilityLabel="Dismiss PIN reminder"
+            style={{ minHeight: 48, justifyContent: "center", paddingHorizontal: 8 }}
+          >
+            <Text style={{ color: "#fff", fontWeight: "700" }}>Later</Text>
+          </TouchableOpacity>
+        </View>
+      )}
       <Stack screenOptions={{ headerShown: false }}>
         <Stack.Screen name="onboarding" options={{ gestureEnabled: false }} />
         <Stack.Screen name="auth" options={{ gestureEnabled: false }} />

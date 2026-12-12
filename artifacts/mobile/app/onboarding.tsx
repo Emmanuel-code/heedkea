@@ -66,7 +66,7 @@ function OnboardingDot({ isActive, color }: { isActive: boolean; color: string }
     <View
       style={[
         styles.dot,
-        { backgroundColor: isActive ? color : "rgba(255,255,255,0.4)" },
+        { backgroundColor: isActive ? color : "rgba(100,116,139,0.45)" },
         isActive && { width: 24 },
       ]}
     />
@@ -79,6 +79,7 @@ export default function OnboardingScreen() {
   const { setOnboarded, emergencyNumber } = useApp();
   const [currentIndex, setCurrentIndex] = useState(0);
   const [consented, setConsented] = useState(false);
+  const [consentError, setConsentError] = useState(false);
   const flatListRef = useRef<FlatList>(null);
 
   const handleNext = () => {
@@ -94,8 +95,9 @@ export default function OnboardingScreen() {
   const handleComplete = () => {
     if (!consented) {
       // Consent is a real gate: jump to the final slide to review and agree.
-      flatListRef.current?.scrollToIndex({ index: SLIDES.length - 1 });
+      flatListRef.current?.scrollToOffset({ offset: width * (SLIDES.length - 1), animated: false });
       setCurrentIndex(SLIDES.length - 1);
+      if (currentIndex === SLIDES.length - 1) setConsentError(true);
       return;
     }
     setOnboarded(true);
@@ -110,9 +112,11 @@ export default function OnboardingScreen() {
       style={[styles.container, { paddingTop: insets.top, paddingBottom: insets.bottom }]}
     >
       <View style={styles.skipContainer}>
-        <TouchableOpacity onPress={handleComplete} style={styles.skipBtn} accessibilityRole="button" accessibilityLabel="Skip to the final step">
-          <Text style={[styles.skipText, { color: colors.mutedForeground }]}>Skip</Text>
-        </TouchableOpacity>
+        {currentIndex < SLIDES.length - 1 && (
+          <TouchableOpacity onPress={handleComplete} style={styles.skipBtn} accessibilityRole="button" accessibilityLabel="Skip to the final step">
+            <Text style={[styles.skipText, { color: colors.mutedForeground }]}>Skip</Text>
+          </TouchableOpacity>
+        )}
       </View>
 
       <FlatList
@@ -142,6 +146,7 @@ export default function OnboardingScreen() {
           </View>
         )}
         keyExtractor={(item) => item.id}
+        getItemLayout={(_, index) => ({ length: width, offset: width * index, index })}
       />
 
       <View style={styles.footer}>
@@ -149,7 +154,7 @@ export default function OnboardingScreen() {
           <View style={styles.consentBox}>
             <TouchableOpacity
               style={styles.consentRow}
-              onPress={() => setConsented((v) => !v)}
+              onPress={() => { setConsented((v) => !v); setConsentError(false); }}
               accessibilityRole="checkbox"
               accessibilityState={{ checked: consented }}
               accessibilityLabel="I am 18 or older and I agree to the Privacy Policy and Terms of Service"
@@ -161,6 +166,11 @@ export default function OnboardingScreen() {
                 I am 18 or older and I agree to the Privacy Policy and Terms of Service.
               </Text>
             </TouchableOpacity>
+            {consentError && (
+              <Text style={{ color: colors.destructive, fontSize: 14, fontFamily: "Inter_600SemiBold" }}>
+                Please tick the box above to continue.
+              </Text>
+            )}
             <View style={styles.consentLinks}>
               <TouchableOpacity onPress={() => router.push("/privacy" as any)} accessibilityRole="link">
                 <Text style={[styles.consentLink, { color: colors.primary }]}>Read Privacy Policy</Text>
@@ -218,7 +228,7 @@ const styles = StyleSheet.create({
   checkbox: { width: 24, height: 24, borderRadius: 6, borderWidth: 2, alignItems: "center", justifyContent: "center", marginTop: 1 },
   consentText: { flex: 1, fontSize: 14, fontFamily: "Inter_400Regular", lineHeight: 20 },
   consentLinks: { flexDirection: "row", gap: 24, paddingLeft: 36 },
-  consentLink: { fontSize: 14, fontFamily: "Inter_600SemiBold", paddingVertical: 6 },
+  consentLink: { fontSize: 14, fontFamily: "Inter_600SemiBold", paddingVertical: 14 },
   skipText: {
     fontSize: 15,
     fontFamily: "Inter_500Medium",

@@ -21,7 +21,7 @@ import {
 } from "@/lib/clinical";
 import { supabase } from "@/lib/supabase";
 import { parseAuthDeepLink, shouldPreserveLocalData } from "@/lib/emailAuth";
-import { savePushToken, deletePushToken } from "@/lib/caregiverLinks";
+import { savePushToken, deletePushToken, fetchMyCaregiverLinks } from "@/lib/caregiverLinks";
 import { Platform } from "react-native";
 import {
   fetchAllUserData,
@@ -122,13 +122,14 @@ export interface BPReading {
 /** Insulin/meal events — deliberately NOT glucose readings (no fake 0 mg/dL). */
 export interface HealthEvent {
   id: string;
-  kind: "insulin" | "meal";
+  kind: "insulin" | "meal" | "a1c";
   timestamp: number;
   notes?: string;
   insulinDose?: number;
   insulinType?: string;
   carbsGrams?: number;
   food?: string;
+  a1cValue?: number;
 }
 
 export interface SymptomEntry {
@@ -305,7 +306,7 @@ interface AppContextType extends AppState {
   // Utils
   getPrimaryRiskLevel: () => number;
   getConditionConfig: () => ReturnType<typeof getConditionConfig>;
-  logout: () => void;
+  logout: (opts?: { keepLocalData?: boolean }) => Promise<void>;
   deleteAccount: () => Promise<{ ok: boolean; message: string }>;
   resetSetup: () => void;
   setApiMode: (mode: ApiMode) => void;
@@ -336,6 +337,7 @@ interface AppContextType extends AppState {
   completeAccountSignIn: (userId: string) => Promise<void>;
   clearPasswordReset: () => void;
   clearAuthLinkError: () => void;
+  dismissPinSetup: () => void;
   setSyncEnabled: (v: boolean) => void;
   syncToCloud: () => Promise<{ ok: boolean; message: string }>;
   restoreFromCloud: (userId?: string) => Promise<{ ok: boolean; message: string }>;
@@ -347,7 +349,7 @@ interface AppContextType extends AppState {
   setEnvMode: (mode: EnvMode) => void;
   exportDataAsCSV: () => Promise<void>;
   processVoiceCommand: (transcript: string) => Promise<{ ok: boolean; message: string }>;
-  broadcastEmergency: (message: string, value: string, options?: { force?: boolean; eventKey?: string }) => Promise<SOSResult>;
+  broadcastEmergency: (message: string, value: string, options?: { force?: boolean; eventKey?: string; locationAddress?: string }) => Promise<SOSResult>;
   // Professional Services
   syncHealthData: () => Promise<{ success: boolean; count: number; message: string }>;
   getForecast: () => Promise<any>;
@@ -676,6 +678,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           updates.isLocked = false;
         }
       }
+      if ((await AsyncStorage.getItem("passwordResetPendingV1").catch(() => null)) === "1") {
+        updates.passwordResetPending = true;
+      }
       const queueStatus = await getSyncQueueStatus().catch(() => null);
       if (queueStatus) updates.pendingSyncCount = queueStatus.pending + queueStatus.failed;
 
@@ -870,17 +875,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
    * to emergencyService.broadcastEmergencyAlert (server dispatch with an
    * account; honest compose fallback in local mode), deduped per event.
    */
-  const dispatchCaregiverAlert = useCallback(async (
-    message: string,
-    readingValue: string,
-    eventKey: string,
-    showResult: boolean
-  ): Promise<SOSResult> => {
-    const { caregiverPhone, caregiverEmail, caregiverName, caregivers, name: patientName } = stateRef.current.profile;
+  /** Saved contacts + accepted in-app caregiver links (invite->accept must alert). */
+  const buildAlertContacts = useCallback(async (): Promise<EmergencyContact[]> => {
+    const { caregiverPhone, caregiverEmail, caregiverName, caregivers } = stateRef.current.profile;
     const contacts: EmergencyContact[] = [];
     const seen = new Set<string>();
     const pushContact = (contact: EmergencyContact) => {
-      const key = `${contact.phone ?? ""}|${contact.email ?? ""}`;
+      const key = `${contact.phone ?? ""}|${(contact.email ?? "").toLowerCase()}`;
       if ((!contact.phone && !contact.email) || seen.has(key)) return;
       seen.add(key);
       contacts.push(contact);
@@ -889,13 +890,33 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       pushContact({ name: caregiverName || "Emergency Contact", phone: caregiverPhone || "", email: caregiverEmail || undefined });
     }
     (caregivers ?? []).forEach((cg) => pushContact({ name: cg.name, phone: cg.phone || "", email: cg.email || undefined }));
+    try {
+      const { data: sessionData } = await supabase.auth.getSession();
+      const uid = sessionData.session?.user?.id;
+      if (uid) {
+        const links = await fetchMyCaregiverLinks(uid);
+        links.filter((l) => l.status === "accepted").forEach((l) =>
+          pushContact({ name: l.caregiver_name || "Caregiver", phone: "", email: l.caregiver_email }));
+      }
+    } catch { /* server also merges accepted links */ }
+    return contacts;
+  }, []);
+
+  const dispatchCaregiverAlert = useCallback(async (
+    message: string,
+    readingValue: string,
+    eventKey: string,
+    showResult: boolean
+  ): Promise<SOSResult> => {
+    const { name: patientName } = stateRef.current.profile;
+    const contacts = await buildAlertContacts();
     const result = await broadcastEmergencyAlert(
       patientName || "HEEDKEA User", contacts, message, readingValue, undefined,
       { eventKey, emergencyNumber: emergencyNumberForCountry(stateRef.current.emergencyCountry) }
     );
     if (showResult) RNAlert.alert("Caregiver alert", result.message);
     return result;
-  }, []);
+  }, [buildAlertContacts]);
 
   const setOnboarded = useCallback((v: boolean) => {
     setState((p) => ({ ...p, isOnboarded: v }));
@@ -1448,7 +1469,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, [save, setAuthenticated, syncToCloud, restoreFromCloud]);
 
   const clearPasswordReset = useCallback(() => {
+    AsyncStorage.removeItem("passwordResetPendingV1").catch(() => { });
     setState((p) => ({ ...p, passwordResetPending: false }));
+  }, []);
+  const dismissPinSetup = useCallback(() => {
+    setState((p) => ({ ...p, pinSetupNeeded: false }));
   }, []);
   const clearAuthLinkError = useCallback(() => {
     setState((p) => ({ ...p, authLinkError: null }));
@@ -1494,6 +1519,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         if (link.type === "recovery") {
           // Session is live so updateUser() can set the new password.
           // Do NOT mark authenticated yet: _layout routes to /auth reset.
+          // Persisted: killing the app mid-reset must not turn the
+          // recovery session into a normal sign-in on cold start.
+          AsyncStorage.setItem("passwordResetPendingV1", "1").catch(() => { });
           setState((p) => ({ ...p, passwordResetPending: true, authLinkError: null }));
         } else {
           await completeAccountSignIn(userId);
@@ -1567,7 +1595,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }
   }, [state.isAuthenticated, state.isOffline, processSyncQueue]);
 
-  const logout = useCallback(async () => {
+  const logout = useCallback(async (opts?: { keepLocalData?: boolean }) => {
+    if (opts?.keepLocalData) {
+      // Account setup from local mode: keep every local record; the first
+      // account sign-in pushes them up before any cloud restore.
+      await supabase.auth.signOut().catch(() => { });
+      await AsyncStorage.multiRemove(["isAuthenticated", "cloudUserId", "syncEnabled", "authMode", "lastSyncedAt"]).catch(() => { });
+      setState((p) => ({ ...p, isAuthenticated: false, authMode: "local", syncEnabled: false }));
+      return;
+    }
     try { await require("@/lib/purchases").identifyPurchaser(null); } catch { /* anonymous already */ }
     // Stop in-app caregiver alerts reaching this phone after sign-out.
     const pushToken = await AsyncStorage.getItem("expoPushToken").catch(() => null);
@@ -1585,6 +1621,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       "latestA1C", "isPro", "tourCompleted", "userRole", "agents", "emergencyIncidents",
       "pinAttempts", "pinLockoutUntil", "heedkea_tombstones", "emergencyDispatchDedupeV1", EMERGENCY_COUNTRY_STORAGE_KEY,
       "healthkitImportedSampleIds", "biometricsEnabled", "hydrationEntries",
+      "labResultsHistory", "burnoutEntries", "expoPushToken", "passwordResetPendingV1",
       ...allKeys.filter((k) => /^hydration_\d{4}-\d{2}-\d{2}$/.test(k)),
     ]).catch(() => { });
     // Nothing of the previous user remains for the next person on this phone.
@@ -1664,6 +1701,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       "glucoseReadings", "healthEvents", "bpReadings", "symptomEntries",
       "medications", "alerts", "latestA1C", "profile", "isPro",
       "emergencyIncidents", "pinAttempts", "pinLockoutUntil",
+      "labResultsHistory", "burnoutEntries",
     ]);
     await clearSyncQueue();
     const { data: sessionData } = await supabase.auth.getSession();
@@ -1788,24 +1826,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     save("envMode", mode);
   }, [save]);
 
-  const broadcastEmergency = useCallback(async (message: string, value: string, options?: { force?: boolean; eventKey?: string }): Promise<SOSResult> => {
-    const { caregiverPhone, caregiverEmail, caregiverName, caregivers, name: patientName } = stateRef.current.profile;
-    const contacts: EmergencyContact[] = [];
-    const seen = new Set<string>();
-    const pushContact = (contact: EmergencyContact) => {
-      const key = `${contact.phone ?? ""}|${contact.email ?? ""}`;
-      if ((!contact.phone && !contact.email) || seen.has(key)) return;
-      seen.add(key);
-      contacts.push(contact);
-    };
-    // Primary caregiver is always included; the wider circle is not PRO-gated
-    // for critical alerts.
-    if (caregiverPhone || caregiverEmail) {
-      pushContact({ name: caregiverName || "Emergency Contact", phone: caregiverPhone || "", email: caregiverEmail || undefined });
-    }
-    (caregivers ?? []).forEach((cg) => pushContact({ name: cg.name, phone: cg.phone || "", email: cg.email || undefined }));
-    return broadcastEmergencyAlert(patientName || "HEEDKEA User", contacts, message, value, undefined, { ...options, emergencyNumber: emergencyNumberForCountry(stateRef.current.emergencyCountry) });
-  }, []);
+  const broadcastEmergency = useCallback(async (message: string, value: string, options?: { force?: boolean; eventKey?: string; locationAddress?: string }): Promise<SOSResult> => {
+    const { name: patientName } = stateRef.current.profile;
+    // Primary + circle + accepted links; never PRO-gated for critical alerts.
+    const contacts = await buildAlertContacts();
+    return broadcastEmergencyAlert(patientName || "HEEDKEA User", contacts, message, value, options?.locationAddress, { ...options, emergencyNumber: emergencyNumberForCountry(stateRef.current.emergencyCountry) });
+  }, [buildAlertContacts]);
 
   const setIsPro = useCallback(async (v: boolean, type: "monthly" | "annual" = "monthly") => {
     // Demo override only — never a production paywall bypass.
@@ -1948,6 +1974,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         medications: cur.medications as unknown as Array<Record<string, unknown>>,
         alerts: cur.alerts as unknown as Array<Record<string, unknown>>,
         hydration,
+        labResults: JSON.parse((await AsyncStorage.getItem("labResultsHistory").catch(() => null)) ?? "[]"),
+        journalEntries: JSON.parse((await AsyncStorage.getItem("burnoutEntries").catch(() => null)) ?? "[]"),
+        emergencyCountry: cur.emergencyCountry ?? null,
       });
       const FileSystem = await import("expo-file-system");
       const Sharing = await import("expo-sharing");
@@ -2003,7 +2032,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         ["profile", JSON.stringify(next.profile)],
         ...(next.condition ? [["condition", JSON.stringify(next.condition)] as [string, string]] : []),
         ...Object.entries(backup.hydration).map(([k, v]) => [k, String(v)] as [string, string]),
+        ...(backup.labResults.length ? [["labResultsHistory", JSON.stringify(backup.labResults)] as [string, string]] : []),
+        ...(backup.journalEntries.length ? [["burnoutEntries", JSON.stringify(backup.journalEntries)] as [string, string]] : []),
+        ...(backup.emergencyCountry ? [[EMERGENCY_COUNTRY_STORAGE_KEY, backup.emergencyCountry] as [string, string]] : []),
       ]);
+      if (backup.emergencyCountry) setState((p) => ({ ...p, emergencyCountry: backup.emergencyCountry as string }));
       const added = glucose.added + bp.added + symptoms.added + events.added + meds.added;
       return { ok: true, message: `Backup imported: ${added} record${added === 1 ? "" : "s"} added (existing data on this phone was kept). Set a new PIN for this phone in Settings if you use the PIN lock.` };
     } catch (err: any) {
@@ -2173,7 +2206,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     addAgent, removeAgent, askAI, notifyCaregiver,
     setAuthMode, setPin, lock, unlock,
     setCloudUserId, setSyncEnabled, syncToCloud, restoreFromCloud,
-    completeAccountSignIn, clearPasswordReset, clearAuthLinkError,
+    completeAccountSignIn, clearPasswordReset, clearAuthLinkError, dismissPinSetup,
     setIsPro, purchasePro, restorePro, setGlucoseUnit, setEnvMode,
     exportDataAsCSV, exportBackup, importBackup, processVoiceCommand, broadcastEmergency,
     syncHealthData, getForecast, analyzeDocument,

@@ -12,6 +12,7 @@ import {
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
+import { router } from "expo-router";
 import { useColors } from "@/hooks/useColors";
 import { GradientCard } from "@/components/GradientCard";
 import * as Haptics from "expo-haptics";
@@ -24,7 +25,7 @@ import { normalizePhoneForWhatsApp } from "@/lib/phone";
 // No sample listings. The directory (including the honest empty state) is
 // visible to everyone; HEEDKEA PRO gates only ordering, never browsing an
 // empty room. Load errors are shown as errors, distinct from "no listings".
-interface ShopListing { name: string; address: string; phone: string }
+interface ShopListing { name: string; address: string; phone: string; price: number }
 interface ProductListing {
   id: string; name: string; category: string; desc: string;
   price: string; shops: ShopListing[];
@@ -58,7 +59,10 @@ async function fetchMarketplace(): Promise<MarketplaceResult> {
     }
     const entry = byProduct.get(prod.id)!;
     if (Number.isFinite(price)) entry.minPrice = Math.min(entry.minPrice, price);
-    entry.shops.push({ name: shop.name, address: shop.address ?? "", phone: shop.whatsapp_number ?? "" });
+    const shopKey = `${shop.name}|${shop.whatsapp_number ?? ""}`;
+    if (!entry.shops.some((x) => `${x.name}|${x.phone}` === shopKey)) {
+      entry.shops.push({ name: shop.name, address: shop.address ?? "", phone: shop.whatsapp_number ?? "", price });
+    }
   }
   const products = [...byProduct.values()].map(({ minPrice, ...rest }) => ({
     ...rest,
@@ -125,7 +129,8 @@ export default function MarketplaceScreen() {
       setShowPremium(true);
       return;
     }
-    const message = `Hello ${shop.name}, I found you on HEEDKEA. I would like to order: ${product.name} (${product.price}). Are you currently open for delivery?`;
+    const shopPrice = Number.isFinite(shop.price) ? `GH₵${shop.price.toFixed(2)} at your shop` : "price on request";
+    const message = `Hello ${shop.name}, I found you on HEEDKEA. I would like to order: ${product.name} (${shopPrice}). Please confirm the price and whether you are open for delivery.`;
     // Ghana local numbers (0244…) must become 233… or WhatsApp opens
     // to nobody; normalizePhoneForWhatsApp handles that.
     const url = `whatsapp://send?phone=${phone}&text=${encodeURIComponent(message)}`;
@@ -152,7 +157,15 @@ export default function MarketplaceScreen() {
     <View style={[styles.container, { backgroundColor: colors.background }]}>
       {/* Header */}
       <View style={[styles.header, { paddingTop: insets.top + 8, borderBottomColor: colors.border }]}>
-        <View>
+        <TouchableOpacity
+          style={[styles.searchBtn, { backgroundColor: colors.muted }]}
+          accessibilityLabel="Go back"
+          accessibilityRole="button"
+          onPress={() => router.back()}
+        >
+          <Ionicons name="arrow-back" size={20} color={colors.foreground} />
+        </TouchableOpacity>
+        <View style={{ flex: 1 }}>
           <Text style={[styles.headerTitle, { color: colors.foreground }]}>Local Health Hub</Text>
           <View style={styles.locationRow}>
             <Ionicons name="location" size={14} color={colors.accent} />
@@ -211,15 +224,27 @@ export default function MarketplaceScreen() {
               ? "Browse supplies from listed partner pharmacies. Ordering is a HEEDKEA PRO feature."
               : "No partner pharmacies are listed yet. When pharmacies join, their real stock will appear here — browsing is free."}
           </Text>
-          <TouchableOpacity
-            style={styles.heroBtn}
-            onPress={() => setActiveCategory("test_strips")}
-            accessibilityRole="button"
-            accessibilityLabel="Show test strip listings"
-          >
-            <Text style={styles.heroBtnText}>View Test Strips</Text>
-            <Ionicons name="arrow-forward" size={16} color={colors.primary} />
-          </TouchableOpacity>
+          {products.some((p) => p.category === "test_strips") ? (
+            <TouchableOpacity
+              style={styles.heroBtn}
+              onPress={() => setActiveCategory("test_strips")}
+              accessibilityRole="button"
+              accessibilityLabel="Show test strip listings"
+            >
+              <Text style={styles.heroBtnText}>View Test Strips</Text>
+              <Ionicons name="arrow-forward" size={16} color={colors.primary} />
+            </TouchableOpacity>
+          ) : (
+            <TouchableOpacity
+              style={styles.heroBtn}
+              onPress={load}
+              accessibilityRole="button"
+              accessibilityLabel="Check again for pharmacy listings"
+            >
+              <Text style={styles.heroBtnText}>{loadingProducts ? "Checking…" : "Check again"}</Text>
+              <Ionicons name="refresh" size={16} color={colors.primary} />
+            </TouchableOpacity>
+          )}
         </GradientCard>
 
         {/* OTC Compliance Disclaimer — required for health marketplace listings */}
@@ -326,6 +351,7 @@ export default function MarketplaceScreen() {
                       <View style={{ flex: 1 }}>
                         <Text style={[styles.shopName, { color: colors.foreground }]}>{shop.name}</Text>
                         {shop.address ? <Text style={[styles.shopDistance, { color: colors.mutedForeground }]}>{shop.address}</Text> : null}
+                        {Number.isFinite(shop.price) ? <Text style={[styles.shopDistance, { color: colors.foreground }]}>GH₵{shop.price.toFixed(2)} here</Text> : null}
                         {!normalizePhoneForWhatsApp(shop.phone) ? <Text style={[styles.shopDistance, { color: colors.mutedForeground }]}>No WhatsApp number listed — ordering unavailable</Text> : null}
                       </View>
                       <TouchableOpacity

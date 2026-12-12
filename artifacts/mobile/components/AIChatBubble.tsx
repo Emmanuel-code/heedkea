@@ -121,7 +121,7 @@ export function AIChatBubble() {
           styles.bubble,
           {
             backgroundColor: colors.accent,
-            bottom: insets.bottom + 160,
+            bottom: insets.bottom + 152,
             transform: [{ scale: pulseAnim }],
           },
         ]}

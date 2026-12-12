@@ -30,6 +30,7 @@ import { PremiumModal } from "@/components/PremiumModal";
 import { VoiceLogModal } from "@/components/VoiceLogModal";
 import { VisualFoodModal } from "@/components/VisualFoodModal";
 import { convertToDisplay, formatGlucose } from "@/lib/units";
+import { localDateKey } from "@/lib/clinical";
 import { isCriticalGlucose, GLUCOSE_CRITICAL_LOW_MGDL } from "@/lib/clinical";
 import { getHydrationGlasses, hydrationKeyForDate, migrateLegacyHydrationEntries } from "@/lib/hydration";
 import type { ConditionConfig } from "@/constants/conditions";
@@ -330,6 +331,7 @@ function WellnessHeroCard({ config, adherence, hydrationCount, symptomCount, pul
   const symptomPoints = symptomCount === 0 ? 20 : symptomCount <= 1 ? 10 : 0;
   // No medications set up (adherence null) rescales the other components
   // instead of scoring 0 for one that does not apply.
+  const hasData = adherence != null || hydrationCount > 0 || symptomCount > 0;
   const score = adherence == null
     ? Math.min(100, Math.round(((hydrationPoints + symptomPoints) / 60) * 100))
     : Math.min(100, Math.round(adherence * 0.4 + hydrationPoints + symptomPoints));
@@ -345,18 +347,26 @@ function WellnessHeroCard({ config, adherence, hydrationCount, symptomCount, pul
         <View style={styles.heroTop}>
           <View style={{ flex: 1 }}>
             <Text style={styles.heroLabel}>Wellbeing Score</Text>
-            <View style={styles.heroValueRow}>
-              <Text style={styles.heroValue}>{Math.min(score, 100)}</Text>
-              <Text style={styles.heroUnit}>/100</Text>
+            {hasData ? (
+              <>
+                <View style={styles.heroValueRow}>
+                  <Text style={styles.heroValue}>{Math.min(score, 100)}</Text>
+                  <Text style={styles.heroUnit}>/100</Text>
+                </View>
+                <Text style={styles.heroStatusBadge}>
+                  {score >= 80 ? "Feeling Great" : score >= 60 ? "Good" : "Steady"}
+                </Text>
+              </>
+            ) : (
+              <Text style={styles.heroStatusBadge}>No data yet today — log hydration, symptoms or meds to see your score</Text>
+            )}
+          </View>
+          {hasData && (
+            <View style={styles.wellnessRing}>
+              <Text style={styles.wellnessRingVal}>{Math.min(score, 100)}%</Text>
+              <Text style={styles.wellnessRingLabel}>today</Text>
             </View>
-            <Text style={styles.heroStatusBadge}>
-              {score >= 80 ? "Feeling Great" : score >= 60 ? "Good" : "Steady"}
-            </Text>
-          </View>
-          <View style={styles.wellnessRing}>
-            <Text style={styles.wellnessRingVal}>{Math.min(score, 100)}%</Text>
-            <Text style={styles.wellnessRingLabel}>today</Text>
-          </View>
+          )}
         </View>
         
         <TouchableOpacity
@@ -485,7 +495,7 @@ function InsulinReminderCard({ accentColor }: { accentColor: string }) {
   const insulinMed = medications.find((m) =>
     m.name.toLowerCase().includes("insulin") || m.type?.toLowerCase().includes("insulin")
   );
-  const todayDate = new Date().toISOString().split("T")[0];
+  const todayDate = localDateKey();
   const doseCount = insulinMed?.times?.length || 1;
   const takenToday = insulinMed?.taken?.[todayDate] ?? [];
   const nextDoseIndex = insulinMed
@@ -1069,6 +1079,7 @@ export default function DashboardScreen() {
     isOffline,
     isPro,
     envMode,
+    authMode,
   } = useApp();
 
   const condConfig = getConditionConfig();
@@ -1076,11 +1087,13 @@ export default function DashboardScreen() {
   // All hooks run unconditionally, before any early return below.
   const [showPremium, setShowPremium] = useState(false);
   const [showVoiceLog, setShowVoiceLog] = useState(false);
+  const [showLogSheet, setShowLogSheet] = useState(false);
   const [showVisualFood, setShowVisualFood] = useState(false);
   const [streakData, setStreakData] = useState<StreakData | null>(null);
   const [dawnResult, setDawnResult] = useState<DawnPhenomenonResult | null>(null);
   const [hydrationCount, setHydrationCount] = useState(0);
   const [focusTick, setFocusTick] = useState(0);
+  const [pendingInvites, setPendingInvites] = useState(0);
   const pulseAnim = useRef(new Animated.Value(1)).current;
   const dawnKeyRef = useRef<string>("");
 
@@ -1135,6 +1148,12 @@ export default function DashboardScreen() {
   useFocusEffect(
     React.useCallback(() => {
       setFocusTick((t) => t + 1); // refresh greeting/date/symptom window
+      if (authMode === "account") {
+        import("@/lib/caregiverLinks")
+          .then((m) => m.fetchPendingInvitesForMe())
+          .then((invites) => setPendingInvites(invites.length))
+          .catch(() => setPendingInvites(0));
+      } else setPendingInvites(0);
       loadStreakData().then(setStreakData).catch(() => {});
       loadTodayHydrationGlasses()
         .then(setHydrationCount)
@@ -1149,7 +1168,7 @@ export default function DashboardScreen() {
       } else {
         setDawnResult(null);
       }
-    }, [glucoseReadings, condConfig?.features.glucoseTracking])
+    }, [glucoseReadings, condConfig?.features.glucoseTracking, authMode])
   );
 
   const isAbnormal =
@@ -1218,9 +1237,23 @@ export default function DashboardScreen() {
         showsVerticalScrollIndicator={false}
         contentContainerStyle={[
           styles.scroll,
-          { paddingBottom: insets.bottom + (Platform.OS === "web" ? 100 : 90), paddingTop: Platform.OS === "web" ? 67 : 0 },
+          { paddingBottom: insets.bottom + 190, paddingTop: Platform.OS === "web" ? 67 : 0 },
         ]}
       >
+        {pendingInvites > 0 && (
+          <TouchableOpacity
+            onPress={() => router.push("/caregivers" as any)}
+            accessibilityRole="button"
+            accessibilityLabel={`You have ${pendingInvites} caregiver invite${pendingInvites > 1 ? "s" : ""}. Tap to accept or decline.`}
+            style={{ marginHorizontal: 16, marginTop: insets.top + 8, padding: 14, minHeight: 56, borderRadius: 14, backgroundColor: colors.accent + "18", borderWidth: 1, borderColor: colors.accent, flexDirection: "row", alignItems: "center", gap: 10 }}
+          >
+            <Ionicons name="mail-unread" size={22} color={colors.accent} />
+            <Text style={{ flex: 1, fontSize: 14, fontFamily: "Inter_600SemiBold", color: colors.foreground }}>
+              Someone invited you as their caregiver — tap to accept or decline
+            </Text>
+            <Ionicons name="chevron-forward" size={18} color={colors.accent} />
+          </TouchableOpacity>
+        )}
         {envMode === "demo" && (
           <View style={[styles.demoBanner, { backgroundColor: "#B45309" }]}>
             <Ionicons name="flask" size={14} color="#fff" />
@@ -1272,6 +1305,12 @@ export default function DashboardScreen() {
             <View style={[styles.conditionPill, { backgroundColor: accentColor + "18" }]}>
               <Ionicons name={condConfig.icon as any} size={13} color={accentColor} />
               <Text style={[styles.conditionPillText, { color: accentColor }]}>{condConfig.shortLabel}</Text>
+            </View>
+            <View style={[styles.conditionPill, { backgroundColor: colors.muted }]}>
+              <Ionicons name={authMode === "account" ? "cloud-done" : "phone-portrait"} size={13} color={colors.mutedForeground} />
+              <Text style={[styles.conditionPillText, { color: colors.mutedForeground }]}>
+                {authMode === "account" ? "Account" : "Private"}
+              </Text>
             </View>
             <TouchableOpacity
               onPress={() => router.push("/(tabs)/alerts")}
@@ -1482,29 +1521,81 @@ export default function DashboardScreen() {
       <VoiceLogModal visible={showVoiceLog} onClose={() => setShowVoiceLog(false)} />
       <VisualFoodModal visible={showVisualFood} onClose={() => setShowVisualFood(false)} />
 
-      {/* SOS Button */}
-      <TouchableOpacity
-        style={[styles.sosFloatBtn, { bottom: insets.bottom + 90 }]}
-        onPress={() => router.push("/sos" as any)}
-        accessibilityLabel="Emergency SOS Mode"
-      >
-        <Ionicons name="alert-circle" size={28} color="#fff" />
-      </TouchableOpacity>
+      {/* Log dock + SOS sit ABOVE the tab bar, side by side — never
+          floating over tappable cards. */}
+      <View style={{ position: "absolute", left: 16, right: 16, bottom: insets.bottom + 84, flexDirection: "row", gap: 10, zIndex: 100 }}>
+        <TouchableOpacity
+          style={[styles.logDock, { backgroundColor: colors.primary, flex: 1, position: "relative", left: 0, right: 0 }]}
+          onPress={() => {
+            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+            setShowLogSheet(true);
+          }}
+          accessibilityRole="button"
+          accessibilityLabel="Log data — choose what to log"
+        >
+          <Ionicons name="add" size={24} color="#fff" />
+          <Text style={styles.logDockText}>Log Data</Text>
+        </TouchableOpacity>
+        <TouchableOpacity
+          style={[styles.sosFloatBtn, { position: "relative", right: 0, width: 96, borderRadius: 28, flexDirection: "row", gap: 6 }]}
+          onPress={() => router.push("/sos" as any)}
+          accessibilityRole="button"
+          accessibilityLabel="Emergency SOS Mode"
+        >
+          <Ionicons name="alert-circle" size={24} color="#fff" />
+          <Text style={{ color: "#fff", fontSize: 16, fontFamily: "Inter_700Bold" }}>SOS</Text>
+        </TouchableOpacity>
+      </View>
 
-      <TouchableOpacity
-        style={[styles.logDock, { backgroundColor: colors.primary, bottom: insets.bottom + 20 }]}
-        onPress={() => {
-          Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-          setShowVoiceLog(true);
-        }}
-      >
-        <Ionicons name="add" size={24} color="#fff" />
-        <Text style={styles.logDockText}>Log Data</Text>
-      </TouchableOpacity>
+      {showLogSheet && (
+        <View style={{ position: "absolute", left: 0, right: 0, top: 0, bottom: 0, backgroundColor: "rgba(0,0,0,0.5)", justifyContent: "flex-end", zIndex: 200 }}>
+          <View style={{ backgroundColor: colors.card, borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: 20, paddingBottom: insets.bottom + 20, gap: 4 }}>
+            <Text style={{ fontSize: 18, fontFamily: "Inter_700Bold", color: colors.foreground, marginBottom: 8 }}>What do you want to log?</Text>
+            {[
+              { label: "Glucose reading", icon: "water", route: "/log-glucose" },
+              { label: "Blood pressure", icon: "heart", route: "/log-bp" },
+              { label: "Meal (manual, free)", icon: "restaurant", route: "/log-meal" },
+              { label: "Insulin dose", icon: "medical", route: "/log-insulin" },
+              { label: "HbA1c result", icon: "flask", route: "/log-a1c" },
+              { label: "Hydration", icon: "cafe", route: "/log-hydration" },
+              { label: "Symptoms", icon: "pulse", route: "/log-symptoms" },
+            ].map((item) => (
+              <TouchableOpacity
+                key={item.route}
+                style={{ flexDirection: "row", alignItems: "center", gap: 12, minHeight: 52 }}
+                accessibilityRole="button"
+                accessibilityLabel={`Log ${item.label}`}
+                onPress={() => { setShowLogSheet(false); router.push(item.route as any); }}
+              >
+                <Ionicons name={item.icon as any} size={22} color={colors.primary} />
+                <Text style={{ fontSize: 16, fontFamily: "Inter_500Medium", color: colors.foreground }}>{item.label}</Text>
+              </TouchableOpacity>
+            ))}
+            <TouchableOpacity
+              style={{ flexDirection: "row", alignItems: "center", gap: 12, minHeight: 52 }}
+              accessibilityRole="button"
+              accessibilityLabel={isPro ? "Voice logging" : "Voice logging is a PRO feature"}
+              onPress={() => { setShowLogSheet(false); if (isPro) setShowVoiceLog(true); else setShowPremium(true); }}
+            >
+              <Ionicons name="mic" size={22} color={colors.primary} />
+              <Text style={{ fontSize: 16, fontFamily: "Inter_500Medium", color: colors.foreground }}>
+                Voice logging{isPro ? "" : " · PRO"}
+              </Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={{ minHeight: 52, alignItems: "center", justifyContent: "center", marginTop: 4 }}
+              accessibilityRole="button" accessibilityLabel="Close log menu"
+              onPress={() => setShowLogSheet(false)}
+            >
+              <Text style={{ fontSize: 16, fontFamily: "Inter_600SemiBold", color: colors.mutedForeground }}>Cancel</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      )}
 
       <AIChatBubble />
       
-      <TourOverlay />
+      {(glucoseReadings.length > 0 || bpReadings.length > 0 || symptomEntries.length > 0) && <TourOverlay />}
     </View>
   );
 }
@@ -1517,7 +1608,7 @@ const styles = StyleSheet.create({
   },
   offlineText: { fontSize: 12, fontFamily: "Inter_500Medium", color: "#fff" },
   scroll: { paddingHorizontal: 16, gap: 16 },
-  header: { flexDirection: "row", justifyContent: "space-between", alignItems: "flex-start" },
+  header: { flexDirection: "column", alignItems: "flex-start", gap: 10 },
   greeting: { fontSize: 14, fontFamily: "Inter_400Regular" },
   name: { fontSize: 26, fontFamily: "Inter_700Bold" },
   proBadge: {
@@ -1525,7 +1616,7 @@ const styles = StyleSheet.create({
     alignSelf: "center", marginTop: 4,
   },
   proText: { fontSize: 10, fontFamily: "Inter_700Bold", color: "#fff" },
-  headerRight: { flexDirection: "row", alignItems: "center", gap: 8 },
+  headerRight: { flexDirection: "row", alignItems: "center", gap: 8, flexWrap: "wrap", maxWidth: "100%" },
   streakHeaderPill: {
     flexDirection: "row",
     alignItems: "center",
@@ -1544,7 +1635,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10, paddingVertical: 6, borderRadius: 20,
   },
   conditionPillText: { fontSize: 12, fontFamily: "Inter_600SemiBold" },
-  bellBtn: { width: 44, height: 44, borderRadius: 22, alignItems: "center", justifyContent: "center", borderWidth: 1 },
+  bellBtn: { width: 48, height: 48, borderRadius: 22, alignItems: "center", justifyContent: "center", borderWidth: 1 },
   bellBadge: { position: "absolute", top: -2, right: -2, width: 18, height: 18, borderRadius: 9, alignItems: "center", justifyContent: "center" },
   bellBadgeText: { color: "#fff", fontSize: 10, fontFamily: "Inter_700Bold" },
   dateText: { fontSize: 13, fontFamily: "Inter_400Regular", marginTop: -8 },

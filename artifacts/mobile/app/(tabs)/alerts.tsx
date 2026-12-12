@@ -94,7 +94,7 @@ export default function AlertsScreen() {
     let unreadCount = 0, criticalCount = 0;
     for (const a of alerts) {
       if (!a.read) unreadCount++;
-      if (a.level === "critical") criticalCount++;
+      if (a.level === "critical" && !a.read) criticalCount++;
     }
     return { unreadCount, criticalCount };
   }, [alerts]);
@@ -141,7 +141,7 @@ export default function AlertsScreen() {
           <View style={styles.criticalHeader}>
             <Ionicons name="alert-circle" size={20} color={colors.critical} />
             <Text style={[styles.criticalTitle, { color: colors.critical }]}>
-              {criticalCount} Critical Alert{criticalCount > 1 ? "s" : ""}
+              {criticalCount} Unread Critical Alert{criticalCount > 1 ? "s" : ""}
             </Text>
           </View>
           <Text style={[styles.criticalDesc, { color: colors.mutedForeground }]}>
@@ -158,8 +158,8 @@ export default function AlertsScreen() {
       <View style={styles.levelList}>
         {[
           { level: "critical", label: "Critical", desc: "Far outside your target range. Act now and consider seeking emergency care.", color: colors.critical },
-          { level: "medium", label: "Medium", desc: "Above your target range. Monitor closely and follow your care plan.", color: colors.warning },
-          { level: "low", label: "Low", desc: "Outside your target range, including low readings.", color: colors.warning },
+          { level: "medium", label: "Medium", desc: "Above your target range. Monitor closely and follow your care plan.", color: "#D97706" },
+          { level: "low", label: "Low", desc: "Below your target range. Follow your care plan for low readings.", color: "#0369A1" },
         ].map((item) => (
           <View key={item.level} style={styles.levelRow}>
             <View style={[styles.levelDot, { backgroundColor: item.color }]} />
@@ -213,7 +213,7 @@ const styles = StyleSheet.create({
   header: { flexDirection: "row", justifyContent: "space-between", alignItems: "flex-start" },
   screenTitle: { fontSize: 28, fontFamily: "Inter_700Bold" },
   unreadCount: { fontSize: 13, fontFamily: "Inter_400Regular" },
-  clearBtn: { paddingHorizontal: 14, paddingVertical: 8, borderRadius: 10, borderWidth: 1 },
+  clearBtn: { paddingHorizontal: 14, minHeight: 48, justifyContent: "center", borderRadius: 10, borderWidth: 1 },
   clearText: { fontSize: 13, fontFamily: "Inter_500Medium" },
   criticalSection: { borderWidth: 1 },
   criticalHeader: { flexDirection: "row", alignItems: "center", gap: 8, marginBottom: 8 },

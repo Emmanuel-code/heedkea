@@ -121,7 +121,8 @@ type Row =
   | { kind: "glucose"; id: string; timestamp: number; value: number; mealContext?: string; notes?: string }
   | { kind: "bp"; id: string; timestamp: number; systolic: number; diastolic: number; pulse?: number; notes?: string }
   | { kind: "symptom"; id: string; timestamp: number; symptoms: string[]; severity: 1 | 2 | 3 }
-  | { kind: "hydration"; id: string; timestamp: number; glasses: number };
+  | { kind: "hydration"; id: string; timestamp: number; glasses: number }
+  | { kind: "event"; id: string; timestamp: number; eventKind: string; label: string; detail: string };
 
 export default function HistoryScreen() {
   const colors = useColors();
@@ -129,6 +130,7 @@ export default function HistoryScreen() {
   const {
     glucoseReadings, bpReadings, symptomEntries, condition, getConditionConfig, profile,
     deleteGlucoseReading, deleteBPReading, deleteSymptomEntry, getMedicationAdherence, pendingSyncCount,
+    healthEvents, medications,
   } = useApp();
   const condConfig = getConditionConfig();
   const [period, setPeriod] = useState<Period>("week");
@@ -171,16 +173,31 @@ export default function HistoryScreen() {
         .filter((r) => inWindow(r.timestamp))
         .reverse();
     }
+    // Unified timeline: everything logged appears here, whatever the
+    // primary condition — logged data must never seem to vanish.
     const list: Row[] = [];
-    if (condition === "other") {
-      for (const e of symptomEntries) if (inWindow(e.timestamp)) list.push({ kind: "symptom", ...e });
-    } else if (isBP) {
-      for (const r of bpReadings) if (inWindow(r.timestamp)) list.push({ kind: "bp", ...r });
-    } else {
-      for (const r of glucoseReadings) if (inWindow(r.timestamp)) list.push({ kind: "glucose", ...r });
+    for (const r of glucoseReadings) if (inWindow(r.timestamp)) list.push({ kind: "glucose", ...r });
+    for (const r of bpReadings) if (inWindow(r.timestamp)) list.push({ kind: "bp", ...r });
+    for (const e of symptomEntries) if (inWindow(e.timestamp)) list.push({ kind: "symptom", ...e });
+    for (const e of healthEvents) {
+      if (!inWindow(e.timestamp)) continue;
+      list.push({
+        kind: "event", id: e.id, timestamp: e.timestamp, eventKind: e.kind,
+        label: e.kind === "meal" ? `Meal${e.food ? `: ${e.food}` : ""}`
+          : e.kind === "insulin" ? `Insulin ${e.insulinDose ?? ""} units${e.insulinType ? ` (${e.insulinType.replace(/_/g, " ")})` : ""}`
+          : `HbA1c ${e.a1cValue ?? ""}%`,
+        detail: e.kind === "meal" && e.carbsGrams ? `${e.carbsGrams}g carbs` : e.notes ?? "",
+      });
     }
     return list.sort((a, b) => b.timestamp - a.timestamp);
-  }, [activeTab, hydrationDays, condition, isBP, symptomEntries, bpReadings, glucoseReadings, inWindow]);
+  }, [activeTab, hydrationDays, symptomEntries, bpReadings, glucoseReadings, healthEvents, inWindow]);
+
+  // Chart/stats use only the primary metric rows.
+  const primaryRows = useMemo(() => {
+    if (activeTab === "hydration") return rows;
+    const kind = condition === "other" ? "symptom" : isBP ? "bp" : "glucose";
+    return rows.filter((r) => r.kind === kind);
+  }, [rows, activeTab, condition, isBP]);
 
   // Chart thresholds per metric, in display units.
   const thresholds = useMemo(() => {
@@ -202,14 +219,15 @@ export default function HistoryScreen() {
       r.kind === "glucose" ? convertToDisplay(r.value, unit)
       : r.kind === "bp" ? r.systolic
       : r.kind === "symptom" ? r.symptoms.length
-      : r.glasses;
+      : r.kind === "hydration" ? r.glasses
+      : 0;
     if (period === "today") {
-      return rows.slice(0, 12).map(valueOf).reverse();
+      return primaryRows.slice(0, 12).map(valueOf).reverse();
     }
     // Daily averages across the 7 local days (days with no data are skipped,
     // not plotted as zero).
     const byDay = new Map<number, number[]>();
-    for (const r of rows) {
+    for (const r of primaryRows) {
       const day = startOfLocalDay(r.timestamp);
       const arr = byDay.get(day) ?? [];
       arr.push(valueOf(r));
@@ -219,31 +237,32 @@ export default function HistoryScreen() {
       .sort((a, b) => a[0] - b[0])
       .slice(-31) // chart: most recent 31 days; list: everything
       .map(([, vals]) => Math.round((vals.reduce((s, v) => s + v, 0) / vals.length) * 10) / 10);
-  }, [activeTab, period, hydrationDays, rows, unit]);
+  }, [activeTab, period, hydrationDays, primaryRows, unit]);
 
   const stats = useMemo(() => {
-    const vals = rows.map((r) =>
+    const vals = primaryRows.map((r) =>
       r.kind === "glucose" ? convertToDisplay(r.value, unit)
       : r.kind === "bp" ? r.systolic
       : r.kind === "symptom" ? r.symptoms.length
-      : r.glasses
+      : r.kind === "hydration" ? r.glasses
+      : 0
     );
     if (!vals.length) return { avg: 0, min: 0, max: 0, inRange: 0, count: 0 };
     const avg = Math.round((vals.reduce((s, v) => s + v, 0) / vals.length) * 10) / 10;
-    const inRangeCount = rows.filter((r) => {
+    const inRangeCount = primaryRows.filter((r) => {
       if (r.kind === "glucose") return r.value >= profile.lowThreshold && r.value <= profile.highThreshold;
       if (r.kind === "bp") return r.systolic < profile.bpSystolicTarget && r.diastolic < profile.bpDiastolicTarget;
       if (r.kind === "symptom") return r.severity === 1;
-      return r.glasses >= 8;
+      return r.kind === "hydration" ? r.glasses >= 8 : false;
     }).length;
     return {
       avg,
       min: Math.min(...vals),
       max: Math.max(...vals),
-      inRange: Math.round((inRangeCount / rows.length) * 100),
-      count: rows.length,
+      inRange: Math.round((inRangeCount / primaryRows.length) * 100),
+      count: primaryRows.length,
     };
-  }, [rows, unit, profile.lowThreshold, profile.highThreshold, profile.bpSystolicTarget, profile.bpDiastolicTarget]);
+  }, [primaryRows, unit, profile.lowThreshold, profile.highThreshold, profile.bpSystolicTarget, profile.bpDiastolicTarget]);
 
   // Honest, data-derived summary. No canned/AI text.
   const summary = useMemo(() => {
@@ -293,6 +312,26 @@ export default function HistoryScreen() {
           e.symptoms.join("; "), e.notes ?? "",
         ].map(csvCell).join(","));
       }
+      for (const e of [...healthEvents].sort((a, b) => a.timestamp - b.timestamp)) {
+        lines.push([
+          e.kind, new Date(e.timestamp).toISOString(),
+          e.kind === "insulin" ? e.insulinDose ?? "" : e.kind === "meal" ? e.carbsGrams ?? "" : e.a1cValue ?? "",
+          e.kind === "insulin" ? "units" : e.kind === "meal" ? "g carbs" : "% HbA1c",
+          "", "", e.insulinType ?? e.food ?? "", e.notes ?? "",
+        ].map(csvCell).join(","));
+      }
+      const hyd = await getHydrationHistory(null).catch(() => []);
+      for (const d of hyd) {
+        if (d.glasses > 0) lines.push([
+          "hydration", new Date(d.timestamp).toISOString(), d.glasses, "glasses", "", "", "", "",
+        ].map(csvCell).join(","));
+      }
+      for (const m of medications) {
+        lines.push([
+          "medication", "", m.dosage ?? "", "", "", "",
+          `${m.name} · ${m.frequency ?? ""} · ${(m.times ?? []).join(" ")}`, "",
+        ].map(csvCell).join(","));
+      }
       if (lines.length === 1) {
         Alert.alert("Nothing to export", "Log a reading first, then export your data.");
         return;
@@ -310,7 +349,7 @@ export default function HistoryScreen() {
     } finally {
       setExporting(false);
     }
-  }, [exporting, glucoseReadings, bpReadings, symptomEntries, unit]);
+  }, [exporting, glucoseReadings, bpReadings, symptomEntries, unit, healthEvents, medications]);
 
   const confirmDelete = useCallback((label: string, onDelete: () => void) => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
@@ -348,10 +387,14 @@ export default function HistoryScreen() {
       context = `Severity: ${item.severity === 1 ? "Mild" : item.severity === 2 ? "Moderate" : "Severe"}`;
       onDelete = () => deleteSymptomEntry(item.id);
       deleteLabel = "symptom entry";
-    } else {
+    } else if (item.kind === "hydration") {
       dotColor = item.glasses >= 8 ? colors.success : item.glasses >= 4 ? colors.warning : colors.critical;
       value = <>{item.glasses} <Text style={{ color: colors.mutedForeground, fontSize: 12 }}>glasses</Text></>;
       context = "Goal: 8 glasses";
+    } else {
+      dotColor = colors.primary;
+      value = item.label;
+      context = item.detail;
     }
     return (
       <View style={[styles.readingRow, { borderBottomColor: colors.border, backgroundColor: colors.card, paddingHorizontal: 16 }]}>
@@ -364,7 +407,7 @@ export default function HistoryScreen() {
         {onDelete && (
           <TouchableOpacity
             onPress={() => confirmDelete(deleteLabel, onDelete!)}
-            style={{ padding: 8, minWidth: 44, minHeight: 44, justifyContent: "center", alignItems: "center" }}
+            style={{ padding: 8, minWidth: 48, minHeight: 48, justifyContent: "center", alignItems: "center" }}
             accessibilityRole="button"
             accessibilityLabel={`Delete ${deleteLabel}`}
           >
@@ -380,12 +423,12 @@ export default function HistoryScreen() {
 
   const header = (
     <View style={{ gap: 16 }}>
-      <View style={[styles.topHeader, { paddingTop: insets.top + 8 }]}>
+      <View style={[styles.topHeader, { paddingTop: insets.top + 8, flexDirection: "column", alignItems: "stretch", gap: 12 }]}>
         <View style={{ flex: 1 }}>
           <Text style={[styles.screenTitle, { color: colors.foreground }]}>History</Text>
           <View style={{ flexDirection: "row", alignItems: "center", gap: 12, marginTop: 4, flexWrap: "wrap" }}>
             <TouchableOpacity
-              style={[styles.exportBtn, { minHeight: 44 }]}
+              style={[styles.exportBtn, { minHeight: 48 }]}
               onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); exportCSV(); }}
               accessibilityRole="button"
               accessibilityLabel="Export your data as CSV"
@@ -394,7 +437,7 @@ export default function HistoryScreen() {
               <Text style={[styles.exportText, { color: colors.accent }]}>{exporting ? "Exporting…" : "Export CSV (free)"}</Text>
             </TouchableOpacity>
             <TouchableOpacity
-              style={[styles.exportBtn, { minHeight: 44 }]}
+              style={[styles.exportBtn, { minHeight: 48 }]}
               onPress={() => {
                 Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
                 shareClinicalSummary({
@@ -403,7 +446,9 @@ export default function HistoryScreen() {
                   glucoseReadings,
                   bpReadings,
                   adherencePercentage: getMedicationAdherence(),
-                });
+                }).then((r: any) => {
+                  if (r && r.ok === false) Alert.alert("Doctor summary not shared", r.message || "The summary could not be created. Please try again.");
+                }).catch(() => Alert.alert("Doctor summary not shared", "The summary could not be created. Please try again."));
               }}
               accessibilityRole="button"
               accessibilityLabel="Share doctor summary"
@@ -483,10 +528,10 @@ export default function HistoryScreen() {
 
       <View style={styles.statsRow}>
         {[
-          { label: "Average", value: `${stats.avg}`, unit: thresholds.unitLabel, color: accentColor },
-          { label: activeTab === "hydration" ? "Goal Rate" : condition === "other" ? "Mild Entries" : "In Target", value: `${stats.inRange}%`, unit: "", color: colors.success },
-          { label: "Highest", value: `${stats.max}`, unit: thresholds.unitLabel, color: colors.warning },
-          { label: "Lowest", value: `${stats.min}`, unit: thresholds.unitLabel, color: colors.critical },
+          { label: "Average", value: stats.count ? `${stats.avg}` : "—", unit: stats.count ? thresholds.unitLabel : "", color: accentColor },
+          { label: activeTab === "hydration" ? "Goal Rate" : condition === "other" ? "Mild Entries" : "In Target", value: stats.count ? `${stats.inRange}%` : "—", unit: "", color: colors.success },
+          { label: "Highest", value: stats.count ? `${stats.max}` : "—", unit: stats.count ? thresholds.unitLabel : "", color: colors.warning },
+          { label: "Lowest", value: stats.count ? `${stats.min}` : "—", unit: stats.count ? thresholds.unitLabel : "", color: colors.critical },
         ].map((s) => (
           <View key={s.label} style={[styles.statCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
             <Text style={[styles.statValue, { color: s.color }]}>{s.value}</Text>
@@ -554,7 +599,7 @@ const styles = StyleSheet.create({
   exportBtn: { flexDirection: "row", alignItems: "center", gap: 5, marginTop: 4 },
   exportText: { fontSize: 13, fontFamily: "Inter_600SemiBold" },
   periodToggle: { flexDirection: "row", borderRadius: 10, padding: 4 },
-  periodBtn: { paddingHorizontal: 14, paddingVertical: 6, borderRadius: 8 },
+  periodBtn: { flex: 1, minHeight: 48, alignItems: "center", justifyContent: "center", paddingHorizontal: 8, borderRadius: 8 },
   periodText: { fontSize: 13, fontFamily: "Inter_600SemiBold" },
   chartTitle: { fontSize: 16, fontFamily: "Inter_600SemiBold", marginBottom: 16 },
   chartContainer: { overflow: "hidden" },
