@@ -4,8 +4,10 @@
  *
  * The number shown/dialled everywhere (SOS, critical-reading copy,
  * alerts, learn/privacy) comes from the user's selected country:
- * defaulted from the signup phone country code or device locale/
- * timezone, editable in Settings, persisted on device. Countries not
+ * defaulted from device locale/region (then timezone), chosen
+ * explicitly in profile setup and editable in Settings, persisted
+ * on device. It deliberately does NOT depend on any phone number or
+ * login method — the same number applies however the user signs in. Countries not
  * in the verified map fall back to 112 with an honest label — the UI
  * must say it may not be the local number rather than pretending.
  *
@@ -242,20 +244,15 @@ export function countryIsoForTimezone(timezone: string | null | undefined): stri
 }
 
 /**
- * Best default country before the user chooses: signup phone number
- * first (strongest signal), then device locale, then timezone.
+ * Best default country before the user chooses: device locale/region
+ * first, then timezone. Never a phone number or login credential.
  * Null when nothing is known (caller uses the 112 fallback label).
  */
 export function deriveDefaultCountryIso(input: {
-  phoneNumber?: string | null;
   locale?: string | null;
   timezone?: string | null;
 }): string | null {
-  return (
-    countryIsoForPhoneNumber(input.phoneNumber) ??
-    countryIsoForLocale(input.locale) ??
-    countryIsoForTimezone(input.timezone)
-  );
+  return countryIsoForLocale(input.locale) ?? countryIsoForTimezone(input.timezone);
 }
 
 /** Serialise the user's chosen country for AsyncStorage. */

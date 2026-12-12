@@ -63,6 +63,7 @@ export type QuestionType =
   | "number_input"
   | "text_input"
   | "year_picker"
+  | "country_picker"
   | "slider";
 
 export interface SetupQuestion {

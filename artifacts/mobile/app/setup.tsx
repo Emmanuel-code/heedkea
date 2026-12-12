@@ -18,6 +18,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useColors } from "@/hooks/useColors";
 import { useApp } from "@/context/AppContext";
 import { getConditionConfig, SetupQuestion } from "@/constants/conditions";
+import { countryByIso, EMERGENCY_COUNTRIES, OTHER_COUNTRY } from "@/lib/emergencyNumber";
 
 const YEAR_NOW = new Date().getFullYear();
 const YEARS = Array.from({ length: 60 }, (_, i) => YEAR_NOW - i);
@@ -65,6 +66,15 @@ const PERSONAL_QUESTIONS: SetupQuestion[] = [
   },
 ];
 
+const COUNTRY_QUESTION: SetupQuestion = {
+  id: "country",
+  question: "Which country are you in?",
+  subtitle: "SOS and emergency messages use this country's emergency number. We guessed from your device region — change it if it is wrong. You can change it later in Settings.",
+  type: "country_picker",
+  key: "emergencyCountry",
+  required: true,
+};
+
 const GLUCOSE_UNIT_QUESTION: SetupQuestion = {
   id: "glucose_unit",
   question: "Which unit does your meter or lab use?",
@@ -83,18 +93,20 @@ const USED_CONDITION_KEYS = new Set(["diagnosisYear", "weight", "bpTarget"]);
 export default function SetupScreen() {
   const colors = useColors();
   const insets = useSafeAreaInsets();
-  const { condition, updateProfile } = useApp();
+  const { condition, updateProfile, emergencyCountry, setEmergencyCountry } = useApp();
   const config = getConditionConfig(condition ?? "type2_diabetes");
 
   const isDiabetes = condition === "type1_diabetes" || condition === "type2_diabetes";
   const allQuestions = [
     ...PERSONAL_QUESTIONS.slice(0, 2),
+    COUNTRY_QUESTION,
     ...(isDiabetes ? [GLUCOSE_UNIT_QUESTION] : []),
     ...config.setupQuestions.filter((q) => USED_CONDITION_KEYS.has(q.key)),
     ...PERSONAL_QUESTIONS.slice(2),
   ];
   const [currentIndex, setCurrentIndex] = useState(0);
-  const [answers, setAnswers] = useState<Record<string, string | string[]>>({ glucoseUnit: "mmol/L" });
+  const [answers, setAnswers] = useState<Record<string, string | string[]>>({ glucoseUnit: "mmol/L", emergencyCountry });
+  const [countrySearch, setCountrySearch] = useState("");
   const [error, setError] = useState("");
   const [textVal, setTextVal] = useState("");
   const [numberVal, setNumberVal] = useState("");
@@ -132,6 +144,7 @@ export default function SetupScreen() {
       return numberVal.length > 0 && (current.min == null || n >= current.min) && (current.max == null || n <= current.max);
     }
     if (current.type === "single_choice") return !!answers[current.key];
+    if (current.type === "country_picker") return !!answers[current.key];
     if (current.type === "multiple_choice") return multiSel.length > 0;
     return true;
   };
@@ -141,6 +154,7 @@ export default function SetupScreen() {
     if (current.type === "number_input") return numberVal;
     if (current.type === "year_picker") return selectedYear.toString();
     if (current.type === "single_choice") return (answers[current.key] as string) ?? "";
+    if (current.type === "country_picker") return (answers[current.key] as string) ?? emergencyCountry;
     if (current.type === "multiple_choice") return multiSel;
     return "";
   };
@@ -231,6 +245,7 @@ export default function SetupScreen() {
     if (finalAnswers.diagnosisYear) u.diagnosisYear = parseInt(finalAnswers.diagnosisYear as string);
     if (finalAnswers.bpTarget === "130_80") { u.bpSystolicTarget = 130; u.bpDiastolicTarget = 80; }
     else if (finalAnswers.bpTarget === "140_90") { u.bpSystolicTarget = 140; u.bpDiastolicTarget = 90; }
+    if (finalAnswers.emergencyCountry) setEmergencyCountry(finalAnswers.emergencyCountry as string);
     updateProfile(u);
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
     router.replace("/(tabs)");
@@ -361,6 +376,64 @@ export default function SetupScreen() {
                   </TouchableOpacity>
                 );
               })}
+            </View>
+          )}
+
+          {/* Country picker (emergency number) */}
+          {current.type === "country_picker" && (
+            <View style={styles.options}>
+              <View style={[styles.inputWrap, { borderColor: colors.border, backgroundColor: colors.card, paddingVertical: 10 }]}>
+                <TextInput
+                  style={{ fontSize: 16, fontFamily: "Inter_400Regular", color: colors.foreground }}
+                  value={countrySearch}
+                  onChangeText={setCountrySearch}
+                  placeholder="Search country"
+                  placeholderTextColor={colors.mutedForeground}
+                  autoCapitalize="none"
+                  accessibilityLabel="Search country"
+                />
+              </View>
+              <Text style={{ fontSize: 14, fontFamily: "Inter_500Medium", color: colors.mutedForeground }}>
+                Selected: {countryByIso((answers.emergencyCountry as string) || emergencyCountry).name} · emergency {countryByIso((answers.emergencyCountry as string) || emergencyCountry).emergency}
+                {((answers.emergencyCountry as string) || emergencyCountry) === "OTHER" ? " (112 fallback — may not be your local number)" : ""}
+              </Text>
+              {[...EMERGENCY_COUNTRIES, OTHER_COUNTRY]
+                .filter((c) => c.name.toLowerCase().includes(countrySearch.trim().toLowerCase()))
+                .map((c) => {
+                  const sel = ((answers.emergencyCountry as string) || emergencyCountry) === c.iso;
+                  return (
+                    <TouchableOpacity
+                      key={c.iso}
+                      style={[styles.optCard, {
+                        backgroundColor: sel ? accentColor + "14" : colors.card,
+                        borderColor: sel ? accentColor : colors.border,
+                        borderWidth: sel ? 2 : 1,
+                        minHeight: 52,
+                      }]}
+                      accessibilityRole="radio"
+                      accessibilityState={{ selected: sel }}
+                      accessibilityLabel={`${c.name}, emergency number ${c.emergency}`}
+                      onPress={() => {
+                        Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                        setAnswers((prev) => ({ ...prev, emergencyCountry: c.iso }));
+                        setEmergencyCountry(c.iso);
+                      }}
+                      activeOpacity={0.8}
+                    >
+                      <View style={{ flex: 1 }}>
+                        <Text style={[styles.optLabel, { color: sel ? accentColor : colors.foreground }]}>{c.name}</Text>
+                        <Text style={[styles.optSub, { color: colors.mutedForeground }]}>
+                          Emergency: {c.emergency}{c.note ? ` · ${c.note}` : ""}
+                        </Text>
+                      </View>
+                      {sel && (
+                        <View style={[styles.checkCircle, { backgroundColor: accentColor }]}>
+                          <Ionicons name="checkmark" size={12} color="#fff" />
+                        </View>
+                      )}
+                    </TouchableOpacity>
+                  );
+                })}
             </View>
           )}
 

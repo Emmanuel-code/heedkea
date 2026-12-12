@@ -54,7 +54,7 @@ test("emergency mapping: no duplicate ISO, every entry dialable", () => {
   }
 });
 
-test("derivation: signup phone country code wins", () => {
+test("dial-code helpers (not used for emergency default)", () => {
   assert.equal(countryIsoForDialCode("+233"), "GH");
   assert.equal(countryIsoForDialCode("44"), "GB");
   assert.equal(countryIsoForDialCode("+999"), null);
@@ -62,9 +62,11 @@ test("derivation: signup phone country code wins", () => {
   assert.equal(countryIsoForPhoneNumber("+442071234567"), "GB");
   assert.equal(countryIsoForPhoneNumber("002542071234567"), "KE");
   assert.equal(countryIsoForPhoneNumber("0244123456"), null); // local format: unknown
+  // Derivation must NOT depend on a phone number / login method:
+  // locale wins, and a phone-shaped input is simply not accepted.
   assert.equal(
-    deriveDefaultCountryIso({ phoneNumber: "+2348012345678", locale: "en-US", timezone: "Europe/London" }),
-    "NG"
+    deriveDefaultCountryIso({ locale: "en-US", timezone: "Europe/London" }),
+    "US"
   );
 });
 

@@ -623,11 +623,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       updates.syncEnabled = safeParse(data.syncEnabled, true);
       updates.isPro = safeParse(data.isPro, false);
       // Emergency country: the user's saved choice wins; otherwise
-      // derive from the signup phone number, then locale/timezone.
+      // derive from device locale/region, then timezone. Never from
+      // a phone number or login method.
       updates.emergencyCountry =
         parseStoredEmergencyCountry(data[EMERGENCY_COUNTRY_STORAGE_KEY]) ??
         deriveDefaultCountryIso({
-          phoneNumber: updates.phoneNumber,
           locale: (() => { try { return Intl.DateTimeFormat().resolvedOptions().locale; } catch { return null; } })(),
           timezone: (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone; } catch { return null; } })(),
         }) ??
