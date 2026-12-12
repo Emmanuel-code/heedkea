@@ -28,6 +28,7 @@ import * as Notifications from "expo-notifications";
 import * as FileSystem from "expo-file-system";
 import * as Sharing from "expo-sharing";
 import { convertToDisplay, convertToStore, formatGlucose } from "@/lib/units";
+import { countryByIso, EMERGENCY_COUNTRIES, OTHER_COUNTRY } from "@/lib/emergencyNumber";
 
 const BIOMETRICS_KEY = "biometricsEnabled";
 
@@ -81,6 +82,7 @@ export default function SettingsScreen() {
     authMode, cloudUserId, lastSyncedAt, syncEnabled, isSyncing,
     setPin, setSyncEnabled, syncToCloud, lock,
     isPro, restorePro, setGlucoseUnit, glucoseReadings, bpReadings, symptomEntries, clearAllData, deleteAccount,
+    syncHealthData, emergencyCountry, emergencyNumber, setEmergencyCountry,
     apiKey, setApiKey,
   } = app;
   // Backup export/import is provided by AppContext (exportBackup /
@@ -120,6 +122,10 @@ export default function SettingsScreen() {
   const [exporting, setExporting] = useState(false);
   const [backupBusy, setBackupBusy] = useState(false);
   const [restoring, setRestoring] = useState(false);
+  const [healthSyncing, setHealthSyncing] = useState(false);
+  const [healthSyncStatus, setHealthSyncStatus] = useState<string | null>(null);
+  const [showCountryPicker, setShowCountryPicker] = useState(false);
+  const [countrySearch, setCountrySearch] = useState("");
 
   useEffect(() => {
     AsyncStorage.getItem(BIOMETRICS_KEY)
@@ -207,17 +213,53 @@ export default function SettingsScreen() {
     if (restoring) return;
     setRestoring(true);
     try {
-      const ok = await restorePro();
-      Alert.alert(
-        ok ? "Restored" : "Nothing to restore",
-        ok
-          ? "Your HEEDKEA PRO subscription is active on this phone."
-          : "No active HEEDKEA PRO subscription was found for this store account. On a new phone, sign in with the same Google Play (or Apple ID) account you subscribed with, then tap Restore Purchases again."
-      );
+      const result = await restorePro();
+      if (result.ok) {
+        Alert.alert("Restored", "Your HEEDKEA PRO subscription is active on this phone.");
+      } else if (result.code === "unavailable") {
+        Alert.alert("Restore unavailable", result.message);
+      } else if (result.code === "nothing_to_restore") {
+        Alert.alert("Nothing to restore", result.message);
+      } else {
+        Alert.alert("Restore failed", result.message);
+      }
     } catch {
       Alert.alert("Restore failed", "Purchases could not be restored. Check your connection, make sure you are signed in with the same Google Play account you subscribed with, and try again.");
     } finally {
       setRestoring(false);
+    }
+  };
+
+  const handleHealthSync = async () => {
+    if (Platform.OS !== "ios") {
+      Alert.alert(
+        "Apple HealthKit not available",
+        "Apple HealthKit import works on iPhone only. There is no Android health sync yet — log readings manually or scan your meter screen, which stays free."
+      );
+      return;
+    }
+    if (!isPro) {
+      Alert.alert(
+        "HEEDKEA PRO feature",
+        "Importing glucose and blood pressure from Apple HealthKit is included with HEEDKEA PRO.",
+        [
+          { text: "Later", style: "cancel" },
+          { text: "View Plans", onPress: () => router.push("/paywall" as any) },
+        ]
+      );
+      return;
+    }
+    if (healthSyncing) return;
+    setHealthSyncing(true);
+    try {
+      const result = await syncHealthData();
+      setHealthSyncStatus(`${result.message} (checked ${new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })})`);
+      Alert.alert(result.success ? "Apple Health sync" : "Apple Health sync did not run", result.message);
+    } catch {
+      setHealthSyncStatus("Apple Health sync failed. Nothing was imported.");
+      Alert.alert("Apple Health sync failed", "Nothing was imported. Check Health app permissions for HEEDKEA and try again.");
+    } finally {
+      setHealthSyncing(false);
     }
   };
 
@@ -608,6 +650,23 @@ export default function SettingsScreen() {
       ],
     },
     {
+      title: "Emergency",
+      items: [
+        {
+          label: "Country & Emergency Number",
+          value: emergencyCountry === "OTHER"
+            ? `Other · ${emergencyNumber} (fallback — may not be local)`
+            : `${countryByIso(emergencyCountry).name} · ${emergencyNumber}${countryByIso(emergencyCountry).note ? ` (${countryByIso(emergencyCountry).note})` : ""}`,
+          icon: "call",
+          iconColor: colors.destructive,
+          onPress: () => {
+            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+            setShowCountryPicker(true);
+          },
+        },
+      ],
+    },
+    {
       title: "Circle of Care",
       items: [
         {
@@ -715,6 +774,22 @@ export default function SettingsScreen() {
       ],
     },
 
+    {
+      title: "Apple Health",
+      items: [
+        {
+          label: healthSyncing ? "Syncing Apple Health…" : "Sync Apple Health Now",
+          value: Platform.OS !== "ios"
+            ? "iPhone only — no Android health sync yet"
+            : !isPro
+              ? "Included with HEEDKEA PRO"
+              : healthSyncStatus ?? "Import glucose & BP from HealthKit",
+          icon: "heart",
+          iconColor: colors.destructive,
+          onPress: handleHealthSync,
+        },
+      ],
+    },
     {
       title: "Subscription",
       items: [
@@ -1173,6 +1248,64 @@ export default function SettingsScreen() {
         </Text>
       </ScrollView>
       </KeyboardAvoidingView>
+
+      {/* Country / emergency-number picker */}
+      <Modal visible={showCountryPicker} animationType="slide" presentationStyle="pageSheet" onRequestClose={() => setShowCountryPicker(false)}>
+        <View style={[styles.modalContainer, { backgroundColor: colors.background }]}>
+          <View style={styles.modalHeader}>
+            <TouchableOpacity
+              onPress={() => setShowCountryPicker(false)}
+              accessibilityRole="button"
+              accessibilityLabel="Close country picker"
+              style={{ width: 48, height: 48, alignItems: "center", justifyContent: "center" }}
+            >
+              <Ionicons name="close" size={22} color={colors.mutedForeground} />
+            </TouchableOpacity>
+            <Text style={[styles.modalTitle, { color: colors.foreground }]}>Country & Emergency Number</Text>
+            <View style={{ width: 48 }} />
+          </View>
+          <Text style={[styles.modalSubtitle, { color: colors.mutedForeground }]}>
+            SOS and emergency messages will use this country's number. Currently: {countryByIso(emergencyCountry).name} · {emergencyNumber}
+            {emergencyCountry === "OTHER" ? " (112 fallback — it may not be your local emergency number)" : ""}
+          </Text>
+          <TextInput
+            style={[styles.editInput, { backgroundColor: colors.muted, borderColor: colors.border, color: colors.foreground, marginVertical: 12 }]}
+            value={countrySearch}
+            onChangeText={setCountrySearch}
+            placeholder="Search country"
+            placeholderTextColor={colors.mutedForeground}
+            accessibilityLabel="Search country"
+            autoCapitalize="none"
+          />
+          <ScrollView keyboardShouldPersistTaps="handled">
+            {[...EMERGENCY_COUNTRIES, OTHER_COUNTRY]
+              .filter((c) => c.name.toLowerCase().includes(countrySearch.trim().toLowerCase()))
+              .map((c) => (
+                <TouchableOpacity
+                  key={c.iso}
+                  style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", minHeight: 52, paddingHorizontal: 8, borderBottomWidth: 1, borderBottomColor: colors.border }}
+                  accessibilityRole="radio"
+                  accessibilityState={{ selected: emergencyCountry === c.iso }}
+                  accessibilityLabel={`${c.name}, emergency number ${c.emergency}`}
+                  onPress={() => {
+                    setEmergencyCountry(c.iso);
+                    setShowCountryPicker(false);
+                    setCountrySearch("");
+                    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+                  }}
+                >
+                  <View style={{ flex: 1 }}>
+                    <Text style={{ fontSize: 15, fontFamily: "Inter_600SemiBold", color: colors.foreground }}>{c.name}</Text>
+                    <Text style={{ fontSize: 13, fontFamily: "Inter_400Regular", color: colors.mutedForeground }}>
+                      Emergency: {c.emergency}{c.note ? ` · ${c.note}` : ""}
+                    </Text>
+                  </View>
+                  {emergencyCountry === c.iso && <Ionicons name="checkmark" size={20} color={colors.primary} />}
+                </TouchableOpacity>
+              ))}
+          </ScrollView>
+        </View>
+      </Modal>
 
       {/* PIN Setup Modal */}
       <Modal visible={showPinSetup} animationType="slide" presentationStyle="pageSheet" onRequestClose={() => setShowPinSetup(false)}>

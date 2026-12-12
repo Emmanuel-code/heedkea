@@ -21,6 +21,7 @@ import { useColors } from "@/hooks/useColors";
 import { useApp, AuthMode } from "@/context/AppContext";
 import { supabase } from "@/lib/supabase";
 import { isWeakPin } from "@/lib/clinical";
+import { countryIsoForDialCode } from "@/lib/emergencyNumber";
 
 type Step = "choose" | "pin_setup" | "pin_confirm" | "phone" | "otp" | "success";
 
@@ -119,7 +120,7 @@ function detectDefaultCountryCode(): string {
 export default function AuthScreen() {
   const colors = useColors();
   const insets = useSafeAreaInsets();
-  const { setAuthenticated, setPhoneNumber, setAuthMode, setPin, setCloudUserId, setSyncEnabled, restoreFromCloud } = useApp();
+  const { setAuthenticated, setPhoneNumber, setAuthMode, setPin, setCloudUserId, setSyncEnabled, restoreFromCloud, setEmergencyCountry } = useApp();
 
   const [step, setStep] = useState<Step>("choose");
   const [chosenMode, setChosenMode] = useState<AuthMode>("local");
@@ -247,6 +248,10 @@ export default function AuthScreen() {
         return;
       }
       setPhoneNumber(digits);
+      // Default the emergency number's country from the signup
+      // country code (editable later in Settings).
+      const iso = countryIsoForDialCode(countryCode);
+      if (iso) setEmergencyCountry(iso);
       setStep("otp");
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
     } catch (e: any) {

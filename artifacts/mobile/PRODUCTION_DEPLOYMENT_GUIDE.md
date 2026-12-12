@@ -89,12 +89,22 @@ The app uses **RevenueCat** to handle pro feature gating.
 
 1.  **Entitlements**: Create an entitlement with ID `pro`.
 2.  **Offerings**: Create a `default` offering.
-3.  **Packages**: 
-    *   `monthly`: Link to product ID `mplus_999_1m` (Standard Monthly).
-    *   `annual`: Link to product ID `mplus_7999_1y` (Annual with 7-day trial).
-4.  **API Keys**: Add your keys to `lib/purchases.ts`:
-    *   `apple`: Your iOS API Key.
-    *   `google`: Your Android API Key.
+3.  **Packages** (must match Play Console / App Store Connect and
+    `PLAY_STORE_CHECKLIST.md` — these are the real product IDs):
+    *   `monthly`: Link to product ID `heedkea_pro_monthly`
+        (Play base plan `monthly`, $8.99/month).
+    *   `annual`: Link to product ID `heedkea_pro_annual`
+        (Play base plan `annual`, $49.99/year).
+    *   **No free trial is offered.** The app never promises one; do
+        not add a trial offer in the stores without updating the
+        paywall copy to read it from the store offer first.
+4.  **API Keys**: Keys are **never hard-coded** in `lib/purchases.ts`.
+    Set them as EAS/`.env` public variables, which the app reads at
+    build time:
+    *   `EXPO_PUBLIC_REVENUECAT_IOS_KEY`: RevenueCat iOS public SDK key.
+    *   `EXPO_PUBLIC_REVENUECAT_ANDROID_KEY`: RevenueCat Android public SDK key.
+    Without them the paywall honestly shows "plans unavailable"
+    instead of pretending to sell.
 
 ---
 

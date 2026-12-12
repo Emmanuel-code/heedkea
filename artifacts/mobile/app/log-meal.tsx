@@ -76,7 +76,7 @@ export default function LogMealScreen() {
           <Ionicons name="arrow-back" size={24} color={colors.foreground} />
         </TouchableOpacity>
         <Text style={[styles.headerTitle, { color: colors.foreground }]}>Log Meal</Text>
-        <View style={{ width: 40 }} />
+        <View style={{ width: 48 }} />
       </View>
 
       <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
@@ -116,10 +116,10 @@ export default function LogMealScreen() {
           >
             <GradientCard padding={16} style={{ ...styles.proCard, backgroundColor: colors.primary }}>
               <View style={styles.proHeader}>
-                <Ionicons name="camera" size={20} color="#fff" />
-                <Text style={styles.proTitle}>Scan Meal with AI Vision · PRO</Text>
+                <Ionicons name="camera" size={20} color={colors.primaryForeground} />
+                <Text style={[styles.proTitle, { color: colors.primaryForeground }]}>Scan Meal with AI Vision · PRO</Text>
               </View>
-              <Text style={styles.proDesc}>
+              <Text style={[styles.proDesc, { color: colors.primaryForeground }]}>
                 Take a photo of your plate and let HEEDKEA AI estimate carbs and calories. Check the estimate before saving.
               </Text>
             </GradientCard>
@@ -132,10 +132,10 @@ export default function LogMealScreen() {
           >
             <GradientCard padding={16} style={{ ...styles.proCard, backgroundColor: colors.primary }}>
               <View style={styles.proHeader}>
-                <Ionicons name="camera" size={20} color="#fff" />
-                <Text style={styles.proTitle}>AI Vision Meal Scan · PRO</Text>
+                <Ionicons name="camera" size={20} color={colors.primaryForeground} />
+                <Text style={[styles.proTitle, { color: colors.primaryForeground }]}>AI Vision Meal Scan · PRO</Text>
               </View>
-              <Text style={styles.proDesc}>
+              <Text style={[styles.proDesc, { color: colors.primaryForeground }]}>
                 Photograph your plate for an AI estimate of carbs and calories with HEEDKEA PRO. Logging meals by hand and scanning a glucometer/BP screen stay free.
               </Text>
             </GradientCard>
@@ -151,7 +151,7 @@ export default function LogMealScreen() {
           accessibilityLabel="Save meal log"
           accessibilityRole="button"
         >
-          <Text style={styles.saveBtnText}>{submitting ? "Saving..." : "Save Meal Log"}</Text>
+          <Text style={[styles.saveBtnText, { color: colors.primaryForeground }]}>{submitting ? "Saving..." : "Save Meal Log"}</Text>
         </TouchableOpacity>
       </View>
       <VisualFoodModal visible={showScan} onClose={() => setShowScan(false)} />
@@ -165,7 +165,7 @@ const styles = StyleSheet.create({
     flexDirection: "row", alignItems: "center", justifyContent: "space-between",
     paddingHorizontal: 16, paddingBottom: 12,
   },
-  backBtn: { width: 40, height: 40, justifyContent: "center" },
+  backBtn: { width: 48, height: 48, justifyContent: "center", alignItems: "center" },
   headerTitle: { fontSize: 18, fontFamily: "Inter_700Bold" },
   scroll: { padding: 20, gap: 32 },
   section: { gap: 12 },
@@ -180,9 +180,9 @@ const styles = StyleSheet.create({
   },
   proCard: { borderRadius: 16 },
   proHeader: { flexDirection: "row", alignItems: "center", gap: 8, marginBottom: 6 },
-  proTitle: { color: "#fff", fontSize: 15, fontFamily: "Inter_700Bold" },
-  proDesc: { color: "rgba(255,255,255,0.8)", fontSize: 13, fontFamily: "Inter_400Regular", lineHeight: 18 },
+  proTitle: { fontSize: 15, fontFamily: "Inter_700Bold" },
+  proDesc: { fontSize: 13, fontFamily: "Inter_400Regular", lineHeight: 18 },
   footer: { paddingHorizontal: 20 },
   saveBtn: { height: 56, borderRadius: 18, alignItems: "center", justifyContent: "center" },
-  saveBtnText: { color: "#fff", fontSize: 16, fontFamily: "Inter_700Bold" },
+  saveBtnText: { fontSize: 16, fontFamily: "Inter_700Bold" },
 });

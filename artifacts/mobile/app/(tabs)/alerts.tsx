@@ -88,7 +88,7 @@ const AlertCard = React.memo(function AlertCard({ alert, onRead, unit }: { alert
 export default function AlertsScreen() {
   const colors = useColors();
   const insets = useSafeAreaInsets();
-  const { alerts, markAlertRead, clearAlerts, profile } = useApp();
+  const { alerts, markAlertRead, clearAlerts, profile, emergencyNumber } = useApp();
 
   const { unreadCount, criticalCount } = useMemo(() => {
     let unreadCount = 0, criticalCount = 0;
@@ -145,7 +145,7 @@ export default function AlertsScreen() {
             </Text>
           </View>
           <Text style={[styles.criticalDesc, { color: colors.mutedForeground }]}>
-            Critical readings you logged are recorded here. HEEDKEA does not monitor you continuously and cannot guarantee a caregiver was notified — if you feel unwell, seek care or call 112 in Ghana.
+            Critical readings you logged are recorded here. HEEDKEA does not monitor you continuously and cannot guarantee a caregiver was notified — if you feel unwell, seek care or call {emergencyNumber}.
           </Text>
         </GradientCard>
       )}

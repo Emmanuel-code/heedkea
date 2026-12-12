@@ -1,6 +1,8 @@
 import { Platform } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import Constants from "expo-constants";
+import { purchaseError } from "./purchaseResult";
+import { MAX_AUTOMATIC_ALERT_CONTACTS } from "./proGates";
 
 // Only import native module on mobile to prevent Web crashes
 let Purchases: any;
@@ -18,10 +20,15 @@ const REVENUE_CAT_API_KEYS = {
  * The single truthful HEEDKEA PRO feature list. Both paywalls render this
  * exact list so they can never drift apart. Every item is actually gated
  * on `isPro` in the app today:
- *  - caregivers.tsx: free = 1 caregiver; PRO = adding more than one.
- *    Alerting itself is NOT sold: critical/SOS alerts to your saved
+ *  - caregivers.tsx: free = 1 caregiver in TOTAL (the legacy primary
+ *    caregiver in Settings and Circle of Care entries share the one
+ *    slot; see lib/proGates.ts); PRO = adding more than one. Alerting
+ *    itself is NOT sold: critical/SOS alerts to your saved
  *    caregiver(s) work on the free plan too (delivery still depends on
- *    account mode, network, and provider configuration).
+ *    account mode, network, and provider configuration), and automatic
+ *    alerts go to at most MAX_AUTOMATIC_ALERT_CONTACTS (5) contacts
+ *    per alert — disclosed in the feature copy below, never sold as
+ *    unlimited alerting.
  *  - live-chat.tsx / AIChatBubble: AI companion chat. The Home trend
  *    summary is computed on-device from your readings, is not AI,
  *    and is free for everyone.
@@ -42,8 +49,8 @@ const REVENUE_CAT_API_KEYS = {
 export const PRO_FEATURES: Array<{ icon: string; title: string; desc: string }> = [
   {
     icon: "people",
-    title: "Unlimited Care Circle",
-    desc: "Add more than one caregiver. Free includes 1 caregiver, and critical-reading alerts to your saved caregiver are free on every plan — PRO only lifts the one-caregiver limit.",
+    title: "Care Circle: More Than One Caregiver",
+    desc: `Add more than one caregiver. Free includes 1 caregiver in total (including a primary caregiver saved in Settings), and critical-reading alerts to your saved caregivers are free on every plan — PRO only lifts the one-caregiver limit. Automatic alerts go to up to ${MAX_AUTOMATIC_ALERT_CONTACTS} contacts per alert.`,
   },
   {
     icon: "chatbubbles",
@@ -156,7 +163,7 @@ export const getOfferings = async (): Promise<any | null> => {
 
 export const purchasePackage = async (pack: any): Promise<SubscriptionStatus> => {
   if (!(await initPurchases())) {
-    throw new Error(getPurchasesUnavailableReason() ?? "Purchases are not available in this build.");
+    throw purchaseError("unavailable", getPurchasesUnavailableReason() ?? "Purchases are not available in this build.");
   }
   const { customerInfo } = await Purchases.purchasePackage(pack);
   const status = checkSubscriptionStatus(customerInfo);
@@ -164,7 +171,8 @@ export const purchasePackage = async (pack: any): Promise<SubscriptionStatus> =>
     // Throwing (rather than returning a non-PRO status) matters: callers
     // in AppContext.purchasePro return `true` for any non-throwing result,
     // which previously produced "Welcome to PRO" with nothing granted.
-    throw new Error(
+    throw purchaseError(
+      "not_activated",
       "The purchase finished but HEEDKEA PRO was not activated on this account. If you were charged, tap Restore Purchases, or contact support before paying again."
     );
   }
@@ -174,12 +182,13 @@ export const purchasePackage = async (pack: any): Promise<SubscriptionStatus> =>
 
 export const restorePurchases = async (): Promise<SubscriptionStatus> => {
   if (!(await initPurchases())) {
-    throw new Error(getPurchasesUnavailableReason() ?? "Purchases are not available in this build.");
+    throw purchaseError("unavailable", getPurchasesUnavailableReason() ?? "Purchases are not available in this build.");
   }
   const customerInfo = await Purchases.restorePurchases();
   const status = checkSubscriptionStatus(customerInfo);
   if (!status.isPro) {
-    throw new Error(
+    throw purchaseError(
+      "nothing_to_restore",
       "No active HEEDKEA PRO subscription was found for this store account. Make sure you are signed in with the same Google Play (or Apple ID) account you subscribed with — on a new phone, sign in with that same account first, then tap Restore Purchases."
     );
   }

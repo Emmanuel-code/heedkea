@@ -4,10 +4,12 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { router } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { useColors } from "@/hooks/useColors";
+import { useApp } from "@/context/AppContext";
 
 export default function TermsOfServiceScreen() {
   const colors = useColors();
   const insets = useSafeAreaInsets();
+  const { emergencyNumber, emergencyCountry } = useApp();
 
   const sections = [
     {
@@ -48,7 +50,7 @@ export default function TermsOfServiceScreen() {
     },
     {
       title: "10. Emergency Features",
-      body: "Caregiver alerts and SOS depend on your device, network, and the messaging services involved, and HEEDKEA cannot guarantee that any alert is delivered or received. Automatic SMS/email alerts require a cloud account; in local mode (no account) HEEDKEA opens WhatsApp, SMS, or email for you to confirm sending, and logging a critical reading does not automatically message your caregiver. HEEDKEA is not an emergency service: in an emergency in Ghana, call 112.",
+      body: `Caregiver alerts and SOS depend on your device, network, and the messaging services involved, and HEEDKEA cannot guarantee that any alert is delivered or received. Automatic SMS/email alerts require a cloud account; in local mode (no account) HEEDKEA opens WhatsApp, SMS, or email for you to confirm sending, and logging a critical reading does not automatically message your caregiver. HEEDKEA is not an emergency service: in an emergency, call ${emergencyNumber} (the emergency number for your selected country${emergencyCountry === "OTHER" ? " — 112 is a fallback and may not be your local number; set your country in Settings" : ""}).`,
     },
     {
       title: "11. Changing Phones and Your Data",

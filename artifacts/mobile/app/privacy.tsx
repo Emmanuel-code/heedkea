@@ -4,10 +4,12 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { router } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { useColors } from "@/hooks/useColors";
+import { useApp } from "@/context/AppContext";
 
 export default function PrivacyPolicyScreen() {
   const colors = useColors();
   const insets = useSafeAreaInsets();
+  const { emergencyNumber, emergencyCountry } = useApp();
 
   const sections = [
     {
@@ -36,7 +38,7 @@ export default function PrivacyPolicyScreen() {
     },
     {
       title: "7. Medical Disclaimer",
-      body: "HEEDKEA is a personal health tracking tool. It does not diagnose, predict, or treat any condition, and its AI features can be wrong. It is NOT a substitute for professional medical advice. Always consult a qualified healthcare provider before making medical decisions. In an emergency in Ghana, call 112.",
+      body: `HEEDKEA is a personal health tracking tool. It does not diagnose, predict, or treat any condition, and its AI features can be wrong. It is NOT a substitute for professional medical advice. Always consult a qualified healthcare provider before making medical decisions. In an emergency, call ${emergencyNumber} (the emergency number for your selected country${emergencyCountry === "OTHER" ? " — 112 is a fallback and may not be your local number; set your country in Settings" : ""}).`,
     },
     {
       title: "8. Age Requirement",

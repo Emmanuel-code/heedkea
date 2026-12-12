@@ -113,7 +113,7 @@ function JournalEntryCard({ entry, onDelete }: { entry: BurnoutEntry; onDelete: 
 export default function VoiceJournalScreen() {
   const colors = useColors();
   const insets = useSafeAreaInsets();
-  const { apiKey } = useApp();
+  const { apiKey, emergencyNumber } = useApp();
 
   const [status, setStatus] = useState<"idle" | "recording" | "processing" | "done" | "error">("idle");
   const [entries, setEntries] = useState<BurnoutEntry[]>([]);
@@ -426,15 +426,15 @@ export default function VoiceJournalScreen() {
             <Text style={[styles.interventionTitle, { color: colors.foreground }]}>A Gentle Check-In</Text>
             <Text style={[styles.interventionMsg, { color: colors.mutedForeground }]}>{interventionModal}</Text>
             <Text style={[styles.interventionMsg, { color: colors.foreground }]}>
-              If you might act on thoughts of harming yourself, call 112 now or go to the nearest hospital. You can also tell a trusted person or your caregiver today.
+              If you might act on thoughts of harming yourself, call {emergencyNumber} now or go to the nearest hospital. You can also tell a trusted person or your caregiver today.
             </Text>
             <TouchableOpacity
               style={[styles.interventionBtn, { backgroundColor: "#B91C1C" }]}
-              onPress={() => Linking.openURL("tel:112").catch(() => Alert.alert("Could not dial", "Please dial 112 on your phone."))}
+              onPress={() => Linking.openURL(`tel:${emergencyNumber}`).catch(() => Alert.alert("Could not dial", `Please dial ${emergencyNumber} on your phone.`))}
               accessibilityRole="button"
-              accessibilityLabel="Call emergency number 112"
+              accessibilityLabel={`Call emergency number ${emergencyNumber}`}
             >
-              <Text style={styles.interventionBtnText}>Call 112</Text>
+              <Text style={styles.interventionBtnText}>Call {emergencyNumber}</Text>
             </TouchableOpacity>
             <TouchableOpacity
               style={[styles.interventionBtn, { backgroundColor: "#4F46E5" }]}

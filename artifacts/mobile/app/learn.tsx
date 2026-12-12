@@ -35,7 +35,7 @@ const TABS: Array<{ id: Tab; label: string; icon: string }> = [
  * nothing here pretends to play one. Steps describe what the app
  * actually does today.
  */
-function guideSteps(title: string, description: string): string[] {
+function guideSteps(title: string, description: string, emergencyNumber: string): string[] {
   const t = title.toLowerCase();
   if (t.includes("reminder")) {
     return [
@@ -50,7 +50,7 @@ function guideSteps(title: string, description: string): string[] {
       "Follow the insulin plan your own clinician gave you — HEEDKEA does not calculate or recommend doses.",
       "Log your glucose before meals and at bedtime so patterns are visible in History.",
       "Keep fast-acting carbohydrate with you at all times in case of a low.",
-      "If you feel unwell or your reading is critical, seek medical help first and call 112 in an emergency.",
+      `If you feel unwell or your reading is critical, seek medical help first and call ${emergencyNumber} in an emergency.`,
     ];
   }
   if (t.includes("log") || t.includes("reading") || t.includes("glucose") || t.includes("blood pressure") || t.includes("bp")) {
@@ -88,7 +88,7 @@ function qualifyDosing(text: string): string {
 export default function LearnScreen() {
   const colors = useColors();
   const insets = useSafeAreaInsets();
-  const { condition, getConditionConfig } = useApp();
+  const { condition, getConditionConfig, emergencyNumber } = useApp();
   const condConfig = getConditionConfig();
   const guide = getTreatmentGuide(condition ?? "type2_diabetes");
   const accent = condConfig.accentColor;
@@ -174,7 +174,7 @@ export default function LearnScreen() {
             <View style={[styles.card, { backgroundColor: "#FEF2F2", borderColor: "#FECACA" }]}>
               <View style={styles.alertHeader}>
                 <Ionicons name="warning" size={20} color="#DC2626" />
-                <Text style={[styles.cardTitle, { color: "#991B1B" }]}>Call 112 (emergency) if you experience</Text>
+                <Text style={[styles.cardTitle, { color: "#991B1B" }]}>Call {emergencyNumber} (emergency) if you experience</Text>
               </View>
               {guide.whenToCallEmergency.map((s, i) => (
                 <View key={i} style={styles.bulletRow}>
@@ -184,12 +184,12 @@ export default function LearnScreen() {
               ))}
               <TouchableOpacity
                 style={styles.callBtn}
-                onPress={() => Linking.openURL("tel:112").catch(() => Alert.alert("Could not dial", "Please dial 112 on your phone."))}
+                onPress={() => Linking.openURL(`tel:${emergencyNumber}`).catch(() => Alert.alert("Could not dial", `Please dial ${emergencyNumber} on your phone.`))}
                 accessibilityRole="button"
-                accessibilityLabel="Call emergency number 112"
+                accessibilityLabel={`Call emergency number ${emergencyNumber}`}
               >
                 <Ionicons name="call" size={18} color="#fff" />
-                <Text style={styles.callBtnText}>Call 112</Text>
+                <Text style={styles.callBtnText}>Call {emergencyNumber}</Text>
               </TouchableOpacity>
             </View>
 
@@ -432,7 +432,7 @@ export default function LearnScreen() {
               <ScrollView contentContainerStyle={{ padding: 20, gap: 14 }}>
                 <Text style={[styles.modalTitle, { color: colors.foreground }]}>{selectedTutorial.title}</Text>
                 <Text style={[styles.body, { color: colors.mutedForeground }]}>{selectedTutorial.body}</Text>
-                {guideSteps(selectedTutorial.title, selectedTutorial.body).map((step, i) => (
+                {guideSteps(selectedTutorial.title, selectedTutorial.body, emergencyNumber).map((step, i) => (
                   <View key={i} style={styles.stepRow}>
                     <View style={[styles.stepNum, { backgroundColor: "#0F766E" }]}>
                       <Text style={styles.stepNumText}>{i + 1}</Text>

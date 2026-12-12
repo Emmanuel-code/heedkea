@@ -101,7 +101,7 @@ export default function LabResultsScreen() {
           name: String(m.name ?? "Marker"),
           value: String(m.value ?? "—"),
           unit: m.unit ? String(m.unit) : "",
-          status: m.status ? String(m.status) : "",
+          status: m.flag ? String(m.flag) : m.status ? String(m.status) : "",
         })),
         summary: analysis.summary,
         recommendations: [analysis.recommendation, analysis.physicianNote].filter(Boolean),
@@ -130,12 +130,27 @@ export default function LabResultsScreen() {
     }
   };
 
+  const showProGate = () => {
+    Alert.alert("PRO Feature", "Lab Result AI analysis is a PRO feature. Would you like to upgrade?", [
+      { text: "Later", style: "cancel" },
+      { text: "View Plans", onPress: () => router.push("/paywall" as any) },
+    ]);
+  };
+
+  const handleRetry = () => {
+    // Retry re-runs the same PRO analysis, so it is gated exactly
+    // like a fresh upload (a lapsed subscription must not keep
+    // analysing through the retry button).
+    if (!isPro) {
+      showProGate();
+      return;
+    }
+    if (lastAsset) analyzeAsset(lastAsset);
+  };
+
   const handleUpload = async () => {
     if (!isPro) {
-      Alert.alert("PRO Feature", "Lab Result AI analysis is a PRO feature. Would you like to upgrade?", [
-        { text: "Later", style: "cancel" },
-        { text: "View Plans", onPress: () => router.push("/paywall" as any) },
-      ]);
+      showProGate();
       return;
     }
     // Just-in-time disclosure before any document leaves the device.
@@ -174,7 +189,7 @@ export default function LabResultsScreen() {
           <Ionicons name="arrow-back" size={24} color={colors.foreground} />
         </TouchableOpacity>
         <Text style={[styles.headerTitle, { color: colors.foreground }]}>Lab Results AI</Text>
-        <View style={{ width: 40 }} />
+        <View style={{ width: 48 }} />
       </View>
 
       <ScrollView contentContainerStyle={styles.scroll}>
@@ -188,9 +203,9 @@ export default function LabResultsScreen() {
               Upload a PDF or photo of your blood work. With your permission, it is sent to Google Gemini, which extracts your markers and writes a summary. Always confirm results with your doctor.
             </Text>
             
-            <TouchableOpacity style={[styles.uploadBtn, { backgroundColor: colors.primary }]} onPress={handleUpload} accessibilityLabel="Upload lab document for AI analysis" accessibilityRole="button">
+            <TouchableOpacity style={[styles.uploadBtn, { backgroundColor: colors.primary }]} onPress={handleUpload} accessibilityLabel={isPro ? "Upload lab document for AI analysis" : "Lab Result AI analysis is a HEEDKEA PRO feature. View PRO plans"} accessibilityRole="button">
               <Ionicons name="cloud-upload" size={20} color={colors.primaryForeground} />
-              <Text style={[styles.uploadBtnText, { color: colors.primaryForeground }]}>Upload Document</Text>
+              <Text style={[styles.uploadBtnText, { color: colors.primaryForeground }]}>{isPro ? "Upload Document" : "Upload Document · PRO"}</Text>
             </TouchableOpacity>
           </View>
         )}
@@ -223,7 +238,7 @@ export default function LabResultsScreen() {
             {lastAsset && (
               <TouchableOpacity
                 style={[styles.uploadBtn, { backgroundColor: colors.primary }]}
-                onPress={() => analyzeAsset(lastAsset)}
+                onPress={handleRetry}
                 accessibilityRole="button"
                 accessibilityLabel="Retry analysis with the same document"
               >
@@ -310,7 +325,7 @@ export default function LabResultsScreen() {
 const styles = StyleSheet.create({
   container: { flex: 1 },
   header: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 16, paddingBottom: 12 },
-  backBtn: { width: 40, height: 40, justifyContent: "center" },
+  backBtn: { width: 48, height: 48, justifyContent: "center", alignItems: "center" },
   headerTitle: { fontSize: 18, fontFamily: "Inter_700Bold" },
   scroll: { padding: 20, flexGrow: 1 },
   emptyState: { flex: 1, alignItems: "center", justifyContent: "center", gap: 20, marginTop: 40 },

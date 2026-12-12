@@ -49,11 +49,11 @@ const SUGGESTIONS = [
 export default function LiveChatScreen() {
   const colors = useColors();
   const insets = useSafeAreaInsets();
-  const { profile, askAI, apiMode, isPro } = useApp();
+  const { profile, askAI, apiMode, isPro, emergencyNumber } = useApp();
   const [messages, setMessages] = useState<ChatMsg[]>([
     {
       id: "greet",
-      text: `Hi${profile.name ? " " + profile.name : ""}! I'm the HEEDKEA AI companion — an automated assistant, not a doctor, nurse, or coach, and no human is reading this chat. I can explain trends and general health information. For medical decisions, talk to your own clinician. In an emergency, call 112.`,
+      text: `Hi${profile.name ? " " + profile.name : ""}! I'm the HEEDKEA AI companion — an automated assistant, not a doctor, nurse, or coach, and no human is reading this chat. I can explain trends and general health information. For medical decisions, talk to your own clinician. In an emergency, call ${emergencyNumber}.`,
       fromAI: true,
       timestamp: Date.now(),
     },
@@ -182,15 +182,15 @@ export default function LiveChatScreen() {
       <View style={[styles.disclaimerRow, { backgroundColor: colors.warning + "22", borderBottomColor: colors.border }]}>
         <Ionicons name="information-circle" size={16} color={colors.mutedForeground} />
         <Text style={[styles.disclaimerText, { color: colors.foreground }]}>
-          Automated responses only. No doctor, nurse, or coach is in this chat and no human will follow up here. In an emergency, call 112.
+          Automated responses only. No doctor, nurse, or coach is in this chat and no human will follow up here. In an emergency, call {emergencyNumber}.
         </Text>
         <TouchableOpacity
-          onPress={() => Linking.openURL("tel:112").catch(() => Alert.alert("Could not dial", "Please dial 112 on your phone."))}
+          onPress={() => Linking.openURL(`tel:${emergencyNumber}`).catch(() => Alert.alert("Could not dial", `Please dial ${emergencyNumber} on your phone.`))}
           accessibilityRole="button"
-          accessibilityLabel="Call emergency number 112"
+          accessibilityLabel={`Call emergency number ${emergencyNumber}`}
           style={styles.callBtn}
         >
-          <Text style={styles.callBtnText}>Call 112</Text>
+          <Text style={styles.callBtnText}>Call {emergencyNumber}</Text>
         </TouchableOpacity>
       </View>
 

@@ -17,7 +17,7 @@ import * as Haptics from "expo-haptics";
 export default function LogSymptomsScreen() {
   const colors = useColors();
   const insets = useSafeAreaInsets();
-  const { addSymptomEntry, condition } = useApp();
+  const { addSymptomEntry, condition, emergencyNumber } = useApp();
   
   const [selected, setSelected] = useState<string[]>([]);
   const [severity, setSeverity] = useState<1 | 2 | 3>(1);
@@ -41,9 +41,9 @@ export default function LogSymptomsScreen() {
     if (severity === 3 || redFlag) {
       Alert.alert(
         "Please take this seriously",
-        "Severe or red-flag symptoms can be an emergency. HEEDKEA is alerting your caregivers (automatic sending needs an account; otherwise you will be asked to press Send yourself). If you feel unsafe, call 112 now.",
+        `Severe or red-flag symptoms can be an emergency. HEEDKEA is alerting your caregivers (automatic sending needs an account; otherwise you will be asked to press Send yourself). If you feel unsafe, call ${emergencyNumber} now.`,
         [
-          { text: "Call 112", style: "destructive", onPress: () => { Linking.openURL("tel:112"); router.back(); } },
+          { text: `Call ${emergencyNumber}`, style: "destructive", onPress: () => { Linking.openURL(`tel:${emergencyNumber}`).catch(() => {}); router.back(); } },
           { text: "I am safe for now", onPress: () => router.back() },
         ]
       );

@@ -56,7 +56,7 @@ const SLIDES = [
     icon: "medical" as const,
     title: "Before You Start",
     description:
-      "HEEDKEA is a tracking tool, NOT a doctor. It does not diagnose or predict health events. Always consult a medical professional for treatment. In an emergency in Ghana, call 112.",
+      "HEEDKEA is a tracking tool, NOT a doctor. It does not diagnose or predict health events. Always consult a medical professional for treatment. In an emergency, call {emergencyNumber}.",
     accent: "#B91C1C",
   },
 ];
@@ -76,7 +76,7 @@ function OnboardingDot({ isActive, color }: { isActive: boolean; color: string }
 export default function OnboardingScreen() {
   const colors = useColors();
   const insets = useSafeAreaInsets();
-  const { setOnboarded } = useApp();
+  const { setOnboarded, emergencyNumber } = useApp();
   const [currentIndex, setCurrentIndex] = useState(0);
   const [consented, setConsented] = useState(false);
   const flatListRef = useRef<FlatList>(null);
@@ -137,7 +137,7 @@ export default function OnboardingScreen() {
             )}
             <Text style={[styles.slideTitle, { color: colors.foreground }]}>{item.title}</Text>
             <Text style={[styles.slideDescription, { color: colors.mutedForeground }]}>
-              {item.description}
+              {item.description.replace("{emergencyNumber}", emergencyNumber)}
             </Text>
           </View>
         )}

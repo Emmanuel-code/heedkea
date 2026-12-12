@@ -51,15 +51,16 @@ export default function PaywallScreen() {
   const handlePurchase = async (pack: any) => {
     setPurchasing(true);
     try {
-      const success = await purchasePro(pack);
-      if (success) {
+      const result = await purchasePro(pack);
+      if (result.ok) {
         Alert.alert("Success", "Welcome to HEEDKEA PRO! Your subscription is active.");
         router.back();
+      } else if (result.code === "cancelled") {
+        Alert.alert("Purchase cancelled", "Nothing was charged and HEEDKEA PRO was not activated.");
+      } else if (result.code === "unavailable") {
+        Alert.alert("Subscriptions unavailable", result.message);
       } else {
-        Alert.alert(
-          "Purchase not completed",
-          "HEEDKEA PRO was not activated. You may have cancelled, or the store could not complete it. If you were charged, tap Restore Purchases before paying again."
-        );
+        Alert.alert("Purchase not completed", result.message);
       }
     } catch (e) {
       Alert.alert("Purchase not completed", "Something went wrong and HEEDKEA PRO was not activated. If you were charged, tap Restore Purchases.");
@@ -71,15 +72,16 @@ export default function PaywallScreen() {
   const handleRestore = async () => {
     setPurchasing(true);
     try {
-      const success = await restorePro();
-      if (success) {
+      const result = await restorePro();
+      if (result.ok) {
         Alert.alert("Restored", "Your HEEDKEA PRO subscription is active again.");
         router.back();
+      } else if (result.code === "unavailable") {
+        Alert.alert("Restore unavailable", result.message);
+      } else if (result.code === "nothing_to_restore") {
+        Alert.alert("Nothing to restore", result.message);
       } else {
-        Alert.alert(
-          "Nothing to restore",
-          "No active HEEDKEA PRO subscription was found for this store account. On a new phone, sign in with the same Google Play (or Apple ID) account you subscribed with, then tap Restore Purchases again."
-        );
+        Alert.alert("Restore failed", result.message);
       }
     } catch (e) {
       Alert.alert("Restore failed", "Purchases could not be restored. Check your connection and try again.");
@@ -92,6 +94,7 @@ export default function PaywallScreen() {
     return (
       <View style={[styles.container, { paddingTop: insets.top, paddingBottom: insets.bottom }]}>
         <View style={styles.header}>
+          <Text style={styles.headerLabel}>HEEDKEA PRO</Text>
           <TouchableOpacity
             onPress={() => router.back()}
             style={styles.closeBtn}
@@ -113,41 +116,34 @@ export default function PaywallScreen() {
 
   return (
     <View style={[styles.container, { paddingTop: insets.top }]}>
+      {/* Sticky header: close stays reachable however far the user
+          scrolls (it used to scroll away with the content). */}
+      <View style={styles.header}>
+        <Text style={styles.headerLabel}>HEEDKEA PRO</Text>
+        <TouchableOpacity
+          onPress={() => router.back()}
+          style={styles.closeBtn}
+          accessibilityLabel="Close paywall"
+          accessibilityRole="button"
+          hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
+        >
+          <Ionicons name="close" size={28} color="#FFF" />
+        </TouchableOpacity>
+      </View>
       <ScrollView contentContainerStyle={[styles.scrollContent, { paddingBottom: insets.bottom + 24 }]}>
-        <View style={styles.header}>
-          <TouchableOpacity
-            onPress={() => router.back()}
-            style={styles.closeBtn}
-            accessibilityLabel="Close paywall"
-            accessibilityRole="button"
-            hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
-          >
-            <Ionicons name="close" size={28} color="#FFF" />
-          </TouchableOpacity>
-        </View>
-        
         <View style={styles.hero}>
-          <Ionicons name="star" size={60} color="#B45309" />
+          <Ionicons name="star" size={36} color="#FBBF24" />
           <Text style={styles.title}>HEEDKEA PRO</Text>
           <Text style={styles.subtitle}>
-            The features below are included with HEEDKEA PRO. Core tracking, 1 caregiver with critical-reading alerts, CSV export, glucometer/BP screen scanning, the on-device Home summary, pharmacy browsing, and SOS stay free.
+            Core tracking, 1 caregiver with critical-reading alerts, CSV export, glucometer/BP screen scanning, the on-device Home summary, pharmacy browsing, and SOS stay free.
+          </Text>
+          <Text style={styles.priceSummary}>
+            {PRO_PRICE_ANNUAL}/year ({PRO_PRICE_ANNUAL_PER_MONTH}/month, billed yearly) or {PRO_PRICE_MONTHLY}/month
           </Text>
         </View>
 
-        <View style={styles.features}>
-          {PRO_FEATURES.map((f) => (
-            <FeatureItem key={f.title} text={`${f.title} — ${f.desc}`} />
-          ))}
-        </View>
-
-        {/* Social Proof Banner */}
-        <View style={styles.socialProof}>
-          <Ionicons name="shield-checkmark" size={18} color="#047857" />
-          <Text style={styles.socialProofText}>Built for people managing diabetes & hypertension</Text>
-        </View>
-
         {loading ? (
-          <ActivityIndicator size="large" color="#A5B4FC" style={{ marginVertical: 30 }} accessibilityLabel="Loading subscription plans" />
+          <ActivityIndicator size="large" color="#A5B4FC" style={{ marginVertical: 24 }} accessibilityLabel="Loading subscription plans" />
         ) : unavailable ? (
           <View style={styles.unavailableCard} accessibilityRole="alert">
             <Ionicons name="cloud-offline-outline" size={28} color="#FBBF24" />
@@ -176,7 +172,7 @@ export default function PaywallScreen() {
               <Text style={styles.planPrice}>{offerings?.annual?.product?.priceString || PRO_PRICE_ANNUAL} / year</Text>
               <Text style={styles.planTrial}>{PRO_PRICE_ANNUAL_PER_MONTH}/month, billed yearly. Cancel anytime.</Text>
             </TouchableOpacity>
-            
+
             <TouchableOpacity
               style={styles.planCard}
               onPress={() => offerings?.monthly ? handlePurchase(offerings.monthly) : Alert.alert("Plans unavailable", unavailable ?? "Subscription plans could not be loaded. Check your connection and try again.")}
@@ -190,6 +186,18 @@ export default function PaywallScreen() {
             </TouchableOpacity>
           </View>
         )}
+
+        <View style={styles.features}>
+          {PRO_FEATURES.map((f) => (
+            <FeatureItem key={f.title} title={f.title} desc={f.desc} />
+          ))}
+        </View>
+
+        {/* Social Proof Banner */}
+        <View style={styles.socialProof}>
+          <Ionicons name="shield-checkmark" size={18} color="#6EE7B7" />
+          <Text style={styles.socialProofText}>Built for people managing diabetes & hypertension</Text>
+        </View>
 
         <TouchableOpacity onPress={handleRestore} disabled={purchasing} style={styles.restoreBtn} accessibilityRole="button" accessibilityLabel="Restore previous purchases">
           <Text style={styles.restoreText}>Restore Purchases</Text>
@@ -214,7 +222,7 @@ export default function PaywallScreen() {
           </View>
         </View>
       </ScrollView>
-      
+
       {purchasing && (
         <View style={styles.loadingOverlay}>
           <ActivityIndicator size="large" color="#FFF" />
@@ -224,11 +232,14 @@ export default function PaywallScreen() {
   );
 }
 
-function FeatureItem({ text }: { text: string }) {
+function FeatureItem({ title, desc }: { title: string; desc: string }) {
   return (
     <View style={styles.featureItem}>
-      <Ionicons name="checkmark-circle" size={24} color="#047857" />
-      <Text style={styles.featureText}>{text}</Text>
+      <Ionicons name="checkmark-circle" size={22} color="#34D399" style={styles.featureIcon} />
+      <View style={styles.featureTextCol}>
+        <Text style={styles.featureTitle}>{title}</Text>
+        <Text style={styles.featureDesc}>{desc}</Text>
+      </View>
     </View>
   );
 }
@@ -236,20 +247,25 @@ function FeatureItem({ text }: { text: string }) {
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: "#0A0F1E" },
   scrollContent: { paddingBottom: 40 },
-  header: { padding: 20, alignItems: "flex-end", paddingTop: 40 },
+  header: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 12, paddingVertical: 4 },
+  headerLabel: { fontSize: 15, fontFamily: "Inter_700Bold", color: "rgba(255,255,255,0.85)", letterSpacing: 1, marginLeft: 8 },
   closeBtn: { padding: 8, minWidth: 48, minHeight: 48, alignItems: "center", justifyContent: "center" },
-  hero: { alignItems: "center", paddingHorizontal: 20, marginBottom: 30 },
-  title: { fontSize: 28, fontFamily: "Inter_700Bold", color: "#FFF", marginTop: 15, marginBottom: 10 },
-  subtitle: { fontSize: 16, fontFamily: "Inter_400Regular", color: "rgba(255,255,255,0.88)", textAlign: "center", lineHeight: 24 },
-  features: { paddingHorizontal: 30, marginBottom: 40 },
-  featureItem: { flexDirection: "row", alignItems: "center", marginBottom: 15 },
-  featureText: { flex: 1, fontSize: 15, fontFamily: "Inter_500Medium", color: "#FFF", marginLeft: 15, lineHeight: 21 },
+  hero: { alignItems: "center", paddingHorizontal: 20, marginBottom: 16 },
+  title: { fontSize: 26, fontFamily: "Inter_700Bold", color: "#FFF", marginTop: 8, marginBottom: 6 },
+  subtitle: { fontSize: 14, fontFamily: "Inter_400Regular", color: "rgba(255,255,255,0.88)", textAlign: "center", lineHeight: 20 },
+  priceSummary: { fontSize: 16, fontFamily: "Inter_700Bold", color: "#FFF", textAlign: "center", marginTop: 10 },
+  features: { paddingHorizontal: 24, marginTop: 20, marginBottom: 8 },
+  featureItem: { flexDirection: "row", alignItems: "flex-start", marginBottom: 14 },
+  featureIcon: { marginTop: 1 },
+  featureTextCol: { flex: 1, marginLeft: 12 },
+  featureTitle: { fontSize: 15, fontFamily: "Inter_700Bold", color: "#FFF" },
+  featureDesc: { fontSize: 13, fontFamily: "Inter_400Regular", color: "rgba(255,255,255,0.85)", lineHeight: 18, marginTop: 2 },
   plans: { paddingHorizontal: 20 },
   planCard: {
     backgroundColor: "rgba(255,255,255,0.05)",
-    padding: 20,
+    padding: 16,
     borderRadius: 16,
-    marginBottom: 15,
+    marginBottom: 12,
     borderWidth: 1,
     borderColor: "rgba(255,255,255,0.1)",
     alignItems: "center",

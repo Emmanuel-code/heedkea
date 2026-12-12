@@ -52,6 +52,15 @@ import {
 } from "@/lib/notifications";
 import { broadcastEmergencyAlert, EmergencyContact, SOSResult } from "@/services/emergencyService";
 import { HealthBridge } from "@/lib/health";
+import { classifyPurchaseFailure, PurchaseOutcome } from "@/lib/purchaseResult";
+import {
+  countryByIso,
+  deriveDefaultCountryIso,
+  EMERGENCY_COUNTRY_STORAGE_KEY,
+  emergencyNumberForCountry,
+  parseStoredEmergencyCountry,
+  serializeEmergencyCountry,
+} from "@/lib/emergencyNumber";
 import { generatePrediction } from "@/services/predictionService";
 import { analyzeLabResult } from "@/services/labAnalysisService";
 // Note: Purchases are handled via dynamic imports to prevent Web crashes
@@ -228,9 +237,15 @@ export interface AppState {
   localBackupWarning: string | null;
   /** A PIN was expected (cloud profile / missing storage) but this device has none: set a NEW PIN here. */
   pinSetupNeeded: boolean;
+  /** ISO country for the emergency number (or "OTHER" = 112 fallback). */
+  emergencyCountry: string;
 }
 
 interface AppContextType extends AppState {
+  /** Emergency number for emergencyCountry, e.g. GH 112, US 911, AU 000. */
+  emergencyNumber: string;
+  /** Persist the user's country choice (Settings / signup). */
+  setEmergencyCountry: (iso: string) => void;
   setOnboarded: (v: boolean) => void;
   setAuthenticated: (v: boolean) => void;
   setCondition: (c: ConditionType) => void;
@@ -310,15 +325,16 @@ interface AppContextType extends AppState {
   syncToCloud: () => Promise<{ ok: boolean; message: string }>;
   restoreFromCloud: (userId?: string) => Promise<{ ok: boolean; message: string }>;
   setIsPro: (v: boolean, type?: "monthly" | "annual") => void;
-  purchasePro: (pack: any) => Promise<boolean>;
-  restorePro: () => Promise<boolean>;
+  /** Distinct failure codes: unavailable vs nothing-to-restore vs cancelled. */
+  purchasePro: (pack: any) => Promise<PurchaseOutcome>;
+  restorePro: () => Promise<PurchaseOutcome>;
   setGlucoseUnit: (unit: GlucoseUnit) => void;
   setEnvMode: (mode: EnvMode) => void;
   exportDataAsCSV: () => Promise<void>;
   processVoiceCommand: (transcript: string) => Promise<{ ok: boolean; message: string }>;
   broadcastEmergency: (message: string, value: string, options?: { force?: boolean; eventKey?: string }) => Promise<SOSResult>;
   // Professional Services
-  syncHealthData: () => Promise<{ success: boolean; count: number }>;
+  syncHealthData: () => Promise<{ success: boolean; count: number; message: string }>;
   getForecast: () => Promise<any>;
   analyzeDocument: (base64: string, mime: string) => Promise<any>;
 }
@@ -384,6 +400,11 @@ const defaultState: AppState = {
   localBackupWarning:
     "You are using HEEDKEA without an account, so your data lives only on this phone. If the phone is lost or replaced, your readings, medications and caregivers are gone unless you export a backup file and keep it somewhere safe.",
   pinSetupNeeded: false,
+  emergencyCountry:
+    deriveDefaultCountryIso({
+      locale: (() => { try { return Intl.DateTimeFormat().resolvedOptions().locale; } catch { return null; } })(),
+      timezone: (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone; } catch { return null; } })(),
+    }) ?? "OTHER",
   isLocked: false,
   envMode: "production",
 };
@@ -529,7 +550,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         "isOnboarded", "isAuthenticated", "condition", "phoneNumber", "profile",
         "glucoseReadings", "healthEvents", "bpReadings", "symptomEntries", "medications", "alerts",
         "apiMode", "apiKey", "tourCompleted", "userRole", "agents",
-        "authMode", "cloudUserId", "lastSyncedAt", "syncEnabled", "isPro", "envMode",
+        "authMode", "cloudUserId", "lastSyncedAt", "syncEnabled", "isPro", "envMode", EMERGENCY_COUNTRY_STORAGE_KEY,
       ];
       // Load local cache + check Supabase session in parallel
       const [results, { data: sessionData }] = await Promise.all([
@@ -601,6 +622,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       updates.lastSyncedAt = safeParse(data.lastSyncedAt, null);
       updates.syncEnabled = safeParse(data.syncEnabled, true);
       updates.isPro = safeParse(data.isPro, false);
+      // Emergency country: the user's saved choice wins; otherwise
+      // derive from the signup phone number, then locale/timezone.
+      updates.emergencyCountry =
+        parseStoredEmergencyCountry(data[EMERGENCY_COUNTRY_STORAGE_KEY]) ??
+        deriveDefaultCountryIso({
+          phoneNumber: updates.phoneNumber,
+          locale: (() => { try { return Intl.DateTimeFormat().resolvedOptions().locale; } catch { return null; } })(),
+          timezone: (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone; } catch { return null; } })(),
+        }) ??
+        "OTHER";
       if (data.envMode) {
         try {
           updates.envMode = JSON.parse(data.envMode) as EnvMode;
@@ -834,7 +865,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }
     (caregivers ?? []).forEach((cg) => pushContact({ name: cg.name, phone: cg.phone || "", email: cg.email || undefined }));
     const result = await broadcastEmergencyAlert(
-      patientName || "HEEDKEA User", contacts, message, readingValue, undefined, { eventKey }
+      patientName || "HEEDKEA User", contacts, message, readingValue, undefined,
+      { eventKey, emergencyNumber: emergencyNumberForCountry(stateRef.current.emergencyCountry) }
     );
     if (showResult) RNAlert.alert("Caregiver alert", result.message);
     return result;
@@ -859,6 +891,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const setPhoneNumber = useCallback((v: string) => {
     setState((p) => ({ ...p, phoneNumber: v }));
     AsyncStorage.setItem("phoneNumber", v);
+  }, []);
+
+  const setEmergencyCountry = useCallback((iso: string) => {
+    const clean = countryByIso(iso).iso;
+    setState((p) => ({ ...p, emergencyCountry: clean }));
+    AsyncStorage.setItem(EMERGENCY_COUNTRY_STORAGE_KEY, serializeEmergencyCountry(clean)).catch(() => { });
   }, []);
 
   const updateProfile = useCallback((updates: Partial<UserProfile>) => {
@@ -995,8 +1033,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           level,
           message: level === "critical"
             ? isLow
-              ? `CRITICAL: Very low BP ${reading.systolic}/${reading.diastolic} — seek assistance or call 112`
-              : `CRITICAL: Hypertensive crisis ${reading.systolic}/${reading.diastolic} — call 112`
+              ? `CRITICAL: Very low BP ${reading.systolic}/${reading.diastolic} — seek assistance or call ${emergencyNumberForCountry(stateRef.current.emergencyCountry)}`
+              : `CRITICAL: Hypertensive crisis ${reading.systolic}/${reading.diastolic} — call ${emergencyNumberForCountry(stateRef.current.emergencyCountry)}`
             : isLow
               ? `Low BP reading: ${reading.systolic}/${reading.diastolic} mmHg`
               : `Elevated BP: ${reading.systolic}/${reading.diastolic} mmHg`,
@@ -1056,7 +1094,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     if (severity === 3 || redFlag) {
       const alert: Alert = {
         id: generateId(), level: severity === 3 && redFlag ? "critical" : "medium",
-        message: `${severity === 3 ? "Severe" : "Concerning"} symptoms logged: ${clean.join(", ")}. If this feels like an emergency, call 112.`,
+        message: `${severity === 3 ? "Severe" : "Concerning"} symptoms logged: ${clean.join(", ")}. If this feels like an emergency, call ${emergencyNumberForCountry(stateRef.current.emergencyCountry)}.`,
         timestamp: Date.now(), read: false,
       };
       const nextAlerts = [alert, ...stateRef.current.alerts];
@@ -1410,7 +1448,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       "syncEnabled", "lastSyncedAt", "authMode", "profile", "glucoseReadings",
       "healthEvents", "bpReadings", "symptomEntries", "medications", "alerts",
       "latestA1C", "isPro", "tourCompleted", "userRole", "agents", "emergencyIncidents",
-      "pinAttempts", "pinLockoutUntil", "heedkea_tombstones", "emergencyDispatchDedupeV1",
+      "pinAttempts", "pinLockoutUntil", "heedkea_tombstones", "emergencyDispatchDedupeV1", EMERGENCY_COUNTRY_STORAGE_KEY,
       "healthkitImportedSampleIds", "biometricsEnabled", "hydrationEntries",
       ...allKeys.filter((k) => /^hydration_\d{4}-\d{2}-\d{2}$/.test(k)),
     ]).catch(() => { });
@@ -1631,7 +1669,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       pushContact({ name: caregiverName || "Emergency Contact", phone: caregiverPhone || "", email: caregiverEmail || undefined });
     }
     (caregivers ?? []).forEach((cg) => pushContact({ name: cg.name, phone: cg.phone || "", email: cg.email || undefined }));
-    return broadcastEmergencyAlert(patientName || "HEEDKEA User", contacts, message, value, undefined, options);
+    return broadcastEmergencyAlert(patientName || "HEEDKEA User", contacts, message, value, undefined, { ...options, emergencyNumber: emergencyNumberForCountry(stateRef.current.emergencyCountry) });
   }, []);
 
   const setIsPro = useCallback(async (v: boolean, type: "monthly" | "annual" = "monthly") => {
@@ -1650,7 +1688,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     save("profile", { ...stateRef.current.profile, subscriptionType: v ? type : "free", subscriptionExpiry: v ? expiry : undefined });
   }, [save]);
 
-  const purchasePro = useCallback(async (pack: any) => {
+  const purchasePro = useCallback(async (pack: any): Promise<PurchaseOutcome> => {
     try {
       const { purchasePackage, persistProState } = require("@/lib/purchases");
       const status = await purchasePackage(pack);
@@ -1664,13 +1702,22 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           subscriptionExpiry: status.expiryDate ?? undefined
         }
       }));
-      return !!status.isPro;
+      return status.isPro
+        ? { ok: true }
+        : {
+            ok: false,
+            code: "not_activated",
+            message:
+              "The purchase finished but HEEDKEA PRO was not activated on this account. If you were charged, tap Restore Purchases, or contact support before paying again.",
+          };
     } catch (e) {
-      return false;
+      // Surface WHY (unavailable build vs cancelled vs store error)
+      // instead of collapsing everything into a bare false.
+      return classifyPurchaseFailure(e, "purchase");
     }
   }, []);
 
-  const restorePro = useCallback(async () => {
+  const restorePro = useCallback(async (): Promise<PurchaseOutcome> => {
     try {
       const { restorePurchases, persistProState } = require("@/lib/purchases");
       const status = await restorePurchases();
@@ -1684,9 +1731,18 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           subscriptionExpiry: status.expiryDate ?? undefined
         }
       }));
-      return !!status.isPro;
+      return status.isPro
+        ? { ok: true }
+        : {
+            ok: false,
+            code: "nothing_to_restore",
+            message:
+              "No active HEEDKEA PRO subscription was found for this store account. Make sure you are signed in with the same Google Play (or Apple ID) account you subscribed with — on a new phone, sign in with that same account first, then tap Restore Purchases.",
+          };
     } catch (e) {
-      return false;
+      // "Subscriptions unavailable in this build" must not be reported
+      // as "nothing to restore" (see lib/purchaseResult.ts).
+      return classifyPurchaseFailure(e, "restore");
     }
   }, []);
 
@@ -1855,9 +1911,24 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, [addGlucoseReading, addBPReading]);
 
   const syncHealthData = useCallback(async () => {
-    if (!stateRef.current.isPro) return { success: false, count: 0 };
+    if (!stateRef.current.isPro) {
+      return { success: false, count: 0, message: "Apple HealthKit import is a HEEDKEA PRO feature." };
+    }
+    if (!(await HealthBridge.isAvailable())) {
+      return {
+        success: false,
+        count: 0,
+        message: "Apple HealthKit is not available on this device. Health sync works on iPhone only; there is no Android health sync yet.",
+      };
+    }
     const authorized = await HealthBridge.authorize();
-    if (!authorized) return { success: false, count: 0 };
+    if (!authorized) {
+      return {
+        success: false,
+        count: 0,
+        message: "HEEDKEA does not have permission to read Apple Health. Allow glucose and blood pressure access for HEEDKEA in the Health app, then try again.",
+      };
+    }
     const recent = await HealthBridge.fetchRecentData(7);
     const cur = stateRef.current;
     const existingGlucoseIds = new Set(cur.glucoseReadings.map((r) => r.sourceId).filter(Boolean));
@@ -1904,7 +1975,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }
     // Mark ONLY actually-imported (or already-present) sample ids.
     await HealthBridge.markImported(importedIds).catch(() => { });
-    return { success: true, count: newGlucose.length + newBP.length };
+    const count = newGlucose.length + newBP.length;
+    return {
+      success: true,
+      count,
+      message: count
+        ? `Imported ${count} reading${count === 1 ? "" : "s"} from Apple Health.`
+        : "Apple Health checked — no new glucose or blood pressure readings to import.",
+    };
   }, [save]);
 
   const getForecast = useCallback(async () => {
@@ -1945,6 +2023,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const value: AppContextType = {
     ...state,
+    emergencyNumber: emergencyNumberForCountry(state.emergencyCountry),
+    setEmergencyCountry,
     profile: state.profile || defaultProfile, // Explicitly ensure profile is present
     setOnboarded, setAuthenticated, setCondition, setPhoneNumber, updateProfile,
     addGlucoseReading, addHealthEvent, getLatestGlucose, getGlucoseTrend, getGlucoseRiskLevel, getGlucoseAlertLevel, deleteGlucoseReading,

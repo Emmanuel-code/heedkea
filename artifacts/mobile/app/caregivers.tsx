@@ -20,6 +20,7 @@ import { useColors } from "@/hooks/useColors";
 import { useApp } from "@/context/AppContext";
 import { GradientCard } from "@/components/GradientCard";
 import * as Haptics from "expo-haptics";
+import { canAddCaregiver, distinctCaregiverCount, MAX_AUTOMATIC_ALERT_CONTACTS } from "@/lib/proGates";
 
 export default function CaregiversScreen() {
   const colors = useColors();
@@ -30,6 +31,38 @@ export default function CaregiversScreen() {
   const [newName, setNewName] = useState("");
   const [newPhone, setNewPhone] = useState("");
   const [newEmail, setNewEmail] = useState("");
+
+  const caregiverCount = distinctCaregiverCount(profile);
+  const hasPrimaryCaregiver = !!(profile.caregiverPhone?.trim() || profile.caregiverEmail?.trim());
+
+  const showProGate = () => {
+    Alert.alert(
+      "PRO Feature",
+      `Free members can have 1 caregiver in total${hasPrimaryCaregiver ? ", including the primary caregiver saved in Settings" : ""}, and alerts to that caregiver are free. HEEDKEA PRO only lifts the limit so you can add more than one caregiver. Automatic alerts go to up to ${MAX_AUTOMATIC_ALERT_CONTACTS} contacts per alert.`,
+      [
+        { text: "Later", style: "cancel" },
+        {
+          text: "View Plans",
+          onPress: () => {
+            // Close the Add Caregiver modal first, or the paywall
+            // renders underneath it and the tap looks broken.
+            setIsAdding(false);
+            router.push("/paywall" as any);
+          },
+        },
+      ]
+    );
+  };
+
+  // Gate BEFORE the form: a free user already at the limit should not
+  // fill in the whole form only to be stopped at save.
+  const handleAddPress = () => {
+    if (!canAddCaregiver(isPro, profile)) {
+      showProGate();
+      return;
+    }
+    setIsAdding(true);
+  };
 
   const handleAdd = () => {
     if (!newName.trim() || (!newPhone.trim() && !newEmail.trim())) {
@@ -45,15 +78,8 @@ export default function CaregiversScreen() {
       return;
     }
 
-    if (!isPro && profile.caregivers.length >= 1) {
-      Alert.alert(
-        "PRO Feature",
-        "Free members can add 1 caregiver, and alerts to that caregiver are free. HEEDKEA PRO only lifts the limit so you can add more than one caregiver.",
-        [
-          { text: "Later", style: "cancel" },
-          { text: "View Plans", onPress: () => router.push("/paywall" as any) },
-        ]
-      );
+    if (!canAddCaregiver(isPro, profile)) {
+      showProGate();
       return;
     }
 
@@ -151,7 +177,7 @@ export default function CaregiversScreen() {
         </TouchableOpacity>
         <Text style={[styles.headerTitle, { color: colors.foreground }]}>Circle of Care</Text>
         <TouchableOpacity
-          onPress={() => setIsAdding(true)}
+          onPress={handleAddPress}
           style={[styles.addBtn, { backgroundColor: colors.accent + '15' }]}
           accessibilityRole="button"
           accessibilityLabel="Add a caregiver"
@@ -164,7 +190,7 @@ export default function CaregiversScreen() {
         <View style={styles.introCard}>
           <Text style={[styles.introTitle, { color: colors.foreground }]}>Emergency Notifications</Text>
           <Text style={[styles.introSub, { color: colors.mutedForeground }]}>
-            When you log a critical reading, HEEDKEA can alert these contacts. Alerting is free on every plan — HEEDKEA PRO only lets you add more than one caregiver (free includes 1). Delivery depends on their phone, network, and the contact details you save — it is not guaranteed or instant.
+            When you log a critical reading, HEEDKEA can alert these contacts. Alerting is free on every plan — HEEDKEA PRO only lets you add more than one caregiver. Free includes 1 caregiver in total, including a primary caregiver saved in Settings. Automatic alerts go to up to {MAX_AUTOMATIC_ALERT_CONTACTS} contacts per alert (your primary caregiver first, then this list in order), so contacts beyond the first {MAX_AUTOMATIC_ALERT_CONTACTS} will not receive automatic alerts. Delivery depends on their phone, network, and the contact details you save — it is not guaranteed or instant.
           </Text>
           {authMode !== "account" && (
             <View style={{ marginTop: 12, padding: 12, borderRadius: 12, backgroundColor: colors.warning + "22", borderWidth: 1, borderColor: colors.warning }}>
@@ -178,17 +204,36 @@ export default function CaregiversScreen() {
           )}
         </View>
 
+        {hasPrimaryCaregiver && (
+          <View style={{ marginBottom: 16, padding: 12, borderRadius: 12, backgroundColor: colors.muted, borderWidth: 1, borderColor: colors.border }}>
+            <Text style={{ fontSize: 14, fontFamily: "Inter_700Bold", color: colors.foreground }}>
+              Primary caregiver (from Settings): {profile.caregiverName || "Emergency Contact"}
+            </Text>
+            <Text style={{ fontSize: 13, fontFamily: "Inter_400Regular", color: colors.mutedForeground, lineHeight: 19, marginTop: 4 }}>
+              {[profile.caregiverPhone, profile.caregiverEmail].filter(Boolean).join(" · ")}
+              {"\n"}This counts as your 1 free caregiver. Edit it in Settings, or add more caregivers with HEEDKEA PRO.
+            </Text>
+          </View>
+        )}
+        {caregiverCount > MAX_AUTOMATIC_ALERT_CONTACTS && (
+          <View style={{ marginBottom: 16, padding: 12, borderRadius: 12, backgroundColor: colors.warning + "22", borderWidth: 1, borderColor: colors.warning }}>
+            <Text style={{ fontSize: 13, fontFamily: "Inter_400Regular", color: colors.foreground, lineHeight: 19 }}>
+              You have {caregiverCount} caregivers saved. Automatic alerts go to the first {MAX_AUTOMATIC_ALERT_CONTACTS} contacts only (primary caregiver first, then this list in order) — the rest will not receive automatic alerts.
+            </Text>
+          </View>
+        )}
+
         {profile.caregivers.length === 0 ? (
           <View style={styles.emptyState}>
             <Ionicons name="people-outline" size={64} color={colors.muted} />
-            <Text style={[styles.emptyText, { color: colors.mutedForeground }]}>No caregivers added yet.</Text>
+            <Text style={[styles.emptyText, { color: colors.mutedForeground }]}>{hasPrimaryCaregiver ? "No extra caregivers in your Circle of Care yet." : "No caregivers added yet."}</Text>
             <TouchableOpacity
               style={[styles.emptyAddBtn, { backgroundColor: "#0369A1" }]}
-              onPress={() => setIsAdding(true)}
+              onPress={handleAddPress}
               accessibilityRole="button"
               accessibilityLabel="Add your first caregiver contact"
             >
-              <Text style={styles.emptyAddBtnText}>Add Your First Contact</Text>
+              <Text style={styles.emptyAddBtnText}>{hasPrimaryCaregiver ? "Add Another Caregiver" : "Add Your First Contact"}</Text>
             </TouchableOpacity>
           </View>
         ) : (

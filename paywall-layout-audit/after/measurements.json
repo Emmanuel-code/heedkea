@@ -1,0 +1,1118 @@
+{
+ "premium-plans-light-390x844": {
+  "vw": 390,
+  "vh": 844,
+  "items": {
+   "sheet": {
+    "x": 0,
+    "y": 84,
+    "w": 390,
+    "h": 760,
+    "bottom": 844,
+    "scrollH": 760,
+    "clientH": 760
+   },
+   "header": {
+    "x": 0,
+    "y": 84,
+    "w": 390,
+    "h": 92,
+    "bottom": 176,
+    "scrollH": 92,
+    "clientH": 92
+   },
+   "close": {
+    "x": 334,
+    "y": 88,
+    "w": 48,
+    "h": 48,
+    "bottom": 136,
+    "scrollH": 48,
+    "clientH": 48
+   },
+   "featureList": {
+    "x": 0,
+    "y": 176,
+    "w": 390,
+    "h": 248,
+    "bottom": 424,
+    "scrollH": 575,
+    "clientH": 248
+   },
+   "footer": {
+    "x": 0,
+    "y": 424,
+    "w": 390,
+    "h": 420,
+    "bottom": 844,
+    "scrollH": 419,
+    "clientH": 419
+   },
+   "plan-monthly": {
+    "x": 20,
+    "y": 437,
+    "w": 350,
+    "h": 57,
+    "bottom": 494,
+    "scrollH": 55,
+    "clientH": 55
+   },
+   "plan-annual": {
+    "x": 20,
+    "y": 502,
+    "w": 350,
+    "h": 74,
+    "bottom": 576,
+    "scrollH": 72,
+    "clientH": 72
+   },
+   "subscribe": {
+    "x": 20,
+    "y": 584,
+    "w": 350,
+    "h": 52,
+    "bottom": 636,
+    "scrollH": 52,
+    "clientH": 52
+   },
+   "restore": {
+    "x": 20,
+    "y": 636,
+    "w": 350,
+    "h": 44,
+    "bottom": 680,
+    "scrollH": 44,
+    "clientH": 44
+   },
+   "disclaimer": {
+    "x": 20,
+    "y": 686,
+    "w": 350,
+    "h": 80,
+    "bottom": 766,
+    "scrollH": 80,
+    "clientH": 80
+   },
+   "legal": {
+    "x": 20,
+    "y": 766,
+    "w": 350,
+    "h": 44,
+    "bottom": 810,
+    "scrollH": 44,
+    "clientH": 44
+   }
+  }
+ },
+ "premium-unavailable-light-390x844": {
+  "vw": 390,
+  "vh": 844,
+  "items": {
+   "sheet": {
+    "x": 0,
+    "y": 84,
+    "w": 390,
+    "h": 760,
+    "bottom": 844,
+    "scrollH": 760,
+    "clientH": 760
+   },
+   "header": {
+    "x": 0,
+    "y": 84,
+    "w": 390,
+    "h": 92,
+    "bottom": 176,
+    "scrollH": 92,
+    "clientH": 92
+   },
+   "close": {
+    "x": 334,
+    "y": 88,
+    "w": 48,
+    "h": 48,
+    "bottom": 136,
+    "scrollH": 48,
+    "clientH": 48
+   },
+   "featureList": {
+    "x": 0,
+    "y": 176,
+    "w": 390,
+    "h": 227,
+    "bottom": 403,
+    "scrollH": 575,
+    "clientH": 227
+   },
+   "footer": {
+    "x": 0,
+    "y": 403,
+    "w": 390,
+    "h": 441,
+    "bottom": 844,
+    "scrollH": 440,
+    "clientH": 440
+   },
+   "unavailable": {
+    "x": 20,
+    "y": 416,
+    "w": 350,
+    "h": 160,
+    "bottom": 576,
+    "scrollH": 158,
+    "clientH": 158
+   },
+   "subscribe": {
+    "x": 20,
+    "y": 584,
+    "w": 350,
+    "h": 52,
+    "bottom": 636,
+    "scrollH": 52,
+    "clientH": 52
+   },
+   "restore": {
+    "x": 20,
+    "y": 636,
+    "w": 350,
+    "h": 44,
+    "bottom": 680,
+    "scrollH": 44,
+    "clientH": 44
+   },
+   "disclaimer": {
+    "x": 20,
+    "y": 686,
+    "w": 350,
+    "h": 80,
+    "bottom": 766,
+    "scrollH": 80,
+    "clientH": 80
+   },
+   "legal": {
+    "x": 20,
+    "y": 766,
+    "w": 350,
+    "h": 44,
+    "bottom": 810,
+    "scrollH": 44,
+    "clientH": 44
+   }
+  }
+ },
+ "paywall-plans-light-390x844": {
+  "vw": 390,
+  "vh": 844,
+  "items": {
+   "stickyHeader": {
+    "x": 0,
+    "y": 47,
+    "w": 390,
+    "h": 56,
+    "bottom": 103,
+    "scrollH": 56,
+    "clientH": 56
+   },
+   "close": {
+    "x": 330,
+    "y": 51,
+    "w": 48,
+    "h": 48,
+    "bottom": 99,
+    "scrollH": 48,
+    "clientH": 48
+   },
+   "scroll": {
+    "x": 0,
+    "y": 103,
+    "w": 390,
+    "h": 741,
+    "bottom": 844,
+    "scrollH": 1531,
+    "clientH": 741
+   },
+   "priceSummary": {
+    "x": 20,
+    "y": 274,
+    "w": 350,
+    "h": 40,
+    "bottom": 314,
+    "scrollH": 40,
+    "clientH": 40
+   },
+   "plan-annual": {
+    "x": 20,
+    "y": 330,
+    "w": 350,
+    "h": 108,
+    "bottom": 438,
+    "scrollH": 106,
+    "clientH": 106
+   },
+   "plan-monthly": {
+    "x": 20,
+    "y": 450,
+    "w": 350,
+    "h": 106,
+    "bottom": 556,
+    "scrollH": 104,
+    "clientH": 104
+   },
+   "features": {
+    "x": 0,
+    "y": 576,
+    "w": 390,
+    "h": 574,
+    "bottom": 1150,
+    "scrollH": 574,
+    "clientH": 574
+   },
+   "legal": {
+    "x": 0,
+    "y": 1392,
+    "w": 390,
+    "h": 184,
+    "bottom": 1576,
+    "scrollH": 184,
+    "clientH": 184
+   }
+  }
+ },
+ "premium-plans-light-360x740": {
+  "vw": 360,
+  "vh": 740,
+  "items": {
+   "sheet": {
+    "x": 0,
+    "y": 74,
+    "w": 360,
+    "h": 666,
+    "bottom": 740,
+    "scrollH": 666,
+    "clientH": 666
+   },
+   "header": {
+    "x": 0,
+    "y": 74,
+    "w": 360,
+    "h": 109,
+    "bottom": 183,
+    "scrollH": 109,
+    "clientH": 109
+   },
+   "close": {
+    "x": 304,
+    "y": 78,
+    "w": 48,
+    "h": 48,
+    "bottom": 126,
+    "scrollH": 48,
+    "clientH": 48
+   },
+   "featureList": {
+    "x": 0,
+    "y": 183,
+    "w": 360,
+    "h": 139,
+    "bottom": 322,
+    "scrollH": 643,
+    "clientH": 139
+   },
+   "footer": {
+    "x": 0,
+    "y": 322,
+    "w": 360,
+    "h": 418,
+    "bottom": 740,
+    "scrollH": 417,
+    "clientH": 417
+   },
+   "plan-monthly": {
+    "x": 20,
+    "y": 335,
+    "w": 320,
+    "h": 57,
+    "bottom": 392,
+    "scrollH": 55,
+    "clientH": 55
+   },
+   "plan-annual": {
+    "x": 20,
+    "y": 400,
+    "w": 320,
+    "h": 74,
+    "bottom": 474,
+    "scrollH": 72,
+    "clientH": 72
+   },
+   "subscribe": {
+    "x": 20,
+    "y": 482,
+    "w": 320,
+    "h": 52,
+    "bottom": 534,
+    "scrollH": 52,
+    "clientH": 52
+   },
+   "restore": {
+    "x": 20,
+    "y": 534,
+    "w": 320,
+    "h": 44,
+    "bottom": 578,
+    "scrollH": 44,
+    "clientH": 44
+   },
+   "disclaimer": {
+    "x": 20,
+    "y": 584,
+    "w": 320,
+    "h": 96,
+    "bottom": 680,
+    "scrollH": 96,
+    "clientH": 96
+   },
+   "legal": {
+    "x": 20,
+    "y": 680,
+    "w": 320,
+    "h": 44,
+    "bottom": 724,
+    "scrollH": 44,
+    "clientH": 44
+   }
+  }
+ },
+ "premium-unavailable-light-360x740": {
+  "vw": 360,
+  "vh": 740,
+  "items": {
+   "sheet": {
+    "x": 0,
+    "y": 74,
+    "w": 360,
+    "h": 666,
+    "bottom": 740,
+    "scrollH": 666,
+    "clientH": 666
+   },
+   "header": {
+    "x": 0,
+    "y": 74,
+    "w": 360,
+    "h": 109,
+    "bottom": 183,
+    "scrollH": 109,
+    "clientH": 109
+   },
+   "close": {
+    "x": 304,
+    "y": 78,
+    "w": 48,
+    "h": 48,
+    "bottom": 126,
+    "scrollH": 48,
+    "clientH": 48
+   },
+   "featureList": {
+    "x": 0,
+    "y": 183,
+    "w": 360,
+    "h": 118,
+    "bottom": 301,
+    "scrollH": 643,
+    "clientH": 118
+   },
+   "footer": {
+    "x": 0,
+    "y": 301,
+    "w": 360,
+    "h": 439,
+    "bottom": 740,
+    "scrollH": 438,
+    "clientH": 438
+   },
+   "unavailable": {
+    "x": 20,
+    "y": 314,
+    "w": 320,
+    "h": 160,
+    "bottom": 474,
+    "scrollH": 158,
+    "clientH": 158
+   },
+   "subscribe": {
+    "x": 20,
+    "y": 482,
+    "w": 320,
+    "h": 52,
+    "bottom": 534,
+    "scrollH": 52,
+    "clientH": 52
+   },
+   "restore": {
+    "x": 20,
+    "y": 534,
+    "w": 320,
+    "h": 44,
+    "bottom": 578,
+    "scrollH": 44,
+    "clientH": 44
+   },
+   "disclaimer": {
+    "x": 20,
+    "y": 584,
+    "w": 320,
+    "h": 96,
+    "bottom": 680,
+    "scrollH": 96,
+    "clientH": 96
+   },
+   "legal": {
+    "x": 20,
+    "y": 680,
+    "w": 320,
+    "h": 44,
+    "bottom": 724,
+    "scrollH": 44,
+    "clientH": 44
+   }
+  }
+ },
+ "paywall-plans-light-360x740": {
+  "vw": 360,
+  "vh": 740,
+  "items": {
+   "stickyHeader": {
+    "x": 0,
+    "y": 24,
+    "w": 360,
+    "h": 56,
+    "bottom": 80,
+    "scrollH": 56,
+    "clientH": 56
+   },
+   "close": {
+    "x": 300,
+    "y": 28,
+    "w": 48,
+    "h": 48,
+    "bottom": 76,
+    "scrollH": 48,
+    "clientH": 48
+   },
+   "scroll": {
+    "x": 0,
+    "y": 80,
+    "w": 360,
+    "h": 660,
+    "bottom": 740,
+    "scrollH": 1604,
+    "clientH": 660
+   },
+   "priceSummary": {
+    "x": 20,
+    "y": 251,
+    "w": 320,
+    "h": 40,
+    "bottom": 291,
+    "scrollH": 40,
+    "clientH": 40
+   },
+   "plan-annual": {
+    "x": 20,
+    "y": 307,
+    "w": 320,
+    "h": 108,
+    "bottom": 415,
+    "scrollH": 106,
+    "clientH": 106
+   },
+   "plan-monthly": {
+    "x": 20,
+    "y": 427,
+    "w": 320,
+    "h": 106,
+    "bottom": 533,
+    "scrollH": 104,
+    "clientH": 104
+   },
+   "features": {
+    "x": 0,
+    "y": 553,
+    "w": 360,
+    "h": 665,
+    "bottom": 1218,
+    "scrollH": 665,
+    "clientH": 665
+   },
+   "legal": {
+    "x": 0,
+    "y": 1460,
+    "w": 360,
+    "h": 184,
+    "bottom": 1644,
+    "scrollH": 184,
+    "clientH": 184
+   }
+  }
+ },
+ "premium-plans-dark-390x844": {
+  "vw": 390,
+  "vh": 844,
+  "items": {
+   "sheet": {
+    "x": 0,
+    "y": 84,
+    "w": 390,
+    "h": 760,
+    "bottom": 844,
+    "scrollH": 760,
+    "clientH": 760
+   },
+   "header": {
+    "x": 0,
+    "y": 84,
+    "w": 390,
+    "h": 92,
+    "bottom": 176,
+    "scrollH": 92,
+    "clientH": 92
+   },
+   "close": {
+    "x": 334,
+    "y": 88,
+    "w": 48,
+    "h": 48,
+    "bottom": 136,
+    "scrollH": 48,
+    "clientH": 48
+   },
+   "featureList": {
+    "x": 0,
+    "y": 176,
+    "w": 390,
+    "h": 248,
+    "bottom": 424,
+    "scrollH": 575,
+    "clientH": 248
+   },
+   "footer": {
+    "x": 0,
+    "y": 424,
+    "w": 390,
+    "h": 420,
+    "bottom": 844,
+    "scrollH": 419,
+    "clientH": 419
+   },
+   "plan-monthly": {
+    "x": 20,
+    "y": 437,
+    "w": 350,
+    "h": 57,
+    "bottom": 494,
+    "scrollH": 55,
+    "clientH": 55
+   },
+   "plan-annual": {
+    "x": 20,
+    "y": 502,
+    "w": 350,
+    "h": 74,
+    "bottom": 576,
+    "scrollH": 72,
+    "clientH": 72
+   },
+   "subscribe": {
+    "x": 20,
+    "y": 584,
+    "w": 350,
+    "h": 52,
+    "bottom": 636,
+    "scrollH": 52,
+    "clientH": 52
+   },
+   "restore": {
+    "x": 20,
+    "y": 636,
+    "w": 350,
+    "h": 44,
+    "bottom": 680,
+    "scrollH": 44,
+    "clientH": 44
+   },
+   "disclaimer": {
+    "x": 20,
+    "y": 686,
+    "w": 350,
+    "h": 80,
+    "bottom": 766,
+    "scrollH": 80,
+    "clientH": 80
+   },
+   "legal": {
+    "x": 20,
+    "y": 766,
+    "w": 350,
+    "h": 44,
+    "bottom": 810,
+    "scrollH": 44,
+    "clientH": 44
+   }
+  }
+ },
+ "premium-unavailable-dark-390x844": {
+  "vw": 390,
+  "vh": 844,
+  "items": {
+   "sheet": {
+    "x": 0,
+    "y": 84,
+    "w": 390,
+    "h": 760,
+    "bottom": 844,
+    "scrollH": 760,
+    "clientH": 760
+   },
+   "header": {
+    "x": 0,
+    "y": 84,
+    "w": 390,
+    "h": 92,
+    "bottom": 176,
+    "scrollH": 92,
+    "clientH": 92
+   },
+   "close": {
+    "x": 334,
+    "y": 88,
+    "w": 48,
+    "h": 48,
+    "bottom": 136,
+    "scrollH": 48,
+    "clientH": 48
+   },
+   "featureList": {
+    "x": 0,
+    "y": 176,
+    "w": 390,
+    "h": 227,
+    "bottom": 403,
+    "scrollH": 575,
+    "clientH": 227
+   },
+   "footer": {
+    "x": 0,
+    "y": 403,
+    "w": 390,
+    "h": 441,
+    "bottom": 844,
+    "scrollH": 440,
+    "clientH": 440
+   },
+   "unavailable": {
+    "x": 20,
+    "y": 416,
+    "w": 350,
+    "h": 160,
+    "bottom": 576,
+    "scrollH": 158,
+    "clientH": 158
+   },
+   "subscribe": {
+    "x": 20,
+    "y": 584,
+    "w": 350,
+    "h": 52,
+    "bottom": 636,
+    "scrollH": 52,
+    "clientH": 52
+   },
+   "restore": {
+    "x": 20,
+    "y": 636,
+    "w": 350,
+    "h": 44,
+    "bottom": 680,
+    "scrollH": 44,
+    "clientH": 44
+   },
+   "disclaimer": {
+    "x": 20,
+    "y": 686,
+    "w": 350,
+    "h": 80,
+    "bottom": 766,
+    "scrollH": 80,
+    "clientH": 80
+   },
+   "legal": {
+    "x": 20,
+    "y": 766,
+    "w": 350,
+    "h": 44,
+    "bottom": 810,
+    "scrollH": 44,
+    "clientH": 44
+   }
+  }
+ },
+ "paywall-plans-dark-390x844": {
+  "vw": 390,
+  "vh": 844,
+  "items": {
+   "stickyHeader": {
+    "x": 0,
+    "y": 47,
+    "w": 390,
+    "h": 56,
+    "bottom": 103,
+    "scrollH": 56,
+    "clientH": 56
+   },
+   "close": {
+    "x": 330,
+    "y": 51,
+    "w": 48,
+    "h": 48,
+    "bottom": 99,
+    "scrollH": 48,
+    "clientH": 48
+   },
+   "scroll": {
+    "x": 0,
+    "y": 103,
+    "w": 390,
+    "h": 741,
+    "bottom": 844,
+    "scrollH": 1531,
+    "clientH": 741
+   },
+   "priceSummary": {
+    "x": 20,
+    "y": 274,
+    "w": 350,
+    "h": 40,
+    "bottom": 314,
+    "scrollH": 40,
+    "clientH": 40
+   },
+   "plan-annual": {
+    "x": 20,
+    "y": 330,
+    "w": 350,
+    "h": 108,
+    "bottom": 438,
+    "scrollH": 106,
+    "clientH": 106
+   },
+   "plan-monthly": {
+    "x": 20,
+    "y": 450,
+    "w": 350,
+    "h": 106,
+    "bottom": 556,
+    "scrollH": 104,
+    "clientH": 104
+   },
+   "features": {
+    "x": 0,
+    "y": 576,
+    "w": 390,
+    "h": 574,
+    "bottom": 1150,
+    "scrollH": 574,
+    "clientH": 574
+   },
+   "legal": {
+    "x": 0,
+    "y": 1392,
+    "w": 390,
+    "h": 184,
+    "bottom": 1576,
+    "scrollH": 184,
+    "clientH": 184
+   }
+  }
+ },
+ "premium-plans-dark-360x740": {
+  "vw": 360,
+  "vh": 740,
+  "items": {
+   "sheet": {
+    "x": 0,
+    "y": 74,
+    "w": 360,
+    "h": 666,
+    "bottom": 740,
+    "scrollH": 666,
+    "clientH": 666
+   },
+   "header": {
+    "x": 0,
+    "y": 74,
+    "w": 360,
+    "h": 109,
+    "bottom": 183,
+    "scrollH": 109,
+    "clientH": 109
+   },
+   "close": {
+    "x": 304,
+    "y": 78,
+    "w": 48,
+    "h": 48,
+    "bottom": 126,
+    "scrollH": 48,
+    "clientH": 48
+   },
+   "featureList": {
+    "x": 0,
+    "y": 183,
+    "w": 360,
+    "h": 139,
+    "bottom": 322,
+    "scrollH": 643,
+    "clientH": 139
+   },
+   "footer": {
+    "x": 0,
+    "y": 322,
+    "w": 360,
+    "h": 418,
+    "bottom": 740,
+    "scrollH": 417,
+    "clientH": 417
+   },
+   "plan-monthly": {
+    "x": 20,
+    "y": 335,
+    "w": 320,
+    "h": 57,
+    "bottom": 392,
+    "scrollH": 55,
+    "clientH": 55
+   },
+   "plan-annual": {
+    "x": 20,
+    "y": 400,
+    "w": 320,
+    "h": 74,
+    "bottom": 474,
+    "scrollH": 72,
+    "clientH": 72
+   },
+   "subscribe": {
+    "x": 20,
+    "y": 482,
+    "w": 320,
+    "h": 52,
+    "bottom": 534,
+    "scrollH": 52,
+    "clientH": 52
+   },
+   "restore": {
+    "x": 20,
+    "y": 534,
+    "w": 320,
+    "h": 44,
+    "bottom": 578,
+    "scrollH": 44,
+    "clientH": 44
+   },
+   "disclaimer": {
+    "x": 20,
+    "y": 584,
+    "w": 320,
+    "h": 96,
+    "bottom": 680,
+    "scrollH": 96,
+    "clientH": 96
+   },
+   "legal": {
+    "x": 20,
+    "y": 680,
+    "w": 320,
+    "h": 44,
+    "bottom": 724,
+    "scrollH": 44,
+    "clientH": 44
+   }
+  }
+ },
+ "premium-unavailable-dark-360x740": {
+  "vw": 360,
+  "vh": 740,
+  "items": {
+   "sheet": {
+    "x": 0,
+    "y": 74,
+    "w": 360,
+    "h": 666,
+    "bottom": 740,
+    "scrollH": 666,
+    "clientH": 666
+   },
+   "header": {
+    "x": 0,
+    "y": 74,
+    "w": 360,
+    "h": 109,
+    "bottom": 183,
+    "scrollH": 109,
+    "clientH": 109
+   },
+   "close": {
+    "x": 304,
+    "y": 78,
+    "w": 48,
+    "h": 48,
+    "bottom": 126,
+    "scrollH": 48,
+    "clientH": 48
+   },
+   "featureList": {
+    "x": 0,
+    "y": 183,
+    "w": 360,
+    "h": 118,
+    "bottom": 301,
+    "scrollH": 643,
+    "clientH": 118
+   },
+   "footer": {
+    "x": 0,
+    "y": 301,
+    "w": 360,
+    "h": 439,
+    "bottom": 740,
+    "scrollH": 438,
+    "clientH": 438
+   },
+   "unavailable": {
+    "x": 20,
+    "y": 314,
+    "w": 320,
+    "h": 160,
+    "bottom": 474,
+    "scrollH": 158,
+    "clientH": 158
+   },
+   "subscribe": {
+    "x": 20,
+    "y": 482,
+    "w": 320,
+    "h": 52,
+    "bottom": 534,
+    "scrollH": 52,
+    "clientH": 52
+   },
+   "restore": {
+    "x": 20,
+    "y": 534,
+    "w": 320,
+    "h": 44,
+    "bottom": 578,
+    "scrollH": 44,
+    "clientH": 44
+   },
+   "disclaimer": {
+    "x": 20,
+    "y": 584,
+    "w": 320,
+    "h": 96,
+    "bottom": 680,
+    "scrollH": 96,
+    "clientH": 96
+   },
+   "legal": {
+    "x": 20,
+    "y": 680,
+    "w": 320,
+    "h": 44,
+    "bottom": 724,
+    "scrollH": 44,
+    "clientH": 44
+   }
+  }
+ },
+ "paywall-plans-dark-360x740": {
+  "vw": 360,
+  "vh": 740,
+  "items": {
+   "stickyHeader": {
+    "x": 0,
+    "y": 24,
+    "w": 360,
+    "h": 56,
+    "bottom": 80,
+    "scrollH": 56,
+    "clientH": 56
+   },
+   "close": {
+    "x": 300,
+    "y": 28,
+    "w": 48,
+    "h": 48,
+    "bottom": 76,
+    "scrollH": 48,
+    "clientH": 48
+   },
+   "scroll": {
+    "x": 0,
+    "y": 80,
+    "w": 360,
+    "h": 660,
+    "bottom": 740,
+    "scrollH": 1604,
+    "clientH": 660
+   },
+   "priceSummary": {
+    "x": 20,
+    "y": 251,
+    "w": 320,
+    "h": 40,
+    "bottom": 291,
+    "scrollH": 40,
+    "clientH": 40
+   },
+   "plan-annual": {
+    "x": 20,
+    "y": 307,
+    "w": 320,
+    "h": 108,
+    "bottom": 415,
+    "scrollH": 106,
+    "clientH": 106
+   },
+   "plan-monthly": {
+    "x": 20,
+    "y": 427,
+    "w": 320,
+    "h": 106,
+    "bottom": 533,
+    "scrollH": 104,
+    "clientH": 104
+   },
+   "features": {
+    "x": 0,
+    "y": 553,
+    "w": 360,
+    "h": 665,
+    "bottom": 1218,
+    "scrollH": 665,
+    "clientH": 665
+   },
+   "legal": {
+    "x": 0,
+    "y": 1460,
+    "w": 360,
+    "h": 184,
+    "bottom": 1644,
+    "scrollH": 184,
+    "clientH": 184
+   }
+  }
+ }
+}

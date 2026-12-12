@@ -23,7 +23,6 @@ import {
   speakEmergencyScript,
   stopSpeaking,
   getEmergencyCallScript,
-  EMERGENCY_NUMBER,
   SOSResult,
 } from "@/services/emergencyService";
 import { formatGlucose } from "@/lib/units";
@@ -33,7 +32,7 @@ type SOSPhase = "ready" | "confirming" | "locating" | "broadcasting" | "speaking
 export default function SOSScreen() {
   const colors = useColors();
   const insets = useSafeAreaInsets();
-  const { profile, condition, getLatestGlucose, getLatestBP, automaticAlertsWarning } = useApp();
+  const { profile, condition, getLatestGlucose, getLatestBP, automaticAlertsWarning, emergencyNumber } = useApp();
 
   const [phase, setPhase] = useState<SOSPhase>("ready");
   const [locationAddress, setLocationAddress] = useState<string | null>(null);
@@ -137,12 +136,12 @@ export default function SOSScreen() {
         message,
         readingValue,
         address,
-        { force: true, eventKey: `sos:${Date.now()}` } // manual SOS after confirm countdown always attempts
+        { force: true, eventKey: `sos:${Date.now()}`, emergencyNumber } // manual SOS after confirm countdown always attempts
       );
       setResult(broadcastResult);
 
       setPhase("speaking");
-      const script = getEmergencyCallScript(profile.name || "the patient", readingValue, condition ?? undefined);
+      const script = getEmergencyCallScript(profile.name || "the patient", readingValue, condition ?? undefined, emergencyNumber);
       setIsSpeaking(true);
       speakEmergencyScript(script);
       setTimeout(() => setIsSpeaking(false), 8000);
@@ -150,12 +149,12 @@ export default function SOSScreen() {
     } catch {
       setResult(null);
       setPhase("complete");
-      Alert.alert("SOS problem", `Something went wrong and no alert was confirmed. Call ${EMERGENCY_NUMBER} now.`);
+      Alert.alert("SOS problem", `Something went wrong and no alert was confirmed. Call ${emergencyNumber} now.`);
     }
   };
 
   const handleRepeatScript = () => {
-    const script = getEmergencyCallScript(profile.name || "the patient", readingValue, condition ?? undefined);
+    const script = getEmergencyCallScript(profile.name || "the patient", readingValue, condition ?? undefined, emergencyNumber);
     speakEmergencyScript(script);
     setIsSpeaking(true);
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
@@ -185,7 +184,7 @@ export default function SOSScreen() {
         <View style={styles.disclaimerBanner}>
           <Ionicons name="warning" size={18} color="#B45309" />
           <Text style={styles.disclaimerText}>
-            <Text style={{ fontFamily: "Inter_700Bold", color: "#B45309" }}>NOT A 112 REPLACEMENT: </Text>
+            <Text style={{ fontFamily: "Inter_700Bold", color: "#B45309" }}>NOT A {emergencyNumber} REPLACEMENT: </Text>
             HEEDKEA SOS notifies your personal Care Circle contacts only. For life-threatening emergencies, tap below to contact official emergency dispatch directly.
           </Text>
         </View>
@@ -202,13 +201,13 @@ export default function SOSScreen() {
           style={styles.directEmergencyBtn}
           onPress={() => {
             Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
-            Linking.openURL(`tel:${EMERGENCY_NUMBER}`);
+            Linking.openURL(`tel:${emergencyNumber}`).catch(() => Alert.alert("Could not dial", `Please dial ${emergencyNumber} on your phone.`));
           }}
           accessibilityRole="button"
-          accessibilityLabel="Call 112 Emergency Services"
+          accessibilityLabel={`Call ${emergencyNumber} Emergency Services`}
         >
           <Ionicons name="call" size={18} color="#fff" />
-          <Text style={styles.directEmergencyText}>Call Emergency Services (112)</Text>
+          <Text style={styles.directEmergencyText}>Call Emergency Services ({emergencyNumber})</Text>
         </TouchableOpacity>
 
         {/* Main SOS Button */}
@@ -332,7 +331,7 @@ export default function SOSScreen() {
         <View style={[styles.infoBox, { backgroundColor: "#1A1A1A", borderColor: "#333" }]}>
           <Ionicons name="information-circle" size={16} color="#888" />
           <Text style={styles.infoText}>
-            After you confirm, this screen tries to alert your caregivers with your location. If the server cannot send it, a message is prepared for you to press Send yourself — it is not sent automatically. For life-threatening emergencies call 112.
+            After you confirm, this screen tries to alert your caregivers with your location. If the server cannot send it, a message is prepared for you to press Send yourself — it is not sent automatically. For life-threatening emergencies call {emergencyNumber}.
           </Text>
         </View>
 

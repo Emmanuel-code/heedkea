@@ -24,7 +24,7 @@ import { bpAlertLevel, isExtremeBP, isPlausibleBP, localDateKey, generateId } fr
 export default function LogBPScreen() {
   const colors = useColors();
   const insets = useSafeAreaInsets();
-  const { profile, addBPReading, broadcastEmergency, medications, toggleMedicationTaken } = useApp();
+  const { profile, addBPReading, broadcastEmergency, medications, toggleMedicationTaken, emergencyNumber } = useApp();
   const [emergencyStatus, setEmergencyStatus] = useState<string | null>(null);
   const [eventKey, setEventKey] = useState<string>("");
   
@@ -249,7 +249,7 @@ export default function LogBPScreen() {
             <Text style={styles.proTitle}>Critical-reading alerts are free</Text>
           </View>
           <Text style={styles.proDesc}>
-            For critical readings, seek emergency care first (call 112). The app will also try to alert your emergency contacts and will tell you honestly whether the alert was sent or only prepared for you to send.
+            For critical readings, seek emergency care first (call {emergencyNumber}). The app will also try to alert your emergency contacts and will tell you honestly whether the alert was sent or only prepared for you to send.
           </Text>
         </GradientCard>
       </ScrollView>
@@ -288,7 +288,7 @@ export default function LogBPScreen() {
                     Critical {criticalType === "low" ? "Low" : "High"} Blood Pressure!
                   </Text>
                   <Text style={{ fontSize: 14, fontFamily: "Inter_400Regular", color: colors.mutedForeground, textAlign: "center" }}>
-                    You logged {systolic}/{diastolic} mmHg. Please take immediate action. Call 112 if you feel unsafe.
+                    You logged {systolic}/{diastolic} mmHg. Please take immediate action. Call {emergencyNumber} if you feel unsafe.
                   </Text>
                   {emergencyStatus ? (
                     <Text style={{ fontSize: 13, fontFamily: "Inter_600SemiBold", color: colors.foreground, textAlign: "center" }}>
@@ -308,7 +308,7 @@ export default function LogBPScreen() {
                   <Text style={{ fontSize: 13, fontFamily: "Inter_400Regular", color: colors.foreground, lineHeight: 18 }}>
                     {criticalType === "low"
                       ? "Sit or lie down immediately with your legs elevated to improve blood flow. Drink a large glass of water. If you feel dizzy, fainting, or confused, trigger SOS."
-                      : "Hypertensive Crisis: Sit quietly for 5 minutes and rest. If you experience chest pain, shortness of breath, back pain, numbness, or difficulty speaking, call 112 immediately."}
+                      : `Hypertensive Crisis: Sit quietly for 5 minutes and rest. If you experience chest pain, shortness of breath, back pain, numbness, or difficulty speaking, call ${emergencyNumber} immediately.`}
                   </Text>
                 </View>
 
@@ -458,7 +458,7 @@ export default function LogBPScreen() {
                     if (isFailed) {
                       Alert.alert(
                         "⚠️ High Risk Detected!",
-                        "Your symptoms indicate high risk. We will attempt to alert your emergency contacts and tell you whether it was sent. Call 112 if you feel unsafe.",
+                        `Your symptoms indicate high risk. We will attempt to alert your emergency contacts and tell you whether it was sent. Call ${emergencyNumber} if you feel unsafe.`,
                         [
                           {
                             text: "OK",

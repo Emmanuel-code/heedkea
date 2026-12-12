@@ -7,6 +7,7 @@ import { useColors } from '@/hooks/useColors';
 import { useApp } from '@/context/AppContext';
 import { transcribeAudio } from '@/services/aiService';
 import * as Haptics from 'expo-haptics';
+import { router } from 'expo-router';
 
 export function VoiceLogModal({ visible, onClose }: { visible: boolean; onClose: () => void }) {
   const colors = useColors();
@@ -57,13 +58,13 @@ export function VoiceLogModal({ visible, onClose }: { visible: boolean; onClose:
     if (startingRef.current || recordingRef.current || status === 'processing') return;
     if (!isPro) {
       setStatus('error');
-      setMessage("Voice logging is a PRO feature.");
+      setMessage("Voice logging is included with HEEDKEA PRO. Manual logging stays free.");
       return;
     }
     if (!process.env.EXPO_PUBLIC_API_URL) {
       // Never invent a demo reading into the health record.
       setStatus('error');
-      setMessage("Voice logging needs an API key configured. Nothing was logged — please log manually.");
+      setMessage("Voice logging is not available right now because the HEEDKEA server is not configured in this build. Nothing was logged — please log manually.");
       return;
     }
     startingRef.current = true;
@@ -171,12 +172,13 @@ export function VoiceLogModal({ visible, onClose }: { visible: boolean; onClose:
           </TouchableOpacity>
 
           <View style={styles.center}>
-            <Animated.View style={[styles.micContainer, { transform: [{ scale: pulseAnim }], backgroundColor: status === 'recording' ? colors.destructive + '20' : colors.primary + '15' }]}>
+            <Animated.View style={{ transform: [{ scale: pulseAnim }] }}>
               <TouchableOpacity
+                style={[styles.micContainer, { backgroundColor: status === 'recording' ? colors.destructive + '20' : colors.primary + '15' }]}
                 onPressIn={handleStartRecording}
                 onPressOut={handleStopRecording}
                 disabled={status === 'processing' || status === 'success'}
-                accessibilityLabel="Hold to speak your reading, release to log it"
+                accessibilityLabel={isPro ? "Hold to speak your reading, release to log it" : "Voice logging is a HEEDKEA PRO feature. Hold to see PRO plans"}
                 accessibilityRole="button"
               >
                 <Ionicons 
@@ -187,14 +189,31 @@ export function VoiceLogModal({ visible, onClose }: { visible: boolean; onClose:
               </TouchableOpacity>
             </Animated.View>
             
+            {!isPro && (
+              <View style={[styles.proBadge, { backgroundColor: colors.accent + '20' }]}>
+                <Ionicons name="lock-closed" size={13} color={colors.accent} />
+                <Text style={[styles.proBadgeText, { color: colors.accent }]}>HEEDKEA PRO FEATURE</Text>
+              </View>
+            )}
             <Text style={[styles.title, { color: colors.foreground }]}>
-              {status === 'idle' ? "Hold to Speak" : status.toUpperCase()}
+              {status === 'idle' ? "Hold to Speak" : status === 'error' && !isPro ? "Voice Logging · PRO" : status.toUpperCase()}
             </Text>
             <Text style={[styles.sub, { color: colors.mutedForeground }]}>{message || "Example: 'Glucose is 6.7 mmol/L after lunch'"}</Text>
             <Text style={[styles.disclaimer, { color: colors.mutedForeground }]}>
               HEEDKEA AI is an assistant, not a doctor. Always verify logs manually.
             </Text>
           </View>
+
+          {!isPro && status === 'error' && (
+            <TouchableOpacity
+              style={[styles.upgradeBtn, { backgroundColor: "#0F766E" }]}
+              onPress={() => { handleClose(); router.push("/paywall" as any); }}
+              accessibilityRole="button"
+              accessibilityLabel="View HEEDKEA PRO plans for voice logging"
+            >
+              <Text style={styles.upgradeBtnText}>View PRO Plans</Text>
+            </TouchableOpacity>
+          )}
 
           {status === 'success' && (
             <View style={[styles.successBadge, { backgroundColor: colors.success + '20' }]}>
@@ -211,12 +230,16 @@ export function VoiceLogModal({ visible, onClose }: { visible: boolean; onClose:
 const styles = StyleSheet.create({
   overlay: { flex: 1, justifyContent: 'center', alignItems: 'center', padding: 30 },
   content: { width: '100%', borderRadius: 32, padding: 30, alignItems: 'center', shadowOpacity: 0.1, shadowRadius: 10 },
-  closeBtn: { position: 'absolute', top: 20, right: 20 },
+  closeBtn: { position: 'absolute', top: 8, right: 8, width: 48, height: 48, alignItems: 'center', justifyContent: 'center', zIndex: 1 },
   center: { alignItems: 'center', marginTop: 20, gap: 20 },
   micContainer: { width: 120, height: 120, borderRadius: 60, alignItems: 'center', justifyContent: 'center' },
   title: { fontSize: 22, fontWeight: '800', letterSpacing: 0.5 },
   sub: { fontSize: 16, textAlign: 'center', lineHeight: 22 },
-  disclaimer: { fontSize: 10, textAlign: 'center', marginTop: 20, fontStyle: 'italic', opacity: 0.7 },
+  disclaimer: { fontSize: 11, lineHeight: 15, textAlign: 'center', marginTop: 16, fontStyle: 'italic' },
+  proBadge: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 12, paddingVertical: 6, borderRadius: 999 },
+  proBadgeText: { fontSize: 12, fontWeight: '800', letterSpacing: 0.5 },
+  upgradeBtn: { marginTop: 16, minHeight: 52, paddingHorizontal: 28, borderRadius: 14, alignItems: 'center', justifyContent: 'center' },
+  upgradeBtnText: { color: '#fff', fontSize: 16, fontWeight: '700' },
   successBadge: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 10, paddingHorizontal: 16, paddingVertical: 8, borderRadius: 12 },
   successText: { fontWeight: '700' }
 });

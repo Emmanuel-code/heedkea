@@ -18,6 +18,7 @@ import * as Haptics from "expo-haptics";
 import { useApp } from "@/context/AppContext";
 import { PremiumModal } from "@/components/PremiumModal";
 import { supabase, isSupabaseConfigured } from "@/lib/supabase";
+import { normalizePhoneForWhatsApp } from "@/lib/phone";
 
 // Real marketplace data from Supabase (shops / master_products / shop_inventory).
 // No sample listings. The directory (including the honest empty state) is
@@ -110,31 +111,41 @@ export default function MarketplaceScreen() {
     );
   });
 
-  const handleWhatsAppOrder = (shop: ShopListing, product: ProductListing) => {
+  const handleWhatsAppOrder = async (shop: ShopListing, product: ProductListing) => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    // No-number check BEFORE the PRO gate: never sell PRO for an order
+    // that cannot be started even with PRO.
+    const phone = normalizePhoneForWhatsApp(shop.phone);
+    if (!phone) {
+      Alert.alert("No contact number", `${shop.name} has not provided a WhatsApp number, so an order cannot be started from here — with or without HEEDKEA PRO.`);
+      return;
+    }
     if (!isPro) {
       // Browsing is free; ordering is the HEEDKEA PRO feature.
       setShowPremium(true);
       return;
     }
-    if (!shop.phone) {
-      Alert.alert("No contact number", `${shop.name} has not provided a WhatsApp number, so an order cannot be started from here.`);
-      return;
-    }
     const message = `Hello ${shop.name}, I found you on HEEDKEA. I would like to order: ${product.name} (${product.price}). Are you currently open for delivery?`;
-    const url = `whatsapp://send?phone=${shop.phone.replace(/[^0-9]/g, "")}&text=${encodeURIComponent(message)}`;
-    
-    Linking.canOpenURL(url).then(supported => {
-      if (supported) {
-        Linking.openURL(url);
-      } else {
+    // Ghana local numbers (0244…) must become 233… or WhatsApp opens
+    // to nobody; normalizePhoneForWhatsApp handles that.
+    const url = `whatsapp://send?phone=${phone}&text=${encodeURIComponent(message)}`;
+    try {
+      const supported = await Linking.canOpenURL(url);
+      if (!supported) {
         Alert.alert(
           "WhatsApp Not Found",
           "It seems WhatsApp is not installed on your device. Please install it to message pharmacies directly.",
           [{ text: "OK" }]
         );
+        return;
       }
-    });
+      await Linking.openURL(url);
+    } catch {
+      Alert.alert(
+        "Could not open WhatsApp",
+        `WhatsApp could not be opened, so no order message was started. You can message ${shop.name} yourself on +${phone}.`
+      );
+    }
   };
 
   return (
@@ -315,6 +326,7 @@ export default function MarketplaceScreen() {
                       <View style={{ flex: 1 }}>
                         <Text style={[styles.shopName, { color: colors.foreground }]}>{shop.name}</Text>
                         {shop.address ? <Text style={[styles.shopDistance, { color: colors.mutedForeground }]}>{shop.address}</Text> : null}
+                        {!normalizePhoneForWhatsApp(shop.phone) ? <Text style={[styles.shopDistance, { color: colors.mutedForeground }]}>No WhatsApp number listed — ordering unavailable</Text> : null}
                       </View>
                       <TouchableOpacity
                         style={[styles.whatsappBtn, { backgroundColor: isPro ? "#15803D" : "#0369A1" }]}

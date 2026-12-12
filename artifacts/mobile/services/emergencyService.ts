@@ -7,6 +7,10 @@ import { supabase } from '@/lib/supabase';
 import { normalizePhoneForSms, normalizePhoneForWhatsApp } from '@/lib/phone';
 
 /** Ghana emergency number. Used everywhere in this app. */
+/** Fallback only. The user's country number (lib/emergencyNumber.ts,
+ * via AppContext) is passed in BroadcastOptions.emergencyNumber and
+ * used in every message; this constant is for callers that do not
+ * know the country yet. */
 export const EMERGENCY_NUMBER = '112';
 /** Server accepts at most 5 contacts per dispatch; slice client-side. */
 export const MAX_SERVER_CONTACTS = 5;
@@ -138,6 +142,8 @@ export interface BroadcastOptions {
   force?: boolean;
   /** Stable id of the triggering event (reading/symptom id). */
   eventKey?: string;
+  /** Country emergency number to quote in messages (default 112). */
+  emergencyNumber?: string;
 }
 
 /**
@@ -188,6 +194,7 @@ async function broadcastEmergencyAlertInner(
   const usable = (contacts ?? []).filter((c) => c && (c.phone?.trim() || c.email?.trim()));
   const eventKey = options?.eventKey
     ?? `event:${readingValue}:${Math.floor(Date.now() / DEDUPE_WINDOW_MS)}`;
+  const emergencyNumber = options?.emergencyNumber?.trim() || EMERGENCY_NUMBER;
 
   const finish = async (partial: Omit<SOSResult, 'incidentId' | 'ttsPlayed'>): Promise<SOSResult> => {
     const result: SOSResult = { ...partial, incidentId, ttsPlayed: false };
@@ -209,7 +216,7 @@ async function broadcastEmergencyAlertInner(
     return finish({
       status: 'no_contacts', contactsNotified: 0, composeOpened: 0,
       locationShared: false, serverDispatched: false, locationAddress,
-      message: `No emergency contacts are set up, so nobody was alerted. Call ${EMERGENCY_NUMBER} now if this is an emergency, and add a caregiver in the app.`,
+      message: `No emergency contacts are set up, so nobody was alerted. Call ${emergencyNumber} now if this is an emergency, and add a caregiver in the app.`,
     });
   }
 
@@ -258,7 +265,7 @@ async function broadcastEmergencyAlertInner(
           return finish({
             status: 'server_dispatched', contactsNotified: confirmed, composeOpened: 0,
             locationShared: !!locationAddress, serverDispatched: true, locationAddress,
-            message: `Emergency alert sent by the server to ${confirmed} contact${confirmed === 1 ? '' : 's'}.${overCapNote} If nobody responds, call ${EMERGENCY_NUMBER}.`,
+            message: `Emergency alert sent by the server to ${confirmed} contact${confirmed === 1 ? '' : 's'}.${overCapNote} If nobody responds, call ${emergencyNumber}.`,
           });
         }
         serverFailureNote = 'The server could not confirm delivery to any caregiver. ';
@@ -272,7 +279,7 @@ async function broadcastEmergencyAlertInner(
         return finish({
           status: 'unknown', contactsNotified: 0, composeOpened: 0,
           locationShared: !!locationAddress, serverDispatched: false, locationAddress,
-          message: `We could not confirm whether the emergency alert was sent — it may still have reached your caregivers. If nobody responds within a few minutes, message them yourself or call ${EMERGENCY_NUMBER}.`,
+          message: `We could not confirm whether the emergency alert was sent — it may still have reached your caregivers. If nobody responds within a few minutes, message them yourself or call ${emergencyNumber}.`,
         });
       }
       serverFailureNote = 'Automatic alerting could not reach the server. ';
@@ -288,7 +295,7 @@ async function broadcastEmergencyAlertInner(
   const othersNote = others.length
     ? ` Your other caregiver${others.length === 1 ? '' : 's'} (${others.map((c) => c.name).join(', ')}) ${others.length === 1 ? 'was' : 'were'} not contacted — message ${others.length === 1 ? 'them' : 'each of them'} too.`
     : '';
-  const fullMessage = `EMERGENCY ALERT from HEEDKEA\n\nHello ${contact.name},\nThis is an alert for ${patientName}.\n\nA critical health event was detected at ${timestamp}.\n\nReading: ${readingValue}\nNote: ${message}${locationLine}\n\nPlease contact ${patientName} immediately or call emergency services on ${EMERGENCY_NUMBER}.`;
+  const fullMessage = `EMERGENCY ALERT from HEEDKEA\n\nHello ${contact.name},\nThis is an alert for ${patientName}.\n\nA critical health event was detected at ${timestamp}.\n\nReading: ${readingValue}\nNote: ${message}${locationLine}\n\nPlease contact ${patientName} immediately or call emergency services on ${emergencyNumber}.`;
 
   try {
     let channel = 'Messages';
@@ -315,20 +322,20 @@ async function broadcastEmergencyAlertInner(
     return finish({
       status: 'compose_opened', contactsNotified: 0, composeOpened: 1,
       locationShared: !!locationAddress, serverDispatched: false, locationAddress,
-      message: `${localModeNote}A message to ${contact.name} was prepared in ${channel} but NOT sent — press Send there to deliver it.${othersNote} Call ${EMERGENCY_NUMBER} for emergency services.`,
+      message: `${localModeNote}A message to ${contact.name} was prepared in ${channel} but NOT sent — press Send there to deliver it.${othersNote} Call ${emergencyNumber} for emergency services.`,
     });
   } catch {
     return finish({
       status: 'failed', contactsNotified: 0, composeOpened: 0,
       locationShared: false, serverDispatched: false, locationAddress,
-      message: `${localModeNote}Could not open a messaging app, so nobody was alerted. Call ${EMERGENCY_NUMBER} now, and contact ${contact.name} yourself.`,
+      message: `${localModeNote}Could not open a messaging app, so nobody was alerted. Call ${emergencyNumber} now, and contact ${contact.name} yourself.`,
     });
   }
 }
 
-export function getEmergencyCallScript(patientName: string, readingValue: string, condition?: string) {
+export function getEmergencyCallScript(patientName: string, readingValue: string, condition?: string, emergencyNumber: string = EMERGENCY_NUMBER) {
   const conditionNote = condition
     ? `This patient has ${condition.replace(/_/g, ' ')}.`
     : 'This patient has a chronic health condition.';
-  return `EMERGENCY MEDICAL ALERT. This is a message from the HEEDKEA health app. The patient is ${patientName}. ${conditionNote} A critical vital reading has been detected: ${readingValue}. Please call emergency services on 1-1-2 immediately. If you are a bystander, do not leave this person alone. Call 1-1-2 now. This message will repeat.`;
+  return `EMERGENCY MEDICAL ALERT. This is a message from the HEEDKEA health app. The patient is ${patientName}. ${conditionNote} A critical vital reading has been detected: ${readingValue}. Please call emergency services on ${emergencyNumber.split("").join("-")} immediately. If you are a bystander, do not leave this person alone. Call ${emergencyNumber.split("").join("-")} now. This message will repeat.`;
 }

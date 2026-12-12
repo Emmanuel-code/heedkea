@@ -25,7 +25,7 @@ import * as Linking from "expo-linking";
 export default function LogGlucoseScreen() {
   const colors = useColors();
   const insets = useSafeAreaInsets();
-  const { profile, addGlucoseReading, broadcastEmergency, medications, toggleMedicationTaken } = useApp();
+  const { profile, addGlucoseReading, broadcastEmergency, medications, toggleMedicationTaken, emergencyNumber } = useApp();
   
   const [value, setValue] = useState("");
   const [mealContext, setMealContext] = useState<any>("before_meal");
@@ -224,7 +224,7 @@ export default function LogGlucoseScreen() {
             <Text style={styles.proTitle}>Critical-reading alerts are free</Text>
           </View>
           <Text style={styles.proDesc}>
-            For critical readings, seek emergency care first (call 112). The app will also try to alert your emergency contacts and will tell you honestly whether the alert was sent or only prepared for you to send.
+            For critical readings, seek emergency care first (call {emergencyNumber}). The app will also try to alert your emergency contacts and will tell you honestly whether the alert was sent or only prepared for you to send.
           </Text>
         </GradientCard>
       </ScrollView>
@@ -263,7 +263,7 @@ export default function LogGlucoseScreen() {
                     Critical {criticalType === "low" ? "Low" : "High"} Blood Sugar!
                   </Text>
                   <Text style={{ fontSize: 14, fontFamily: "Inter_400Regular", color: colors.mutedForeground, textAlign: "center" }}>
-                    You logged {value} {displayUnit}. Please take immediate action. Call 112 if you feel unsafe.
+                    You logged {value} {displayUnit}. Please take immediate action. Call {emergencyNumber} if you feel unsafe.
                   </Text>
                   {emergencyStatus ? (
                     <Text style={{ fontSize: 13, fontFamily: "Inter_600SemiBold", color: colors.foreground, textAlign: "center" }}>

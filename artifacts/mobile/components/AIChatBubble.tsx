@@ -31,7 +31,7 @@ interface Message {
 export function AIChatBubble() {
   const colors = useColors();
   const insets = useSafeAreaInsets();
-  const { askAI, apiMode, profile, isPro } = useApp();
+  const { askAI, apiMode, profile, isPro, emergencyNumber } = useApp();
   const [isOpen, setIsOpen] = useState(false);
   const [showPremium, setShowPremium] = useState(false);
   const [messages, setMessages] = useState<Message[]>([]);
@@ -63,7 +63,7 @@ export function AIChatBubble() {
       setMessages([
         {
           id: "ai_welcome",
-          text: `Hi${profile.name ? " " + profile.name : ""}! I'm the HEEDKEA AI companion — an automated assistant, not a clinician, and no human reads this chat. I can explain trends and general health information. In an emergency, call 112. What's on your mind?`,
+          text: `Hi${profile.name ? " " + profile.name : ""}! I'm the HEEDKEA AI companion — an automated assistant, not a clinician, and no human reads this chat. I can explain trends and general health information. In an emergency, call ${emergencyNumber}. What's on your mind?`,
           isUser: false,
           timestamp: Date.now(),
           suggestions: SUGGESTED_PROMPTS.slice(0, 4),
