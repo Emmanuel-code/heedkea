@@ -284,3 +284,28 @@ create policy "Owners can manage own inventory"
   ) with check (
     exists (select 1 from public.shops where id = shop_id and owner_id = auth.uid())
   );
+
+-- ─── Health events (insulin / meal logs) ────────────────────────────────────
+-- Previously local+CSV only: a phone change lost every insulin/meal log.
+-- Own-row RLS like the other health tables; deleted_at tombstone included.
+create table if not exists public.health_events (
+  -- text, not uuid: local ids are not guaranteed UUIDs on every device,
+  -- and the id must round-trip for merge-by-id restore dedupe.
+  id text primary key,
+  user_id uuid not null references auth.users(id) on delete cascade,
+  kind text not null check (kind in ('insulin', 'meal')),
+  timestamp bigint not null,
+  notes text,
+  insulin_dose numeric,
+  insulin_type text,
+  carbs_grams integer,
+  food text,
+  created_at timestamptz default now(),
+  updated_at timestamptz default now(),
+  deleted_at timestamptz
+);
+alter table public.health_events enable row level security;
+drop policy if exists "Users can manage own health events" on public.health_events;
+create policy "Users can manage own health events"
+  on public.health_events for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
+create index if not exists health_events_user_timestamp on public.health_events(user_id, timestamp desc);

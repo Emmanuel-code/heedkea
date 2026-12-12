@@ -18,7 +18,7 @@ if (!process.env.GROQ_API_KEY) missing.push("GROQ_API_KEY (AI chat/voice disable
 if (!process.env.GEMINI_API_KEY) missing.push("GEMINI_API_KEY (meal/lab scans disabled)");
 if (!process.env.RESEND_API_KEY) missing.push("RESEND_API_KEY (alert email disabled)");
 if (!(process.env.ARKESEL_API_KEY && process.env.ARKESEL_SENDER_ID)) {
-  missing.push("ARKESEL_API_KEY/ARKESEL_SENDER_ID (alert + OTP SMS disabled; Twilio env is only an optional fallback)");
+  missing.push("ARKESEL_API_KEY/ARKESEL_SENDER_ID (alert SMS disabled; Twilio env is only an optional fallback)");
 }
 if (missing.length > 0) {
   logger.warn({ missing }, "Server starting with incomplete configuration");

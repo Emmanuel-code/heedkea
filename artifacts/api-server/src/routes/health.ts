@@ -26,9 +26,24 @@ router.get(
         : twilioConfigured()
           ? "twilio_fallback"
           : "not_configured",
+      accountDeletion: process.env.SUPABASE_SERVICE_ROLE_KEY ? "complete" : "partial_no_service_role",
     } as const;
-    const degraded = supabase !== "reachable";
-    res.json({ status: degraded ? "degraded" : "ok", checks });
+    // Honest status: "ok" only when Supabase is reachable AND every
+    // integration is configured. Any missing piece is "degraded" with the
+    // reasons named (still HTTP 200 so platforms don't restart-loop a
+    // server that is correctly reporting its own misconfiguration).
+    const degradedReasons: string[] = [];
+    if (supabase !== "reachable") degradedReasons.push(`supabase_${supabase}`);
+    if (checks.aiChat === "not_configured") degradedReasons.push("groq_not_configured");
+    if (checks.aiVision === "not_configured") degradedReasons.push("gemini_not_configured");
+    if (checks.email === "not_configured") degradedReasons.push("resend_not_configured");
+    if (checks.sms === "not_configured") degradedReasons.push("sms_not_configured");
+    if (checks.accountDeletion !== "complete") degradedReasons.push("supabase_service_role_not_configured");
+    res.json({
+      status: degradedReasons.length > 0 ? "degraded" : "ok",
+      checks,
+      ...(degradedReasons.length > 0 ? { degradedReasons } : {}),
+    });
   }),
 );
 

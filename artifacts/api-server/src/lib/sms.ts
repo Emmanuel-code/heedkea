@@ -1,4 +1,3 @@
-import crypto from "crypto";
 import { logger } from "./logger.js";
 import { fetchWithTimeout } from "./security.js";
 
@@ -13,9 +12,9 @@ import { fetchWithTimeout } from "./security.js";
  *   body: { sender, message, recipients: ["233..."] }
  *   success: HTTP 200, { status: "success", data: [{ recipient, id }] }
  * Sender ID must be registered/approved in the Arkesel dashboard
- * (<= 11 characters). OTP codes are generated server-side and delivered
- * via this SMS path (Arkesel's own OTP endpoints exist, but their public
- * field naming was inconsistent across guides, so we do not depend on it).
+ * (<= 11 characters). There are NO server OTP endpoints (deleted: zero app
+ * callers, unauthenticated SMS-bomb surface) — phone sign-in codes are
+ * Supabase Auth's, delivered by Supabase's own provider config.
  *
  * Without ARKESEL_API_KEY + ARKESEL_SENDER_ID (and no Twilio fallback env)
  * sends return an honest sms_not_configured error — never fake success.
@@ -46,8 +45,22 @@ export function smsConfigured(): boolean {
 export function normalizePhone(to: string): string {
   const digits = to.replace(/[^\d+]/g, "");
   if (digits.startsWith("+")) return digits.slice(1);
+  if (digits.startsWith("00")) return digits.slice(2);
   if (digits.startsWith("0") && digits.length === 10) return `233${digits.slice(1)}`; // Ghana local
   return digits;
+}
+
+/**
+ * Validate + normalize a recipient, or null. Ghana numbers must end up as
+ * 233 + 9 digits (local 0XXXXXXXXX is converted); other international
+ * numbers are 7–15 digits (E.164 bounds). Bare 9-digit numbers are rejected
+ * as ambiguous rather than guessed.
+ */
+export function normalizeValidPhone(to: string): string | null {
+  const n = normalizePhone(to.trim());
+  if (!/^[1-9]\d{6,14}$/.test(n)) return null;
+  if (n.startsWith("233") && n.length !== 12) return null;
+  return n;
 }
 
 async function sendViaArkesel(to: string, body: string): Promise<SmsResult> {
@@ -66,7 +79,7 @@ async function sendViaArkesel(to: string, body: string): Promise<SmsResult> {
           recipients: [normalizePhone(to)],
         }),
       },
-      10_000,
+      6_000,
     );
     const data: unknown = await resp.json().catch(() => null);
     const payload = data as { status?: unknown; data?: Array<{ id?: unknown }> } | null;
@@ -97,7 +110,7 @@ async function sendViaTwilio(to: string, body: string): Promise<SmsResult> {
           Body: body.slice(0, 1000),
         }).toString(),
       },
-      10_000,
+      6_000,
     );
     const data: unknown = await resp.json().catch(() => ({}));
     if (!resp.ok) {
@@ -125,68 +138,4 @@ export async function sendSms(to: string, body: string): Promise<SmsResult> {
   }
   if (twilioConfigured()) return sendViaTwilio(to, body);
   return { ok: false, error: "sms_not_configured" };
-}
-
-// ─── OTP (server-generated, delivered by SMS) ────────────────────────────────
-
-interface OtpEntry {
-  /** HMAC of the code — the plaintext code is never stored. */
-  codeHash: Buffer;
-  expiresAt: number;
-  attempts: number;
-}
-
-const OTP_TTL_MS = 10 * 60 * 1000;
-const OTP_MAX_ATTEMPTS = 5;
-const otpStore = new Map<string, OtpEntry>();
-
-function hashCode(phone: string, code: string): Buffer {
-  const secret = process.env.OTP_HMAC_SECRET || process.env.ARKESEL_API_KEY || "heedkea-otp";
-  return crypto.createHmac("sha256", secret).update(`${phone}:${code}`).digest();
-}
-
-/** Generate + SMS a 6-digit code. Stored only after the SMS actually sends. */
-export async function requestOtp(phone: string): Promise<SmsResult> {
-  if (!smsConfigured()) return { ok: false, error: "sms_not_configured" };
-  const code = String(crypto.randomInt(100000, 1000000)); // 100000–999999 inclusive
-  const result = await sendSms(
-    phone,
-    `Your HEEDKEA verification code is ${code}. It expires in 10 minutes. Do not share it.`,
-  );
-  if (!result.ok) return result;
-  otpStore.set(normalizePhone(phone), {
-    codeHash: hashCode(normalizePhone(phone), code),
-    expiresAt: Date.now() + OTP_TTL_MS,
-    attempts: 0,
-  });
-  return result;
-}
-
-export type OtpVerifyResult =
-  | { ok: true }
-  | { ok: false; error: "invalid_otp" | "expired_otp" | "too_many_attempts" };
-
-/**
- * Verify a code: constant-time compare, single use, and the code is burned
- * after 5 failed attempts (audit #5 — previously brute-forceable).
- */
-export function verifyOtp(phone: string, code: string): OtpVerifyResult {
-  const key = normalizePhone(phone);
-  const entry = otpStore.get(key);
-  if (!entry) return { ok: false, error: "invalid_otp" };
-  if (Date.now() > entry.expiresAt) {
-    otpStore.delete(key);
-    return { ok: false, error: "expired_otp" };
-  }
-  const candidate = hashCode(key, code.trim());
-  if (candidate.length === entry.codeHash.length && crypto.timingSafeEqual(candidate, entry.codeHash)) {
-    otpStore.delete(key); // single use
-    return { ok: true };
-  }
-  entry.attempts += 1;
-  if (entry.attempts >= OTP_MAX_ATTEMPTS) {
-    otpStore.delete(key); // burned
-    return { ok: false, error: "too_many_attempts" };
-  }
-  return { ok: false, error: "invalid_otp" };
 }

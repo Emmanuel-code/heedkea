@@ -155,7 +155,7 @@ export function AIChatBubble() {
                 <View>
                   <Text style={[styles.chatTitle, { color: colors.foreground }]}>HEEDKEA AI Companion</Text>
                   <View style={styles.subRow}>
-                    <View style={[styles.modeDot, { backgroundColor: apiMode === "live" ? "#10B981" : "#F59E0B" }]} />
+                    <View style={[styles.modeDot, { backgroundColor: apiMode === "live" ? "#047857" : "#B45309" }]} />
                     <Text style={[styles.chatSubtitle, { color: colors.mutedForeground }]}>
                       {apiMode === "live" ? "Automated AI — not a clinician" : "On-device responses — not a clinician"}
                     </Text>
@@ -307,7 +307,7 @@ const styles = StyleSheet.create({
     width: 52,
     height: 52,
     borderRadius: 26,
-    shadowColor: "#14B8A6",
+    shadowColor: "#0F766E",
     shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.4,
     shadowRadius: 12,

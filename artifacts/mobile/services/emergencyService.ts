@@ -4,9 +4,17 @@ import * as Location from 'expo-location';
 import * as Speech from 'expo-speech';
 import { generateId } from '@/lib/clinical';
 import { supabase } from '@/lib/supabase';
+import { normalizePhoneForSms, normalizePhoneForWhatsApp } from '@/lib/phone';
 
 /** Ghana emergency number. Used everywhere in this app. */
 export const EMERGENCY_NUMBER = '112';
+/** Server accepts at most 5 contacts per dispatch; slice client-side. */
+export const MAX_SERVER_CONTACTS = 5;
+/** Server sends in parallel; give it generous time before giving up. */
+export const DISPATCH_TIMEOUT_MS = 45_000;
+const DEDUPE_WINDOW_MS = 10 * 60 * 1000;
+const DEDUPE_KEY = 'emergencyDispatchDedupeV1';
+const INCIDENTS_KEY = 'emergencyIncidents';
 
 export interface EmergencyContact {
   name: string;
@@ -17,8 +25,9 @@ export interface EmergencyContact {
 export type EmergencyStatus =
   | 'server_dispatched'   // server confirmed it sent to N contacts
   | 'compose_opened'      // a WhatsApp/SMS compose screen was opened — NOT sent yet
+  | 'unknown'             // request timed out — it may or may not have sent
   | 'no_contacts'         // nobody to alert
-  | 'cooldown'            // identical alert already attempted recently (deduped)
+  | 'cooldown'            // same event already dispatched successfully (deduped)
   | 'failed';
 
 export interface SOSResult {
@@ -47,10 +56,6 @@ export interface EmergencyIncident {
   locationAddress?: string;
 }
 
-const INCIDENTS_KEY = 'emergencyIncidents';
-const COOLDOWN_MS = 10 * 60 * 1000;
-let lastAttempt: { key: string; at: number } | null = null;
-
 export async function persistIncident(incident: EmergencyIncident): Promise<void> {
   try {
     const raw = await AsyncStorage.getItem(INCIDENTS_KEY);
@@ -62,18 +67,35 @@ export async function persistIncident(incident: EmergencyIncident): Promise<void
   } catch { /* incident persistence is best-effort, never blocks the alert */ }
 }
 
+/**
+ * Location without blocking the emergency: never prompts for permission
+ * mid-SOS (only uses an existing grant), 5s timeout, falls back to the
+ * last-known position labelled with its timestamp.
+ */
 export async function getCurrentLocationAddress(): Promise<{ coords: Location.LocationObjectCoords | null; address: string }> {
+  const withTimeout = <T,>(p: Promise<T>, ms: number): Promise<T | null> =>
+    Promise.race([p.catch(() => null), new Promise<null>((r) => setTimeout(() => r(null), ms))]);
   try {
-    const { status } = await Location.requestForegroundPermissionsAsync();
-    if (status !== 'granted') return { coords: null, address: 'Location permission denied' };
-    const loc = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.High });
-    const [geo] = await Location.reverseGeocodeAsync(loc.coords);
-    const address = geo
-      ? `${geo.street ?? ''} ${geo.name ?? ''}, ${geo.city ?? ''}, ${geo.region ?? ''}`.trim().replace(/^,|,$/g, '')
+    const perm = await Location.getForegroundPermissionsAsync().catch(() => null);
+    if (!perm || perm.status !== 'granted') {
+      return { coords: null, address: 'Location not shared (permission not granted)' };
+    }
+    let loc = await withTimeout(
+      Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced }), 5000);
+    let staleNote = '';
+    if (!loc) {
+      loc = await withTimeout(Location.getLastKnownPositionAsync(), 2000);
+      if (loc) staleNote = ` (last known at ${new Date(loc.timestamp).toLocaleTimeString()})`;
+    }
+    if (!loc) return { coords: null, address: 'Location unavailable' };
+    const geo = await withTimeout(Location.reverseGeocodeAsync(loc.coords), 3000);
+    const g = geo?.[0];
+    const address = g
+      ? `${g.street ?? ''} ${g.name ?? ''}, ${g.city ?? ''}, ${g.region ?? ''}`.trim().replace(/^,|,$/g, '')
       : `Lat: ${loc.coords.latitude.toFixed(4)}, Lon: ${loc.coords.longitude.toFixed(4)}`;
-    return { coords: loc.coords, address };
+    return { coords: loc.coords, address: address + staleNote };
   } catch {
-    return { coords: null, address: 'Unable to get location' };
+    return { coords: null, address: 'Location unavailable' };
   }
 }
 
@@ -82,29 +104,91 @@ export function speakEmergencyScript(script: string): void {
   Speech.speak(script, { language: 'en-US', pitch: 1.0, rate: 0.85 });
 }
 export function stopSpeaking(): void { Speech.stop(); }
+export function describeEmergencyResult(result: SOSResult): string { return result.message; }
 
-export function describeEmergencyResult(result: SOSResult): string {
-  return result.message;
+/* ---------------- Persisted, success-armed dedupe ----------------
+ * Keyed on the EVENT (reading id / symptom id / explicit eventKey), not on
+ * message text — the critical-log auto-dispatch, the modal "Trigger SOS"
+ * and the safety-check escalation for the same reading are one event and
+ * dispatch once. The dedupe is armed only AFTER a successful dispatch
+ * (server confirmed, or compose opened), so a failed dispatch stays
+ * retryable. Persisted so killing the app cannot re-fire it. */
+interface DedupeRecord { at: number; status: EmergencyStatus; message: string; contactsNotified: number }
+
+async function readDedupe(): Promise<Record<string, DedupeRecord>> {
+  try {
+    const raw = await AsyncStorage.getItem(DEDUPE_KEY);
+    const parsed = raw ? JSON.parse(raw) : {};
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch { return {}; }
+}
+
+async function armDedupe(eventKey: string, record: DedupeRecord): Promise<void> {
+  try {
+    const all = await readDedupe();
+    const cutoff = Date.now() - DEDUPE_WINDOW_MS;
+    for (const k of Object.keys(all)) if (all[k].at < cutoff) delete all[k];
+    all[eventKey] = record;
+    await AsyncStorage.setItem(DEDUPE_KEY, JSON.stringify(all));
+  } catch { /* best effort */ }
+}
+
+export interface BroadcastOptions {
+  /** Manual SOS after its confirm countdown always attempts. */
+  force?: boolean;
+  /** Stable id of the triggering event (reading/symptom id). */
+  eventKey?: string;
 }
 
 /**
- * Emergency broadcast with honest status reporting.
- * 1. Server dispatch — counted only when the server confirms a number sent.
- * 2. Fallback opens ONE WhatsApp/SMS compose screen for the first contact;
- *    that is NOT a sent message and is never reported as "notified".
- * Identical alerts within 10 minutes are deduped unless `force` is set
- * (manual SOS after its confirm countdown).
+ * THE single emergency dispatch path. Every critical reading, red-flag
+ * symptom, caregiver notify and SOS goes through here — nothing else sends.
+ *
+ * 1. With an account (JWT): server dispatch, contacts sliced to the server
+ *    cap of 5. Counted only when the server confirms a number sent.
+ *    A timeout is reported as UNKNOWN (may have sent), never "not sent".
+ * 2. Local mode (no JWT) or server failure: opens ONE WhatsApp/SMS/email
+ *    compose screen to the first reachable caregiver, with plain copy that
+ *    automatic alerts need an account, the message is NOT sent until the
+ *    user presses Send, and any other caregivers were not contacted.
  */
-export async function broadcastEmergencyAlert(
+const inFlight = new Map<string, Promise<SOSResult>>();
+
+export function broadcastEmergencyAlert(
   patientName: string,
   contacts: EmergencyContact[],
   message: string,
   readingValue: string,
   locationAddress?: string,
-  options?: { force?: boolean }
+  options?: BroadcastOptions
+): Promise<SOSResult> {
+  // Concurrent calls for the same event (auto-dispatch + modal SOS racing
+  // before the first finishes) share ONE dispatch.
+  const eventKey = options?.eventKey;
+  if (eventKey && !options?.force) {
+    const existing = inFlight.get(eventKey);
+    if (existing) return existing;
+    const promise = broadcastEmergencyAlertInner(patientName, contacts, message, readingValue, locationAddress, options)
+      .finally(() => { inFlight.delete(eventKey); });
+    inFlight.set(eventKey, promise);
+    return promise;
+  }
+  return broadcastEmergencyAlertInner(patientName, contacts, message, readingValue, locationAddress, options);
+}
+
+async function broadcastEmergencyAlertInner(
+  patientName: string,
+  contacts: EmergencyContact[],
+  message: string,
+  readingValue: string,
+  locationAddress?: string,
+  options?: BroadcastOptions
 ): Promise<SOSResult> {
   const incidentId = generateId();
   const usable = (contacts ?? []).filter((c) => c && (c.phone?.trim() || c.email?.trim()));
+  const eventKey = options?.eventKey
+    ?? `event:${readingValue}:${Math.floor(Date.now() / DEDUPE_WINDOW_MS)}`;
+
   const finish = async (partial: Omit<SOSResult, 'incidentId' | 'ttsPlayed'>): Promise<SOSResult> => {
     const result: SOSResult = { ...partial, incidentId, ttsPlayed: false };
     await persistIncident({
@@ -112,6 +196,12 @@ export async function broadcastEmergencyAlert(
       readingValue, message, contactsNotified: result.contactsNotified,
       composeOpened: result.composeOpened, locationAddress,
     });
+    if (result.status === 'server_dispatched' || result.status === 'compose_opened') {
+      await armDedupe(eventKey, {
+        at: Date.now(), status: result.status,
+        message: result.message, contactsNotified: result.contactsNotified,
+      });
+    }
     return result;
   };
 
@@ -123,31 +213,41 @@ export async function broadcastEmergencyAlert(
     });
   }
 
-  const dedupeKey = `${readingValue}|${message}|${usable.map((c) => c.phone || c.email).join(',')}`;
-  if (!options?.force && lastAttempt && lastAttempt.key === dedupeKey && Date.now() - lastAttempt.at < COOLDOWN_MS) {
-    return finish({
-      status: 'cooldown', contactsNotified: 0, composeOpened: 0,
-      locationShared: !!locationAddress, serverDispatched: false, locationAddress,
-      message: 'An identical emergency alert was already attempted in the last 10 minutes, so it was not sent again. Call 112 if you still need help.',
-    });
+  if (!options?.force) {
+    const prior = (await readDedupe())[eventKey];
+    if (prior && Date.now() - prior.at < DEDUPE_WINDOW_MS) {
+      return finish({
+        status: 'cooldown', contactsNotified: prior.contactsNotified, composeOpened: 0,
+        locationShared: !!locationAddress, serverDispatched: prior.status === 'server_dispatched',
+        locationAddress,
+        message: `Your caregivers were already alerted for this reading, so it was not sent again. ${prior.message}`,
+      });
+    }
   }
-  lastAttempt = { key: dedupeKey, at: Date.now() };
 
   const locationLine = locationAddress ? `\nLast known location: ${locationAddress}` : '';
   const timestamp = new Date().toLocaleString();
+  const serverContacts = usable.slice(0, MAX_SERVER_CONTACTS);
+  const overCap = usable.length - serverContacts.length;
+  const overCapNote = overCap > 0
+    ? ` Only the first ${MAX_SERVER_CONTACTS} caregivers can be alerted automatically — your other ${overCap} contact${overCap === 1 ? ' was' : 's were'} not contacted.`
+    : '';
 
-  // Step 1: server dispatch (only counts with a confirmed number)
+  // Step 1: server dispatch — only with an account. Local-mode users are
+  // never silently dropped: they go straight to the compose fallback.
   const serverUrl = process.env.EXPO_PUBLIC_API_URL;
-  if (serverUrl) {
+  const { data: sessionData } = await supabase.auth.getSession().catch(() => ({ data: { session: null } }));
+  const token = sessionData.session?.access_token;
+  let serverFailureNote = '';
+
+  if (serverUrl && token) {
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), DISPATCH_TIMEOUT_MS);
     try {
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 6000);
-      const { data: sessionData } = await supabase.auth.getSession().catch(() => ({ data: { session: null } }));
-      const token = sessionData.session?.access_token;
-      const res = await fetch(`${serverUrl}/api/notify/emergency`, {
+      const res = await fetch(`${serverUrl.replace(/\/$/, '')}/api/notify/emergency`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
-        body: JSON.stringify({ patientName, contacts: usable, message, readingValue, locationAddress }),
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ patientName, contacts: serverContacts, message, readingValue, locationAddress }),
         signal: controller.signal,
       });
       clearTimeout(timeoutId);
@@ -158,45 +258,70 @@ export async function broadcastEmergencyAlert(
           return finish({
             status: 'server_dispatched', contactsNotified: confirmed, composeOpened: 0,
             locationShared: !!locationAddress, serverDispatched: true, locationAddress,
-            message: `Emergency alert sent by the server to ${confirmed} contact${confirmed === 1 ? '' : 's'}. If nobody responds, call ${EMERGENCY_NUMBER}.`,
+            message: `Emergency alert sent by the server to ${confirmed} contact${confirmed === 1 ? '' : 's'}.${overCapNote} If nobody responds, call ${EMERGENCY_NUMBER}.`,
           });
         }
-        // Server accepted but confirmed nobody — fall through to compose, honestly.
+        serverFailureNote = 'The server could not confirm delivery to any caregiver. ';
+      } else {
+        serverFailureNote = 'Automatic alerting failed on the server. ';
       }
-    } catch {
-      // fall through to device compose
+    } catch (err: any) {
+      clearTimeout(timeoutId);
+      if (err?.name === 'AbortError') {
+        // The server may still be sending. Never claim NOT sent.
+        return finish({
+          status: 'unknown', contactsNotified: 0, composeOpened: 0,
+          locationShared: !!locationAddress, serverDispatched: false, locationAddress,
+          message: `We could not confirm whether the emergency alert was sent — it may still have reached your caregivers. If nobody responds within a few minutes, message them yourself or call ${EMERGENCY_NUMBER}.`,
+        });
+      }
+      serverFailureNote = 'Automatic alerting could not reach the server. ';
     }
   }
 
-  // Step 2: open ONE compose screen (first reachable contact). Not a send.
-  const contact = usable.find((c) => c.phone?.trim());
-  if (!contact) {
-    return finish({
-      status: 'failed', contactsNotified: 0, composeOpened: 0,
-      locationShared: false, serverDispatched: false, locationAddress,
-      message: `Your contacts have no phone number, so no message could be prepared. Call ${EMERGENCY_NUMBER} now if this is an emergency.`,
-    });
-  }
+  // Step 2: compose fallback (local mode, or server could not confirm).
+  const localModeNote = !token
+    ? 'Automatic caregiver alerts need a HEEDKEA account — without one, HEEDKEA cannot send messages for you. '
+    : serverFailureNote;
+  const contact = usable.find((c) => c.phone?.trim()) ?? usable[0];
+  const others = usable.filter((c) => c !== contact);
+  const othersNote = others.length
+    ? ` Your other caregiver${others.length === 1 ? '' : 's'} (${others.map((c) => c.name).join(', ')}) ${others.length === 1 ? 'was' : 'were'} not contacted — message ${others.length === 1 ? 'them' : 'each of them'} too.`
+    : '';
   const fullMessage = `EMERGENCY ALERT from HEEDKEA\n\nHello ${contact.name},\nThis is an alert for ${patientName}.\n\nA critical health event was detected at ${timestamp}.\n\nReading: ${readingValue}\nNote: ${message}${locationLine}\n\nPlease contact ${patientName} immediately or call emergency services on ${EMERGENCY_NUMBER}.`;
-  const digits = contact.phone.replace(/[^\d+]/g, '');
-  const whatsappUrl = `whatsapp://send?phone=${digits.replace('+', '')}&text=${encodeURIComponent(fullMessage)}`;
-  const smsUrl = Platform.OS === 'ios'
-    ? `sms:${digits}&body=${encodeURIComponent(fullMessage)}`
-    : `sms:${digits}?body=${encodeURIComponent(fullMessage)}`;
+
   try {
-    const canWhatsApp = await Linking.canOpenURL(whatsappUrl).catch(() => false);
-    await Linking.openURL(canWhatsApp ? whatsappUrl : smsUrl);
-    const others = usable.length - 1;
+    let channel = 'Messages';
+    if (contact.phone?.trim()) {
+      const whatsappNumber = normalizePhoneForWhatsApp(contact.phone);
+      const smsNumber = normalizePhoneForSms(contact.phone);
+      const whatsappUrl = `whatsapp://send?phone=${whatsappNumber}&text=${encodeURIComponent(fullMessage)}`;
+      const smsUrl = Platform.OS === 'ios'
+        ? `sms:${smsNumber}&body=${encodeURIComponent(fullMessage)}`
+        : `sms:${smsNumber}?body=${encodeURIComponent(fullMessage)}`;
+      const canWhatsApp = whatsappNumber
+        ? await Linking.canOpenURL(whatsappUrl).catch(() => false)
+        : false;
+      channel = canWhatsApp ? 'WhatsApp' : 'Messages';
+      await Linking.openURL(canWhatsApp ? whatsappUrl : smsUrl);
+    } else if (contact.email?.trim()) {
+      channel = 'your email app';
+      await Linking.openURL(
+        `mailto:${contact.email.trim()}?subject=${encodeURIComponent(`EMERGENCY ALERT for ${patientName}`)}&body=${encodeURIComponent(fullMessage)}`
+      );
+    } else {
+      throw new Error('no reachable contact');
+    }
     return finish({
       status: 'compose_opened', contactsNotified: 0, composeOpened: 1,
       locationShared: !!locationAddress, serverDispatched: false, locationAddress,
-      message: `A message to ${contact.name} was prepared but NOT sent — press Send in ${canWhatsApp ? 'WhatsApp' : 'Messages'} to deliver it.${others > 0 ? ` Your other ${others} contact${others === 1 ? ' was' : 's were'} not contacted.` : ''} Call ${EMERGENCY_NUMBER} for emergency services.`,
+      message: `${localModeNote}A message to ${contact.name} was prepared in ${channel} but NOT sent — press Send there to deliver it.${othersNote} Call ${EMERGENCY_NUMBER} for emergency services.`,
     });
   } catch {
     return finish({
       status: 'failed', contactsNotified: 0, composeOpened: 0,
       locationShared: false, serverDispatched: false, locationAddress,
-      message: `Could not open a messaging app, so nobody was alerted. Call ${EMERGENCY_NUMBER} now.`,
+      message: `${localModeNote}Could not open a messaging app, so nobody was alerted. Call ${EMERGENCY_NUMBER} now, and contact ${contact.name} yourself.`,
     });
   }
 }

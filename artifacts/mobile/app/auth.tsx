@@ -20,6 +20,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useColors } from "@/hooks/useColors";
 import { useApp, AuthMode } from "@/context/AppContext";
 import { supabase } from "@/lib/supabase";
+import { isWeakPin } from "@/lib/clinical";
 
 type Step = "choose" | "pin_setup" | "pin_confirm" | "phone" | "otp" | "success";
 
@@ -118,7 +119,7 @@ function detectDefaultCountryCode(): string {
 export default function AuthScreen() {
   const colors = useColors();
   const insets = useSafeAreaInsets();
-  const { setAuthenticated, setPhoneNumber, setAuthMode, setPin, setCloudUserId, setSyncEnabled } = useApp();
+  const { setAuthenticated, setPhoneNumber, setAuthMode, setPin, setCloudUserId, setSyncEnabled, restoreFromCloud } = useApp();
 
   const [step, setStep] = useState<Step>("choose");
   const [chosenMode, setChosenMode] = useState<AuthMode>("local");
@@ -161,9 +162,7 @@ export default function AuthScreen() {
     } else {
       setPinState(next);
       if (next.length === 6) {
-        const weak =
-          /^(\d)\1{5}$/.test(next) || next === "123456" || next === "654321" || next === "012345";
-        if (weak) {
+        if (isWeakPin(next)) { // same weak-PIN rules everywhere
           Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
           setError("That PIN is too easy to guess. Choose a less obvious 6-digit PIN.");
           setPinState("");
@@ -181,7 +180,7 @@ export default function AuthScreen() {
     else setPinState((p) => p.slice(0, -1));
   };
 
-  const confirmPin = (confirmVal: string) => {
+  const confirmPin = async (confirmVal: string) => {
     if (confirmVal !== pin) {
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
       setError("PINs don't match. Try again.");
@@ -189,8 +188,15 @@ export default function AuthScreen() {
       setStep("pin_setup");
       return;
     }
+    const ok = await setPin(pin);
+    if (!ok) {
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
+      setError("That PIN could not be set. Choose a less obvious 6-digit PIN and try again.");
+      setPinState(""); setPinConfirm("");
+      setStep("pin_setup");
+      return;
+    }
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-    setPin(pin);
     finishLocalAuth();
   };
 
@@ -297,6 +303,10 @@ export default function AuthScreen() {
       if (data.user?.id) {
         setCloudUserId(data.user.id);
         setSyncEnabled(true);
+        setAuthMode("account");
+        // Phone change: pull readings/meds/caregivers/profile/health events
+        // down NOW, not only on next cold start.
+        await restoreFromCloud(data.user.id).catch(() => null);
       }
       setStep("success");
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
@@ -346,7 +356,7 @@ export default function AuthScreen() {
                     <View style={{ flex: 1 }}>
                       <Text style={[styles.modeTitle, { color: colors.foreground }]}>Keep it private</Text>
                       <Text style={[styles.modeSubtitle, { color: colors.mutedForeground }]}>
-                        No account needed. Your readings stay on this device. AI and caregiver-alert features send data only when you use them, and the app tells you first.
+                        No account needed. Your readings stay only on this phone — if the phone is lost or replaced, they are gone unless you export a backup file. Automatic caregiver alerts need an account; without one you press Send yourself.
                       </Text>
                       <View style={styles.modeBullets}>
                         {["No sign-up required", "Core tracking works offline", "Optional PIN lock", "Add cloud sync later"].map((b) => (
@@ -371,7 +381,7 @@ export default function AuthScreen() {
                     <View style={{ flex: 1 }}>
                       <Text style={[styles.modeTitle, { color: colors.foreground }]}>Sync across devices</Text>
                       <Text style={[styles.modeSubtitle, { color: colors.mutedForeground }]}>
-                        Phone verification creates an account (via Supabase) and syncs your health records to the cloud so you can sign in on another device.
+                        Phone verification creates an account (via Supabase) and syncs your health records to the cloud, so signing in on a new phone restores your readings, medications, caregivers and profile. Your PIN stays per-phone: set a new one there.
                       </Text>
                       <View style={styles.modeBullets}>
                         {["Sign in on another device", "Cloud backup of your records", "Sync when you are online"].map((b) => (
@@ -403,7 +413,7 @@ export default function AuthScreen() {
                 </Text>
                 <Text style={[styles.stepSubtitle, { color: colors.mutedForeground }]}>
                   {step === "pin_setup"
-                    ? "This 6-digit PIN locks your health data when you leave the app."
+                    ? "This 6-digit PIN locks the app on this phone only. It does not carry over to a new phone — there you will set a new PIN. If you forget it, the only reset is signing out and clearing this phone's data, so keep a backup."
                     : "Enter the same PIN again to confirm."}
                 </Text>
                 <View style={styles.pinDots}>

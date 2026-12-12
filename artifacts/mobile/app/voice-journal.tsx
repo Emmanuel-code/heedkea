@@ -35,16 +35,16 @@ async function deleteAudioFile(uri: string | null | undefined) {
 }
 
 const SENTIMENT_CONFIG = {
-  positive: { color: "#10B981", icon: "happy", label: "Positive" },
+  positive: { color: "#047857", icon: "happy", label: "Positive" },
   neutral: { color: "#6366F1", icon: "remove-circle", label: "Neutral" },
-  negative: { color: "#F59E0B", icon: "sad", label: "Low" },
-  distressed: { color: "#EF4444", icon: "alert-circle", label: "Distressed" },
+  negative: { color: "#B45309", icon: "sad", label: "Low" },
+  distressed: { color: "#B91C1C", icon: "alert-circle", label: "Distressed" },
 };
 
 function BurnoutMeter({ score }: { score: number }) {
   const colors = useColors();
   const pct = (score / 10) * 100;
-  const color = score <= 3 ? "#10B981" : score <= 6 ? "#F59E0B" : "#EF4444";
+  const color = score <= 3 ? "#047857" : score <= 6 ? "#B45309" : "#B91C1C";
   const label = score <= 3 ? "Thriving" : score <= 6 ? "Managing" : score <= 8 ? "Struggling" : "Crisis";
 
   return (
@@ -312,8 +312,8 @@ export default function VoiceJournalScreen() {
     }
   };
 
-  const micColor = status === "recording" ? "#EF4444" : status === "done" ? "#10B981" : "#6366F1";
-  const avgColor = weeklyAvg <= 3 ? "#10B981" : weeklyAvg <= 6 ? "#F59E0B" : "#EF4444";
+  const micColor = status === "recording" ? "#B91C1C" : status === "done" ? "#047857" : "#6366F1";
+  const avgColor = weeklyAvg <= 3 ? "#047857" : weeklyAvg <= 6 ? "#B45309" : "#B91C1C";
 
   return (
     <View style={[styles.container, { backgroundColor: colors.background }]}>
@@ -341,7 +341,7 @@ export default function VoiceJournalScreen() {
         {/* Weekly Burnout Summary */}
         {entries.length > 0 && (
           <LinearGradient
-            colors={weeklyAvg <= 4 ? ["#10B981", "#059669"] : weeklyAvg <= 7 ? ["#F59E0B", "#D97706"] : ["#EF4444", "#DC2626"]}
+            colors={weeklyAvg <= 4 ? ["#047857", "#059669"] : weeklyAvg <= 7 ? ["#B45309", "#D97706"] : ["#B91C1C", "#DC2626"]}
             style={styles.summaryCard}
             start={{ x: 0, y: 0 }}
             end={{ x: 1, y: 1 }}
@@ -420,8 +420,8 @@ export default function VoiceJournalScreen() {
         <BlurView intensity={40} style={StyleSheet.absoluteFill} tint="dark" />
         <View style={styles.interventionOverlay}>
           <View style={[styles.interventionCard, { backgroundColor: colors.background }]}>
-            <View style={[styles.interventionIcon, { backgroundColor: "#EF4444" + "15" }]}>
-              <Ionicons name="heart" size={36} color="#EF4444" />
+            <View style={[styles.interventionIcon, { backgroundColor: "#B91C1C" + "15" }]}>
+              <Ionicons name="heart" size={36} color="#B91C1C" />
             </View>
             <Text style={[styles.interventionTitle, { color: colors.foreground }]}>A Gentle Check-In</Text>
             <Text style={[styles.interventionMsg, { color: colors.mutedForeground }]}>{interventionModal}</Text>

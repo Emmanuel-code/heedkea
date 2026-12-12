@@ -22,11 +22,17 @@ export function isCriticalGlucose(valueMgDl: number): boolean {
 }
 
 /* ---------------- Plausibility validation ---------------- */
+/**
+ * Loggable ranges. Genuine extremes (meter HI >600 / LO <20 mg/dL, systolic
+ * <50) ARE real readings and must be logged + alerted, not silently
+ * rejected — screens confirm "meter says HI/LO?" first (isExtreme* below).
+ * 0 is never a reading; absurd values (9999, 999/999) still reject as typos.
+ */
 export const PLAUSIBLE = {
-  glucoseMgDl: { min: 20, max: 600 },
-  systolic: { min: 50, max: 300 },
-  diastolic: { min: 30, max: 200 },
-  pulse: { min: 30, max: 220 },
+  glucoseMgDl: { min: 10, max: 1000 },
+  systolic: { min: 30, max: 350 },
+  diastolic: { min: 15, max: 250 },
+  pulse: { min: 20, max: 260 },
   insulinUnits: { min: 0.1, max: 100 },
   a1cPercent: { min: 3, max: 20 },
   carbsGrams: { min: 0, max: 500 },
@@ -39,6 +45,13 @@ export const isPlausibleGlucoseMgDl = (v: number) => inRange(v, PLAUSIBLE.glucos
 export const isPlausibleInsulinDose = (v: number) => inRange(v, PLAUSIBLE.insulinUnits);
 export const isPlausibleA1C = (v: number) => inRange(v, PLAUSIBLE.a1cPercent);
 export const isPlausibleCarbs = (v: number) => inRange(v, PLAUSIBLE.carbsGrams);
+
+/** Outside the ordinary meter range: confirm with the user, then log + alert. */
+export const isExtremeGlucoseMgDl = (v: number) =>
+  isPlausibleGlucoseMgDl(v) && (v > 600 || v < 20);
+export const isExtremeBP = (systolic: number, diastolic: number) =>
+  isPlausibleBP(systolic, diastolic) &&
+  (systolic < 50 || systolic > 300 || diastolic < 30 || diastolic > 200);
 
 export function isPlausibleBP(systolic: number, diastolic: number, pulse?: number): boolean {
   if (!inRange(systolic, PLAUSIBLE.systolic) || !inRange(diastolic, PLAUSIBLE.diastolic)) return false;
@@ -97,7 +110,7 @@ export function glucoseAlertLevel(
   thresholds: GlucoseThresholds = { lowThreshold: 70, highThreshold: 180 },
   mealContext?: MealContext
 ): AlertLevel {
-  if (!isPlausibleGlucoseMgDl(valueMgDl)) return "normal"; // invalid data never alerts; callers reject it
+  if (!Number.isFinite(valueMgDl) || valueMgDl <= 0) return "normal"; // invalid data never alerts; extremes DO
   if (isCriticalGlucose(valueMgDl)) return "critical";
   const band = glucoseTargetBand(thresholds, mealContext);
   if (valueMgDl < band.low) return "low";
@@ -112,7 +125,7 @@ export function bpAlertLevel(
   diastolic: number,
   targets: { bpSystolicTarget: number; bpDiastolicTarget: number } = { bpSystolicTarget: 130, bpDiastolicTarget: 80 }
 ): AlertLevel {
-  if (!isPlausibleBP(systolic, diastolic)) return "normal";
+  if (!Number.isFinite(systolic) || !Number.isFinite(diastolic) || systolic <= 0 || diastolic <= 0) return "normal";
   // Crisis / severe low — regardless of the user's condition.
   if (systolic >= 180 || diastolic >= 120 || systolic < 80 || diastolic < 50) return "critical";
   if (systolic >= 160 || diastolic >= 100 || systolic < 90 || diastolic < 60) return "medium";
@@ -375,18 +388,25 @@ export function isHashedPin(stored: string | null | undefined): boolean {
 }
 
 /**
- * Verify against a hashed PIN. Legacy plaintext values only verify when they
- * are not weak (so a legacy sequential PIN can never unlock), and callers should
- * migrate them to hashPin() on success.
+ * Verify against a stored PIN (salted hash, or legacy plaintext).
+ * A correct-but-weak legacy PIN (e.g. 123456 set before weak-PIN rules)
+ * DOES verify here — rejecting it locked legit users out forever with only
+ * wipe-all-data as escape. Callers MUST check isWeakPin(entered) /
+ * !isHashedPin(stored) on success and force a set-new-PIN flow.
  */
 export function verifyPin(entered: string, stored: string | null | undefined): boolean {
   if (!stored || !/^\d{6}$/.test(entered)) return false;
-  if (isWeakPin(entered)) return false;
   if (isHashedPin(stored)) {
     const [, salt, hash] = stored.split("$");
     return !!salt && !!hash && sha256Hex(`${salt}:${entered}`) === hash;
   }
   return entered === stored;
+}
+
+export type PinVerifyResult = "ok" | "ok_must_reset" | "wrong";
+export function verifyPinDetailed(entered: string, stored: string | null | undefined): PinVerifyResult {
+  if (!verifyPin(entered, stored)) return "wrong";
+  return isWeakPin(entered) || !isHashedPin(stored) ? "ok_must_reset" : "ok";
 }
 
 /** Escalating lockout: 30s, 60s, 120s … capped at 30 minutes. */

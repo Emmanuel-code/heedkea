@@ -34,3 +34,26 @@ export function normalizeGlucoseToMgDl(
   }
   return { valueMgDl: Math.round(value), assumedUnit: "mg/dL" };
 }
+
+/**
+ * Voice-log contract: parseVoiceLog (services/aiService) already returns
+ * glucose in canonical mg/dL — it converts a spoken "6.5 mmol/L" to 117.
+ * The caller must NOT convert again based on the transcript mentioning
+ * mmol/L (that produced 117 -> 2108 -> rejected as implausible).
+ */
+export function voiceGlucoseToMgDl(parsedGlucoseMgDl: number): number {
+  return Math.round(parsedGlucoseMgDl);
+}
+
+/**
+ * Legacy profile migration: profiles saved before glucoseUnit existed were
+ * mg/dL. Defaulting them to mmol/L re-labelled their whole history.
+ * Only brand-new profiles get the mmol/L default.
+ */
+export function migrateGlucoseUnit(
+  storedUnit: unknown,
+  profileExisted: boolean
+): GlucoseUnit {
+  if (storedUnit === "mg/dL" || storedUnit === "mmol/L") return storedUnit;
+  return profileExisted ? "mg/dL" : DEFAULT_GLUCOSE_UNIT;
+}

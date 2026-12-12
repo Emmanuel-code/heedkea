@@ -41,7 +41,7 @@ export default function LogSymptomsScreen() {
     if (severity === 3 || redFlag) {
       Alert.alert(
         "Please take this seriously",
-        "Severe or red-flag symptoms can be an emergency. Your caregiver alert settings apply, but if you feel unsafe call 112 now.",
+        "Severe or red-flag symptoms can be an emergency. HEEDKEA is alerting your caregivers (automatic sending needs an account; otherwise you will be asked to press Send yourself). If you feel unsafe, call 112 now.",
         [
           { text: "Call 112", style: "destructive", onPress: () => { Linking.openURL("tel:112"); router.back(); } },
           { text: "I am safe for now", onPress: () => router.back() },
@@ -100,7 +100,7 @@ export default function LogSymptomsScreen() {
                 style={[
                   styles.severityBtn,
                   { 
-                    backgroundColor: severity === s ? (s === 1 ? "#10B981" : s === 2 ? "#F59E0B" : "#EF4444") : colors.card,
+                    backgroundColor: severity === s ? (s === 1 ? "#047857" : s === 2 ? "#B45309" : "#B91C1C") : colors.card,
                     borderColor: severity === s ? "transparent" : colors.border
                   }
                 ]}

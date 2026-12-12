@@ -24,7 +24,7 @@ export default function TermsOfServiceScreen() {
     },
     {
       title: "4. Subscription, Auto-Renewal & Payments",
-      body: "HEEDKEA offers optional 'Pro' subscriptions via the Apple App Store and Google Play Store. Payment is charged to your Apple ID or Google Play account at confirmation of purchase. Subscriptions automatically renew unless cancelled at least 24 hours before the end of the current billing period. You can manage or cancel your subscription at any time through your device's App Store or Google Play account settings. We do not process payments or store payment information directly. Free trials, if offered, will automatically convert to paid subscriptions at the end of the trial period unless cancelled before the trial ends.",
+      body: "HEEDKEA offers optional 'Pro' subscriptions via the Apple App Store and Google Play Store. Payment is charged to your Apple ID or Google Play account at confirmation of purchase. Subscriptions automatically renew unless cancelled at least 24 hours before the end of the current billing period. You can manage or cancel your subscription at any time through your device's App Store or Google Play account settings. We do not process payments or store payment information directly. A free trial applies only if the store offer shown to you at purchase includes one; if it does, it converts to a paid subscription at the end of the trial unless cancelled before the trial ends. On a new phone, sign in with the same Google Play (or Apple ID) account you subscribed with and tap Restore Purchases in Settings or on the PRO screen to restore PRO without paying again. PRO includes: adding more than one caregiver (alerting itself is free), AI companion chat, voice logging, AI Vision meal scan, lab result AI analysis, pharmacy ordering, and Apple HealthKit import on iOS. Core tracking, 1 caregiver with alerts, CSV export, glucometer/BP screen scanning, the on-device Home summary, pharmacy browsing, and SOS are free.",
     },
     {
       title: "5. Governing Law",
@@ -44,14 +44,18 @@ export default function TermsOfServiceScreen() {
     },
     {
       title: "9. AI Features and Third-Party Services",
-      body: "AI features send the text, audio, or images you submit to third-party AI providers (Groq and Google Gemini) to generate a response. AI output can be inaccurate and must be checked before you act on it. Cloud sync, messaging, and subscriptions are provided through Supabase, Twilio, Resend, RevenueCat, WhatsApp, and the app stores, as described in the Privacy Policy.",
+      body: "AI features send the text, audio, or images you submit to third-party AI providers (Groq and Google Gemini, relayed through our API server hosted with a cloud hosting provider) to generate a response. AI output can be inaccurate and must be checked before you act on it. Cloud sync and sign-in use Supabase; alert SMS uses Arkesel as the primary provider with Twilio as fallback; alert email uses Resend; subscriptions use RevenueCat and the app stores; Apple HealthKit import (iOS, only with your permission) reads glucose and blood pressure samples; marketplace ordering messages a listed pharmacy on WhatsApp, and that pharmacy receives whatever you send it. See the Privacy Policy for the full list.",
     },
     {
       title: "10. Emergency Features",
-      body: "Caregiver alerts and SOS depend on your device, network, and the messaging services involved, and HEEDKEA cannot guarantee that any alert is delivered or received. Some emergency flows open WhatsApp or SMS for you to confirm sending. HEEDKEA is not an emergency service: in an emergency in Ghana, call 112.",
+      body: "Caregiver alerts and SOS depend on your device, network, and the messaging services involved, and HEEDKEA cannot guarantee that any alert is delivered or received. Automatic SMS/email alerts require a cloud account; in local mode (no account) HEEDKEA opens WhatsApp, SMS, or email for you to confirm sending, and logging a critical reading does not automatically message your caregiver. HEEDKEA is not an emergency service: in an emergency in Ghana, call 112.",
     },
     {
-      title: "11. Changes to Terms",
+      title: "11. Changing Phones and Your Data",
+      body: "With no account, your data exists only on that phone and does not move to a new phone by itself — export a backup or create a cloud account before changing phones. With a cloud account, signing in on the new phone restores your synced records. Your PIN is per-device and must be set again. Demo/sample data does not transfer. Restore HEEDKEA PRO with the same Google Play (or Apple ID) account you subscribed with.",
+    },
+    {
+      title: "12. Changes to Terms",
       body: "We may update these Terms from time to time. Your continued use of the application following the posting of changes constitutes your acceptance of the new Terms.",
     },
   ];

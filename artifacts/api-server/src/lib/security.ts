@@ -100,15 +100,25 @@ export interface RateLimitOptions {
   windowMs: number;
   /** Limit for authenticated callers (keyed by user id). */
   maxAuthed: number;
-  /** Limit for anonymous callers (keyed by req.ip). Defaults to maxAuthed. */
+  /** Limit for anonymous callers (keyed by device id if sent, else req.ip). Defaults to maxAuthed. */
   maxAnonymous?: number;
+  /**
+   * Anonymous per-IP ceiling applied IN ADDITION to the per-device limit
+   * when an x-device-id header is present. Ghana mobile traffic sits behind
+   * carrier-grade NAT, so one IP can be many real users: the device bucket
+   * is the fair per-user cap, this ceiling only bounds total abuse from one
+   * IP (device ids are client-chosen and rotatable, so they cannot be the
+   * only key). Ignored for authenticated callers.
+   */
+  maxAnonymousIpCeiling?: number;
   message?: string;
 }
 
 /**
- * Fixed-window limiter. Keyed by authenticated user id when present, else
- * req.ip — which Express derives using the `trust proxy` setting in app.ts,
- * NOT the raw spoofable x-forwarded-for header.
+ * Fixed-window limiter. Keyed by authenticated user id when present; else by
+ * x-device-id (when a well-formed one is sent) plus a per-IP ceiling; else
+ * req.ip — which Express derives using the `trust proxy` setting in app.ts
+ * (default 0 = socket address), NOT the raw spoofable x-forwarded-for.
  *
  * In-memory: correct for a single instance. If the API is ever scaled to
  * multiple instances, move this to Redis/Upstash — noted in the checklist.
@@ -117,42 +127,61 @@ export function rateLimit(options: RateLimitOptions): RequestHandler {
   const buckets = new Map<string, Bucket>();
   const maxAnonymous = options.maxAnonymous ?? options.maxAuthed;
 
-  return (req: Request, res: Response, next: NextFunction) => {
-    const now = Date.now();
-    const authed = Boolean(req.authUserId);
-    const key = authed ? `user:${req.authUserId}` : `ip:${req.ip ?? req.socket.remoteAddress ?? "unknown"}`;
-    const max = authed ? options.maxAuthed : maxAnonymous;
-
+  function take(key: string, max: number, now: number): { allowed: boolean; count: number; resetAt: number } | null {
     let bucket = buckets.get(key);
     if (!bucket || now >= bucket.resetAt) {
       if (buckets.size >= MAX_BUCKETS) {
-        // Bound memory under IP-spray: drop expired buckets first.
         for (const [k, b] of buckets) {
           if (now >= b.resetAt) buckets.delete(k);
         }
-        if (buckets.size >= MAX_BUCKETS) {
-          res.status(429).json({ ok: false, error: "too_many_requests", message: "Too many requests. Try again later." });
-          return;
-        }
+        if (buckets.size >= MAX_BUCKETS) return null; // saturated: fail closed
       }
       bucket = { count: 0, resetAt: now + options.windowMs };
       buckets.set(key, bucket);
     }
-
     bucket.count += 1;
-    const retryAfterSec = Math.max(1, Math.ceil((bucket.resetAt - now) / 1000));
-    res.setHeader("RateLimit-Limit", String(max));
-    res.setHeader("RateLimit-Remaining", String(Math.max(0, max - bucket.count)));
-    res.setHeader("RateLimit-Reset", String(retryAfterSec));
+    return { allowed: bucket.count <= max, count: bucket.count, resetAt: bucket.resetAt };
+  }
 
-    if (bucket.count > max) {
-      res.setHeader("Retry-After", String(retryAfterSec));
-      res.status(429).json({
-        ok: false,
-        error: "too_many_requests",
-        message: options.message ?? "Too many requests. Please wait and try again.",
-      });
-      return;
+  return (req: Request, res: Response, next: NextFunction) => {
+    const now = Date.now();
+    const authed = Boolean(req.authUserId);
+    const ip = req.ip ?? req.socket.remoteAddress ?? "unknown";
+    const deviceRaw = req.headers["x-device-id"];
+    const deviceId =
+      typeof deviceRaw === "string" && /^[A-Za-z0-9_-]{8,64}$/.test(deviceRaw) ? deviceRaw : null;
+
+    const checks: Array<{ key: string; max: number; scope: string }> = authed
+      ? [{ key: `user:${req.authUserId}`, max: options.maxAuthed, scope: "account" }]
+      : deviceId
+        ? [
+            { key: `device:${deviceId}`, max: maxAnonymous, scope: "device" },
+            ...(options.maxAnonymousIpCeiling
+              ? [{ key: `ip:${ip}`, max: options.maxAnonymousIpCeiling, scope: "network" }]
+              : []),
+          ]
+        : [{ key: `ip:${ip}`, max: maxAnonymous, scope: "network" }];
+
+    for (const check of checks) {
+      const result = take(check.key, check.max, now);
+      const retryAfterSec = result
+        ? Math.max(1, Math.ceil((result.resetAt - now) / 1000))
+        : Math.ceil(options.windowMs / 1000);
+      res.setHeader("RateLimit-Limit", String(check.max));
+      res.setHeader("RateLimit-Remaining", String(result ? Math.max(0, check.max - result.count) : 0));
+      res.setHeader("RateLimit-Reset", String(retryAfterSec));
+      if (!result || !result.allowed) {
+        res.setHeader("Retry-After", String(retryAfterSec));
+        res.status(429).json({
+          ok: false,
+          error: "too_many_requests",
+          message: options.message ?? "Too many requests. Please wait and try again.",
+          limit: check.max,
+          scope: check.scope,
+          retryAfterSeconds: retryAfterSec,
+        });
+        return;
+      }
     }
     next();
   };

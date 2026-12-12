@@ -37,7 +37,7 @@ function StreakFlame({ count }: { count: number }) {
     return () => loop.stop();
   }, [scaleAnim]);
 
-  const color = count >= 30 ? "#EF4444" : count >= 7 ? "#F59E0B" : count >= 3 ? "#F97316" : "#94A3B8";
+  const color = count >= 30 ? "#B91C1C" : count >= 7 ? "#B45309" : count >= 3 ? "#F97316" : "#94A3B8";
 
   return (
     <View style={styles.flameContainer}>
@@ -81,10 +81,10 @@ function BadgeCard({ badge, onPress, titleColor }: { badge: Badge; onPress: (b: 
 
 function ChallengeCard({ challenge, colors }: { challenge: WeeklyChallenge; colors: any }) {
   const pct = Math.min((challenge.currentCount / challenge.targetCount) * 100, 100);
-  const progressColor = challenge.completed ? "#10B981" : "#6366F1";
+  const progressColor = challenge.completed ? "#047857" : "#6366F1";
 
   return (
-    <View style={[styles.challengeCard, { backgroundColor: colors.card, borderColor: challenge.completed ? "#10B981" + "40" : colors.border }]}>
+    <View style={[styles.challengeCard, { backgroundColor: colors.card, borderColor: challenge.completed ? "#047857" + "40" : colors.border }]}>
       <View style={styles.challengeHeader}>
         <View style={[styles.challengeIcon, { backgroundColor: "#6366F1" + "20" }]}>
           <Ionicons name={challenge.icon as any} size={22} color="#6366F1" />
@@ -94,8 +94,8 @@ function ChallengeCard({ challenge, colors }: { challenge: WeeklyChallenge; colo
           <Text style={[styles.challengeDesc, { color: colors.mutedForeground }]}>{challenge.description}</Text>
         </View>
         {challenge.completed && (
-          <View style={[styles.challengeComplete, { backgroundColor: "#10B981" + "20" }]}>
-            <Ionicons name="checkmark-circle" size={24} color="#10B981" />
+          <View style={[styles.challengeComplete, { backgroundColor: "#047857" + "20" }]}>
+            <Ionicons name="checkmark-circle" size={24} color="#047857" />
           </View>
         )}
       </View>
@@ -369,7 +369,7 @@ const styles = StyleSheet.create({
   badgeCard: { width: 90, minHeight: 96, alignItems: "center", justifyContent: "center", gap: 6, position: "relative" },
   badgeIcon: { width: 60, height: 60, borderRadius: 30, alignItems: "center", justifyContent: "center" },
   badgeTitle: { fontSize: 12, fontFamily: "Inter_500Medium", textAlign: "center" },
-  earnedDot: { position: "absolute", top: 0, right: 0, width: 14, height: 14, borderRadius: 7, backgroundColor: "#10B981" },
+  earnedDot: { position: "absolute", top: 0, right: 0, width: 14, height: 14, borderRadius: 7, backgroundColor: "#047857" },
   motivationCard: { flexDirection: "row", alignItems: "flex-start", gap: 12, padding: 16, borderRadius: 16, borderWidth: 1 },
   motivationText: { flex: 1, fontSize: 14, fontFamily: "Inter_400Regular", lineHeight: 21 },
   badgeModalOverlay: { flex: 1, justifyContent: "center", alignItems: "center", padding: 32 },

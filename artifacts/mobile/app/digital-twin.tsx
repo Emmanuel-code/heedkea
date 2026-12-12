@@ -171,7 +171,7 @@ export default function DigitalTwinScreen() {
   }, [scenario, condition, glucoseReadings, bpReadings, apiKey, latestReading, isGlucose]);
 
   const riskColor = result
-    ? result.overallRisk === "safe" ? "#10B981" : result.overallRisk === "caution" ? "#F59E0B" : "#EF4444"
+    ? result.overallRisk === "safe" ? "#047857" : result.overallRisk === "caution" ? "#B45309" : "#B91C1C"
     : colors.primary;
 
   const unit = isGlucose ? (profile.glucoseUnit || "mg/dL") : "mmHg";
@@ -214,7 +214,7 @@ export default function DigitalTwinScreen() {
           </Text>
         </LinearGradient>
 
-        <View style={[styles.card, { backgroundColor: colors.card, borderColor: "#F59E0B" }]}>
+        <View style={[styles.card, { backgroundColor: colors.card, borderColor: "#B45309" }]}>
           <Text style={[styles.disclaimerTop, { color: colors.foreground }]}>
             Educational simulation only. This is a simplified estimate, not a medical device and not a prediction of what your {isGlucose ? "glucose" : "blood pressure"} will do. Do not use it to decide medication or insulin doses — follow your clinician's plan.
           </Text>
@@ -227,28 +227,28 @@ export default function DigitalTwinScreen() {
           <SliderRow
             label="Carbohydrates"
             value={scenario.carbsGrams}
-            min={0} max={200} step={5} unit="g" color="#F59E0B"
+            min={0} max={200} step={5} unit="g" color="#B45309"
             onDecrease={() => setScenario((s) => ({ ...s, carbsGrams: Math.max(0, s.carbsGrams - 10) }))}
             onIncrease={() => setScenario((s) => ({ ...s, carbsGrams: Math.min(200, s.carbsGrams + 10) }))}
           />
           <SliderRow
             label="Exercise Planned"
             value={scenario.exerciseMinutes}
-            min={0} max={120} step={10} unit="min" color="#10B981"
+            min={0} max={120} step={10} unit="min" color="#047857"
             onDecrease={() => setScenario((s) => ({ ...s, exerciseMinutes: Math.max(0, s.exerciseMinutes - 10) }))}
             onIncrease={() => setScenario((s) => ({ ...s, exerciseMinutes: Math.min(120, s.exerciseMinutes + 10) }))}
           />
           <SliderRow
             label="Stress Level"
             value={scenario.stressLevel}
-            min={1} max={5} step={1} unit="/5" color="#EF4444"
+            min={1} max={5} step={1} unit="/5" color="#B91C1C"
             onDecrease={() => setScenario((s) => ({ ...s, stressLevel: Math.max(1, s.stressLevel - 1) }))}
             onIncrease={() => setScenario((s) => ({ ...s, stressLevel: Math.min(5, s.stressLevel + 1) }))}
           />
 
           {/* Medication toggle */}
           <TouchableOpacity
-            style={[styles.toggleRow, { backgroundColor: scenario.medicationTaken ? "#10B981" + "15" : colors.muted, borderColor: scenario.medicationTaken ? "#047857" : colors.border }]}
+            style={[styles.toggleRow, { backgroundColor: scenario.medicationTaken ? "#047857" + "15" : colors.muted, borderColor: scenario.medicationTaken ? "#047857" : colors.border }]}
             onPress={() => {
               Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
               setScenario((s) => ({ ...s, medicationTaken: !s.medicationTaken }));
@@ -257,9 +257,9 @@ export default function DigitalTwinScreen() {
             accessibilityState={{ checked: scenario.medicationTaken }}
             accessibilityLabel="Medication taken in this scenario"
           >
-            <Ionicons name={scenario.medicationTaken ? "checkmark-circle" : "close-circle"} size={22} color={scenario.medicationTaken ? "#10B981" : colors.mutedForeground} />
+            <Ionicons name={scenario.medicationTaken ? "checkmark-circle" : "close-circle"} size={22} color={scenario.medicationTaken ? "#047857" : colors.mutedForeground} />
             <Text style={[styles.toggleLabel, { color: colors.foreground }]}>
-              Medication Taken: <Text style={{ color: scenario.medicationTaken ? "#10B981" : colors.mutedForeground }}>{scenario.medicationTaken ? "Yes" : "No"}</Text>
+              Medication Taken: <Text style={{ color: scenario.medicationTaken ? "#047857" : colors.mutedForeground }}>{scenario.medicationTaken ? "Yes" : "No"}</Text>
             </Text>
           </TouchableOpacity>
 
@@ -350,7 +350,7 @@ export default function DigitalTwinScreen() {
             {/* Stats */}
             <View style={styles.statRow}>
               <View style={styles.stat}>
-                <Text style={[styles.statVal, { color: "#EF4444" }]}>{result.peakValue ?? "--"}</Text>
+                <Text style={[styles.statVal, { color: "#B91C1C" }]}>{result.peakValue ?? "--"}</Text>
                 <Text style={[styles.statLabel, { color: colors.mutedForeground }]}>Estimated peak {unit}</Text>
                 <Text style={[styles.statSub, { color: colors.mutedForeground }]}>at +{result.peakHour ?? 0}h</Text>
               </View>

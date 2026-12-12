@@ -75,7 +75,7 @@ export function PremiumModal({ visible, onClose }: { visible: boolean; onClose: 
       } else {
         Alert.alert(
           "Nothing to restore",
-          "No active HEEDKEA PRO subscription was found for this store account. Make sure you are signed in with the account you subscribed with."
+          "No active HEEDKEA PRO subscription was found for this store account. On a new phone, sign in with the same Google Play (or Apple ID) account you subscribed with, then tap Restore Purchases again."
         );
       }
     } finally {
@@ -103,7 +103,7 @@ export function PremiumModal({ visible, onClose }: { visible: boolean; onClose: 
             </TouchableOpacity>
             <Ionicons name="sparkles" size={48} color="#fff" style={styles.headerIcon} />
             <Text style={styles.headerTitle}>HEEDKEA PRO</Text>
-            <Text style={styles.headerSub}>These features are included with PRO. The rest of HEEDKEA stays free.</Text>
+            <Text style={styles.headerSub}>These features are included with PRO. Core tracking, 1 caregiver with alerts, CSV export, device-screen scanning, and SOS stay free.</Text>
           </LinearGradient>
 
           <ScrollView style={styles.featureList} showsVerticalScrollIndicator={false}>
@@ -185,6 +185,11 @@ export function PremiumModal({ visible, onClose }: { visible: boolean; onClose: 
               <TouchableOpacity onPress={handleRestore} disabled={loading} style={styles.restoreBtn} accessibilityRole="button" accessibilityLabel="Restore previous purchases">
                 <Text style={[styles.restoreText, { color: colors.mutedForeground }]}>Restore Purchases</Text>
               </TouchableOpacity>
+            )}
+            {!isPro && (
+              <Text style={[styles.disclaimer, { color: colors.mutedForeground }]}>
+                New phone? Sign in with the same Google Play (or Apple ID) account you subscribed with, then tap Restore Purchases — no need to pay again.
+              </Text>
             )}
             
             <Text style={[styles.disclaimer, { color: colors.mutedForeground }]}>

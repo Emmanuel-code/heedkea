@@ -30,8 +30,10 @@ export function GradientCard({
   if (gradient) {
     return (
       <LinearGradient
-        // Dark enough for the white text callers place on gradient cards
-        // (theme gradientStart/End sky->teal is ~2.9:1 with white).
+        // Fixed dark pair (white text 5.93:1 / 5.47:1) in both schemes:
+        // dark-mode gradient tokens are light sky/teal, where white
+        // text would fail contrast. Callers passing `colors` must keep
+        // their pair dark enough for the text they place on it.
         colors={gradColors ?? ["#0369A1", "#0F766E"]}
         start={{ x: 0, y: 0 }}
         end={{ x: 1, y: 1 }}

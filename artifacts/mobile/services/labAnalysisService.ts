@@ -1,4 +1,5 @@
 import { aiPost } from "@/lib/aiClient";
+import { prepareScanImage } from "@/lib/imagePrep";
 
 export interface LabMarker {
   name: string;
@@ -31,9 +32,12 @@ export async function analyzeLabResult(
   _legacyApiKeyIgnored?: string
 ): Promise<LabAnalysis> {
   try {
+    // HEIC/oversize documents fail here with convert/retry guidance,
+    // before any upload; PDFs are allowed for lab only.
+    const prepared = prepareScanImage({ base64: base64Data, mimeType, kind: "lab", allowPdf: true });
     const data = await aiPost<Record<string, unknown>>(
       "/api/ai/lab",
-      { base64Data, mimeType },
+      { base64Data: prepared.base64, mimeType: prepared.mimeType },
       60_000,
     );
     const markers: LabMarker[] = Array.isArray(data.markers)

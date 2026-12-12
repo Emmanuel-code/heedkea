@@ -33,7 +33,7 @@ type SOSPhase = "ready" | "confirming" | "locating" | "broadcasting" | "speaking
 export default function SOSScreen() {
   const colors = useColors();
   const insets = useSafeAreaInsets();
-  const { profile, condition, getLatestGlucose, getLatestBP } = useApp();
+  const { profile, condition, getLatestGlucose, getLatestBP, automaticAlertsWarning } = useApp();
 
   const [phase, setPhase] = useState<SOSPhase>("ready");
   const [locationAddress, setLocationAddress] = useState<string | null>(null);
@@ -47,11 +47,17 @@ export default function SOSScreen() {
   const latestGlucose = getLatestGlucose?.();
   const latestBP = getLatestBP?.();
 
+  // Label stale readings with when they were logged — caregivers must not
+  // mistake a 3-day-old value for the current state.
+  const staleNote = (ts: number) =>
+    Date.now() - ts > 60 * 60 * 1000
+      ? ` (logged ${new Date(ts).toLocaleString()} — may not be current)`
+      : ` (logged ${new Date(ts).toLocaleTimeString()})`;
   const readingValue =
     latestGlucose
-      ? `Glucose: ${formatGlucose(latestGlucose.value, profile.glucoseUnit || "mmol/L")}`
+      ? `Glucose: ${formatGlucose(latestGlucose.value, profile.glucoseUnit || "mmol/L")}${staleNote(latestGlucose.timestamp)}`
       : latestBP
-      ? `BP: ${latestBP.systolic}/${latestBP.diastolic} mmHg`
+      ? `BP: ${latestBP.systolic}/${latestBP.diastolic} mmHg${staleNote(latestBP.timestamp)}`
       : "SOS pressed by patient (no recent reading)";
 
   // Primary caregiver is always included, plus the whole circle (not PRO-gated).
@@ -131,7 +137,7 @@ export default function SOSScreen() {
         message,
         readingValue,
         address,
-        { force: true } // manual SOS after confirm countdown always attempts
+        { force: true, eventKey: `sos:${Date.now()}` } // manual SOS after confirm countdown always attempts
       );
       setResult(broadcastResult);
 
@@ -177,12 +183,19 @@ export default function SOSScreen() {
 
         {/* Apple 1.4.5 & Google Public Safety Regulatory Disclaimer */}
         <View style={styles.disclaimerBanner}>
-          <Ionicons name="warning" size={18} color="#F59E0B" />
+          <Ionicons name="warning" size={18} color="#B45309" />
           <Text style={styles.disclaimerText}>
-            <Text style={{ fontFamily: "Inter_700Bold", color: "#F59E0B" }}>NOT A 112 REPLACEMENT: </Text>
+            <Text style={{ fontFamily: "Inter_700Bold", color: "#B45309" }}>NOT A 112 REPLACEMENT: </Text>
             HEEDKEA SOS notifies your personal Care Circle contacts only. For life-threatening emergencies, tap below to contact official emergency dispatch directly.
           </Text>
         </View>
+
+        {automaticAlertsWarning ? (
+          <View style={styles.disclaimerBanner}>
+            <Ionicons name="information-circle" size={18} color="#B45309" />
+            <Text style={styles.disclaimerText}>{automaticAlertsWarning}</Text>
+          </View>
+        ) : null}
 
         {/* Direct One-Tap Emergency Services Call */}
         <TouchableOpacity
@@ -210,7 +223,7 @@ export default function SOSScreen() {
                 accessibilityLabel="Activate SOS Emergency Mode"
                 accessibilityRole="button"
               >
-                <LinearGradient colors={["#EF4444", "#DC2626"]} style={styles.sosBtnInner} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }}>
+                <LinearGradient colors={["#B91C1C", "#DC2626"]} style={styles.sosBtnInner} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }}>
                   <Ionicons name="alert-circle" size={48} color="#fff" />
                   <Text style={styles.sosBtnText}>SOS</Text>
                   <Text style={styles.sosBtnSub}>{hasCaregivers ? "Tap, then confirm" : "No contacts set — tap for options"}</Text>
@@ -219,10 +232,10 @@ export default function SOSScreen() {
             </>
           ) : (
             <View style={styles.statusCircle}>
-              {phase === "locating" && <Ionicons name="location" size={48} color="#F59E0B" />}
-              {phase === "broadcasting" && <Ionicons name="radio" size={48} color="#EF4444" />}
+              {phase === "locating" && <Ionicons name="location" size={48} color="#B45309" />}
+              {phase === "broadcasting" && <Ionicons name="radio" size={48} color="#B91C1C" />}
               {phase === "speaking" && <Ionicons name="volume-high" size={48} color="#6366F1" />}
-              {phase === "complete" && <Ionicons name="checkmark-circle" size={48} color="#10B981" />}
+              {phase === "complete" && <Ionicons name="checkmark-circle" size={48} color="#047857" />}
               <Text style={styles.phaseText}>
                 {phase === "confirming" && `Sending SOS in ${countdown}s — tap Cancel if this was a mistake`}
                 {phase === "locating" && "Getting your location..."}
@@ -249,9 +262,9 @@ export default function SOSScreen() {
         </View>
 
         {/* Patient Medical ID Card */}
-        <View style={[styles.medCard, { backgroundColor: "#1A1A2E", borderColor: "#EF4444" + "40" }]}>
+        <View style={[styles.medCard, { backgroundColor: "#1A1A2E", borderColor: "#B91C1C" + "40" }]}>
           <View style={styles.medCardHeader}>
-            <Ionicons name="id-card" size={18} color="#EF4444" />
+            <Ionicons name="id-card" size={18} color="#B91C1C" />
             <Text style={styles.medCardTitle}>Medical ID</Text>
           </View>
           <View style={styles.medRow}>
@@ -286,9 +299,9 @@ export default function SOSScreen() {
 
         {/* Status Result */}
         {phase === "complete" && result && (
-          <View style={[styles.resultCard, { backgroundColor: (result.status === "server_dispatched" ? "#10B981" : "#F59E0B") + "10", borderColor: (result.status === "server_dispatched" ? "#10B981" : "#F59E0B") + "30" }]}>
+          <View style={[styles.resultCard, { backgroundColor: (result.status === "server_dispatched" ? "#047857" : "#B45309") + "10", borderColor: (result.status === "server_dispatched" ? "#047857" : "#B45309") + "30" }]}>
             <View style={styles.resultRow}>
-              <Ionicons name={result.status === "server_dispatched" ? "checkmark-circle" : "warning"} size={20} color={result.status === "server_dispatched" ? "#10B981" : "#F59E0B"} />
+              <Ionicons name={result.status === "server_dispatched" ? "checkmark-circle" : "warning"} size={20} color={result.status === "server_dispatched" ? "#047857" : "#B45309"} />
               <Text style={styles.resultText}>{result.message}</Text>
             </View>
             {locationAddress && (
@@ -325,13 +338,13 @@ export default function SOSScreen() {
 
         {!hasCaregivers && (
           <TouchableOpacity
-            style={[styles.addCaregiverBtn, { borderColor: "#F59E0B" }]}
+            style={[styles.addCaregiverBtn, { borderColor: "#B45309" }]}
             onPress={() => router.push("/caregivers" as any)}
             accessibilityLabel="Add a caregiver to receive alerts"
             accessibilityRole="button"
           >
-            <Ionicons name="people" size={18} color="#F59E0B" />
-            <Text style={[styles.addCaregiverText, { color: "#F59E0B" }]}>
+            <Ionicons name="people" size={18} color="#B45309" />
+            <Text style={[styles.addCaregiverText, { color: "#B45309" }]}>
               Add a caregiver to receive alerts
             </Text>
           </TouchableOpacity>
@@ -354,7 +367,7 @@ const styles = StyleSheet.create({
   sosCenter: { alignItems: "center", justifyContent: "center", paddingVertical: 24, position: "relative" },
   pulseRing1: { position: "absolute", width: 180, height: 180, borderRadius: 90, backgroundColor: "rgba(239,68,68,0.15)" },
   pulseRing2: { position: "absolute", width: 220, height: 220, borderRadius: 110, backgroundColor: "rgba(239,68,68,0.08)" },
-  sosBtn: { width: 150, height: 150, borderRadius: 75, overflow: "hidden", elevation: 12, shadowColor: "#EF4444", shadowOpacity: 0.5, shadowRadius: 20 },
+  sosBtn: { width: 150, height: 150, borderRadius: 75, overflow: "hidden", elevation: 12, shadowColor: "#B91C1C", shadowOpacity: 0.5, shadowRadius: 20 },
   sosBtnInner: { flex: 1, alignItems: "center", justifyContent: "center", gap: 4 },
   sosBtnText: { color: "#fff", fontSize: 28, fontFamily: "Inter_800ExtraBold" },
   sosBtnSub: { color: "rgba(255,255,255,0.7)", fontSize: 12, fontFamily: "Inter_500Medium" },
@@ -362,7 +375,7 @@ const styles = StyleSheet.create({
   phaseText: { color: "#fff", fontSize: 18, fontFamily: "Inter_600SemiBold", textAlign: "center" },
   medCard: { borderRadius: 16, padding: 16, borderWidth: 1, gap: 10 },
   medCardHeader: { flexDirection: "row", alignItems: "center", gap: 8, marginBottom: 4 },
-  medCardTitle: { color: "#EF4444", fontSize: 14, fontFamily: "Inter_700Bold", letterSpacing: 0.5 },
+  medCardTitle: { color: "#B91C1C", fontSize: 14, fontFamily: "Inter_700Bold", letterSpacing: 0.5 },
   medRow: { flexDirection: "row", justifyContent: "space-between", gap: 12 },
   medKey: { color: "#888", fontSize: 12, fontFamily: "Inter_400Regular", flex: 1 },
   medVal: { color: "#fff", fontSize: 13, fontFamily: "Inter_600SemiBold", flex: 2, textAlign: "right" },

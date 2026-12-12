@@ -51,8 +51,8 @@ const GROUPS = [
     label: "General Wellness",
     icon: "happy",
     description: "Daily self-care, symptom logs, and lifestyle tracking.",
-    accentColor: "#14B8A6",
-    gradientColors: ["#14B8A6", "#2DD4BF"],
+    accentColor: "#0F766E",
+    gradientColors: ["#0F766E", "#2DD4BF"],
     options: [
       { id: "other", label: "General Wellness & Self-Care", desc: "Log daily energy, check symptoms, and coordinate with doctors" }
     ]

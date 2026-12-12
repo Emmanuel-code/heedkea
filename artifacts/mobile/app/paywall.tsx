@@ -78,7 +78,7 @@ export default function PaywallScreen() {
       } else {
         Alert.alert(
           "Nothing to restore",
-          "No active HEEDKEA PRO subscription was found for this store account. Make sure you are signed in with the account you subscribed with."
+          "No active HEEDKEA PRO subscription was found for this store account. On a new phone, sign in with the same Google Play (or Apple ID) account you subscribed with, then tap Restore Purchases again."
         );
       }
     } catch (e) {
@@ -103,9 +103,9 @@ export default function PaywallScreen() {
           </TouchableOpacity>
         </View>
         <View style={styles.content}>
-          <Ionicons name="checkmark-circle" size={80} color="#10B981" />
+          <Ionicons name="checkmark-circle" size={80} color="#047857" />
           <Text style={styles.title}>You are a PRO User!</Text>
-          <Text style={styles.subtitle}>Thank you for supporting HEEDKEA.</Text>
+          <Text style={styles.subtitle}>Thank you for supporting HEEDKEA. On a new phone, sign in with the same Google Play (or Apple ID) account and tap Restore Purchases in Settings to bring PRO with you.</Text>
         </View>
       </View>
     );
@@ -127,10 +127,10 @@ export default function PaywallScreen() {
         </View>
         
         <View style={styles.hero}>
-          <Ionicons name="star" size={60} color="#F59E0B" />
+          <Ionicons name="star" size={60} color="#B45309" />
           <Text style={styles.title}>HEEDKEA PRO</Text>
           <Text style={styles.subtitle}>
-            The features below are included with HEEDKEA PRO. Everything else in the app stays free.
+            The features below are included with HEEDKEA PRO. Core tracking, 1 caregiver with critical-reading alerts, CSV export, glucometer/BP screen scanning, the on-device Home summary, pharmacy browsing, and SOS stay free.
           </Text>
         </View>
 
@@ -142,7 +142,7 @@ export default function PaywallScreen() {
 
         {/* Social Proof Banner */}
         <View style={styles.socialProof}>
-          <Ionicons name="shield-checkmark" size={18} color="#10B981" />
+          <Ionicons name="shield-checkmark" size={18} color="#047857" />
           <Text style={styles.socialProofText}>Built for people managing diabetes & hypertension</Text>
         </View>
 
@@ -194,6 +194,9 @@ export default function PaywallScreen() {
         <TouchableOpacity onPress={handleRestore} disabled={purchasing} style={styles.restoreBtn} accessibilityRole="button" accessibilityLabel="Restore previous purchases">
           <Text style={styles.restoreText}>Restore Purchases</Text>
         </TouchableOpacity>
+        <Text style={styles.restoreHint}>
+          New phone? Sign in with the same Google Play (or Apple ID) account you subscribed with, then tap Restore Purchases to get PRO back — no need to pay again.
+        </Text>
 
         {/* Mandatory Apple 3.1.2 & Google Subscriptions Disclosure & Legal Links */}
         <View style={styles.legalFooter}>
@@ -224,7 +227,7 @@ export default function PaywallScreen() {
 function FeatureItem({ text }: { text: string }) {
   return (
     <View style={styles.featureItem}>
-      <Ionicons name="checkmark-circle" size={24} color="#10B981" />
+      <Ionicons name="checkmark-circle" size={24} color="#047857" />
       <Text style={styles.featureText}>{text}</Text>
     </View>
   );
@@ -260,6 +263,7 @@ const styles = StyleSheet.create({
   planTrial: { fontSize: 14, fontFamily: "Inter_500Medium", color: "#6EE7B7", marginTop: 5, textAlign: "center" },
   restoreBtn: { marginTop: 12, alignItems: "center", minHeight: 48, justifyContent: "center", paddingHorizontal: 16 },
   restoreText: { fontSize: 16, fontFamily: "Inter_500Medium", color: "rgba(255,255,255,0.88)", textDecorationLine: "underline" },
+  restoreHint: { fontSize: 13, fontFamily: "Inter_400Regular", color: "rgba(255,255,255,0.75)", textAlign: "center", lineHeight: 19, paddingHorizontal: 32, marginTop: 2 },
   content: { flex: 1, justifyContent: "center", alignItems: "center", paddingHorizontal: 20 },
   socialProof: {
     flexDirection: "row",

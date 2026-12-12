@@ -13,7 +13,10 @@ export async function savePIN(pin: string): Promise<void> {
       await SecureStore.setItemAsync(PIN_KEY, pin);
     }
   } catch (error) {
+    // Never swallow: callers (lib/pinStorage) verify + fall back, and a
+    // silent failure here used to mean permanent lockout.
     console.error('Error saving PIN:', error);
+    throw error;
   }
 }
 

@@ -30,9 +30,25 @@ import { PremiumModal } from "@/components/PremiumModal";
 import { VoiceLogModal } from "@/components/VoiceLogModal";
 import { VisualFoodModal } from "@/components/VisualFoodModal";
 import { convertToDisplay, formatGlucose } from "@/lib/units";
+import { isCriticalGlucose, GLUCOSE_CRITICAL_LOW_MGDL } from "@/lib/clinical";
+import { getHydrationGlasses, hydrationKeyForDate, migrateLegacyHydrationEntries } from "@/lib/hydration";
 import type { ConditionConfig } from "@/constants/conditions";
 import { analyzeDawnPhenomenon, DawnPhenomenonResult } from "@/services/dawnPhenomenonService";
 import { loadStreakData, StreakData } from "@/services/gamificationService";
+
+
+/* Hydration: shared helper lib/hydration.ts is the one key system —
+ * `hydration_YYYY-MM-DD` (local date) -> glasses, with one-time
+ * migration of the old `hydrationEntries` array. Home, Log Hydration,
+ * and History all read/write through it. */
+async function loadTodayHydrationGlasses(): Promise<number> {
+  return getHydrationGlasses();
+}
+
+async function setTodayHydrationGlasses(glasses: number): Promise<void> {
+  await migrateLegacyHydrationEntries();
+  await AsyncStorage.setItem(hydrationKeyForDate(), String(glasses));
+}
 
 function TimeAgo({ timestamp }: { timestamp: number }) {
   const diff = Date.now() - timestamp;
@@ -45,20 +61,29 @@ function TimeAgo({ timestamp }: { timestamp: number }) {
 }
 
 function getBPCategory(systolic: number, diastolic: number) {
-  if (systolic >= 180 || diastolic >= 120) return { label: "Hypertensive Crisis", color: "#DC2626", emoji: "🚨" };
-  if (systolic >= 140 || diastolic >= 90) return { label: "Stage 2 High", color: "#EF4444", emoji: "⚠️" };
+  // One critical definition, matching lib/clinical bpAlertLevel:
+  // >=180/120 or <80/<50 is critical for every condition.
+  if (systolic >= 180 || diastolic >= 120) return { label: "Critical — Hypertensive Crisis", color: "#DC2626", emoji: "🚨" };
+  if (systolic < 80 || diastolic < 50) return { label: "Critical — Very Low BP", color: "#7C3AED", emoji: "🚨" };
+  if (systolic >= 140 || diastolic >= 90) return { label: "Stage 2 High", color: "#B91C1C", emoji: "⚠️" };
   if (systolic >= 130 || diastolic >= 80) return { label: "Stage 1 High", color: "#F97316", emoji: "⬆️" };
-  if (systolic < 80 || diastolic < 50) return { label: "Critically Low", color: "#7C3AED", emoji: "🚨" };
   if (systolic < 90 || diastolic < 60) return { label: "Low BP", color: "#8B5CF6", emoji: "⬇️" };
-  return { label: "Normal", color: "#10B981", emoji: "✓" };
+  // Elevated (120-129 systolic, diastolic under 80) is NOT Normal.
+  if (systolic >= 120) return { label: "Elevated BP", color: "#B45309", emoji: "⬆️" };
+  return { label: "Normal", color: "#047857", emoji: "✓" };
 }
 
 function getGlucoseCategory(value: number, low: number, high: number) {
-  if (value < low - 15) return { label: "Critically Low", color: "#DC2626" };
-  if (value < low) return { label: "Low", color: "#EF4444" };
-  if (value > high + 40) return { label: "Very High", color: "#DC2626" };
-  if (value > high) return { label: "High", color: "#F59E0B" };
-  return { label: "In Range (all)", color: "#10B981" };
+  // The ONE critical definition (lib/clinical): <70 or >250 mg/dL,
+  // regardless of the user's personal thresholds.
+  if (isCriticalGlucose(value)) {
+    return value < GLUCOSE_CRITICAL_LOW_MGDL
+      ? { label: "Critical — Low Glucose", color: "#DC2626" }
+      : { label: "Critical — High Glucose", color: "#DC2626" };
+  }
+  if (value < low) return { label: "Low", color: "#B91C1C" };
+  if (value > high) return { label: "High", color: "#B45309" };
+  return { label: "In Range (all)", color: "#047857" };
 }
 
 function DisplayGlucose({ value, unit }: { value?: number; unit: any }) {
@@ -146,6 +171,7 @@ function GlucoseHeroCard({
 function HypertensionHeroCard({ config, latestBP, bpTrend, inBPPct, avgSystolic, readingCount, pulseAnim }: any) {
   const bpCat = latestBP ? getBPCategory(latestBP.systolic, latestBP.diastolic) : null;
   const isCrisis = bpCat?.label.includes("Crisis");
+  const isCriticalLow = latestBP && (latestBP.systolic < 80 || latestBP.diastolic < 50);
 
   return (
     <Animated.View style={{ transform: [{ scale: pulseAnim }] }}>
@@ -159,6 +185,12 @@ function HypertensionHeroCard({ config, latestBP, bpTrend, inBPPct, avgSystolic,
           <View style={styles.crisisBar}>
             <Ionicons name="warning" size={14} color="#fff" />
             <Text style={styles.crisisText}>SEEK EMERGENCY CARE — BP is dangerously high</Text>
+          </View>
+        )}
+        {isCriticalLow && (
+          <View style={[styles.crisisBar, { backgroundColor: "#7C3AED" }]}>
+            <Ionicons name="alert-circle" size={14} color="#fff" />
+            <Text style={styles.crisisText}>BP is very low — sit or lie down immediately</Text>
           </View>
         )}
         <View style={styles.heroTop}>
@@ -217,6 +249,7 @@ function HypertensionHeroCard({ config, latestBP, bpTrend, inBPPct, avgSystolic,
 function HypotensionHeroCard({ config, latestBP, bpTrend, readingCount, pulseAnim }: any) {
   const bpCat = latestBP ? getBPCategory(latestBP.systolic, latestBP.diastolic) : null;
   const isDangerous = latestBP && (latestBP.systolic < 80 || latestBP.diastolic < 50);
+  const isCrisisHigh = latestBP && (latestBP.systolic >= 180 || latestBP.diastolic >= 120);
 
   return (
     <Animated.View style={{ transform: [{ scale: pulseAnim }] }}>
@@ -230,6 +263,12 @@ function HypotensionHeroCard({ config, latestBP, bpTrend, readingCount, pulseAni
           <View style={[styles.crisisBar, { backgroundColor: "rgba(0,0,0,0.25)" }]}>
             <Ionicons name="alert-circle" size={14} color="#fff" />
             <Text style={styles.crisisText}>BP is very low — sit or lie down immediately</Text>
+          </View>
+        )}
+        {isCrisisHigh && (
+          <View style={styles.crisisBar}>
+            <Ionicons name="warning" size={14} color="#fff" />
+            <Text style={styles.crisisText}>SEEK EMERGENCY CARE — BP is dangerously high</Text>
           </View>
         )}
         <View style={styles.heroTop}>
@@ -266,7 +305,7 @@ function HypotensionHeroCard({ config, latestBP, bpTrend, readingCount, pulseAni
         </View>
         <View style={styles.heroFooter}>
           {[
-            { val: latestBP ? (latestBP.systolic >= 90 ? "Safe" : "Low") : "--", label: "Status" },
+            { val: bpCat ? bpCat.label.replace("Critical — ", "Critical: ") : "--", label: "Status" },
             { val: `${readingCount}`, label: "Readings" },
             { val: latestBP?.pulse ? `${latestBP.pulse}` : "--", label: "Pulse" },
           ].map((stat, i) => (
@@ -482,14 +521,14 @@ function InsulinReminderCard({ accentColor }: { accentColor: string }) {
           </Text>
         </View>
         <TouchableOpacity
-          style={[styles.insulinBtn, { backgroundColor: allDosed ? "#10B981" + "20" : "#6366F1" + "20", borderColor: allDosed ? "#10B981" : "#6366F1", minHeight: 48 }]}
+          style={[styles.insulinBtn, { backgroundColor: allDosed ? "#047857" + "20" : "#6366F1" + "20", borderColor: allDosed ? "#047857" : "#6366F1", minHeight: 48 }]}
           onPress={handleLogDose}
           disabled={allDosed}
           accessibilityRole="button"
           accessibilityLabel={!insulinMed ? "Add insulin in Medications" : allDosed ? "All insulin doses marked taken" : "Mark next insulin dose taken"}
         >
-          <Ionicons name={allDosed ? "checkmark-circle" : "add-circle"} size={20} color={allDosed ? "#10B981" : "#6366F1"} />
-          <Text style={[styles.insulinBtnText, { color: allDosed ? "#10B981" : "#6366F1" }]}>
+          <Ionicons name={allDosed ? "checkmark-circle" : "add-circle"} size={20} color={allDosed ? "#047857" : "#6366F1"} />
+          <Text style={[styles.insulinBtnText, { color: allDosed ? "#047857" : "#6366F1" }]}>
             {!insulinMed ? "Set Up" : allDosed ? "Done" : "Mark Taken"}
           </Text>
         </TouchableOpacity>
@@ -645,11 +684,7 @@ function HydrationCard({ accentColor }: { accentColor: string }) {
 
   useFocusEffect(
     React.useCallback(() => {
-      const todayKey = `hydration_${new Date().toISOString().split("T")[0]}`;
-      AsyncStorage.getItem(todayKey).then((val) => {
-        if (val) setGlasses(parseInt(val, 10));
-        else setGlasses(0);
-      });
+      loadTodayHydrationGlasses().then(setGlasses).catch(() => setGlasses(0));
     }, [])
   );
 
@@ -657,8 +692,10 @@ function HydrationCard({ accentColor }: { accentColor: string }) {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     const next = i < glasses ? i : i + 1;
     setGlasses(next);
-    const todayKey = `hydration_${new Date().toISOString().split("T")[0]}`;
-    AsyncStorage.setItem(todayKey, String(next));
+    setTodayHydrationGlasses(next).catch(() => {
+      Alert.alert("Not saved", "Your hydration could not be saved on this device. Please try again.");
+      loadTodayHydrationGlasses().then(setGlasses).catch(() => {});
+    });
   };
 
   return (
@@ -812,7 +849,7 @@ function MedicationCard({ adherence, accentColor }: { adherence: number | null; 
                 styles.adherenceFill,
                 {
                   width: `${adherence}%` as any,
-                  backgroundColor: adherence >= 80 ? "#10B981" : adherence >= 50 ? "#F59E0B" : "#EF4444",
+                  backgroundColor: adherence >= 80 ? "#047857" : adherence >= 50 ? "#B45309" : "#B91C1C",
                 },
               ]}
             />
@@ -849,17 +886,17 @@ function DailyStatsCard({
 
   if (config.features.glucoseTracking) {
     stats.push({ label: "Avg Glucose", value: avgGlucose ? `${convertToDisplay(avgGlucose, profile.glucoseUnit)} ${profile.glucoseUnit}` : "--", icon: "water", color: accentColor });
-    stats.push({ label: "Time in Range", value: `${inRangePct}%`, icon: "checkmark-circle", color: "#10B981" });
+    stats.push({ label: "Time in Range", value: `${inRangePct}%`, icon: "checkmark-circle", color: "#047857" });
     stats.push({ label: "Glucose Logs", value: `${glucoseReadings.length}`, icon: "list", color: "#6366F1" });
   }
 
   if (config.features.bpTracking) {
-    stats.push({ label: "In BP Target", value: `${inBPPct}%`, icon: "shield-checkmark", color: "#10B981" });
+    stats.push({ label: "In BP Target", value: `${inBPPct}%`, icon: "shield-checkmark", color: "#047857" });
     stats.push({ label: "Avg Systolic", value: avgSystolic ? `${avgSystolic} mmHg` : "--", icon: "heart", color: accentColor });
     stats.push({ label: "BP Logs", value: `${bpReadings.length}`, icon: "list", color: "#6366F1" });
   }
 
-  stats.push({ label: "Medication", value: adherence == null ? "—" : `${adherence}%`, icon: "medkit", color: "#14B8A6" });
+  stats.push({ label: "Medication", value: adherence == null ? "—" : `${adherence}%`, icon: "medkit", color: "#0F766E" });
 
   if (!config.features.glucoseTracking && !config.features.bpTracking) {
     stats.push({ label: "Vitals Logged", value: `${glucoseReadings.length + bpReadings.length}`, icon: "analytics", color: accentColor });
@@ -1099,9 +1136,8 @@ export default function DashboardScreen() {
     React.useCallback(() => {
       setFocusTick((t) => t + 1); // refresh greeting/date/symptom window
       loadStreakData().then(setStreakData).catch(() => {});
-      const todayKey = `hydration_${new Date().toISOString().split("T")[0]}`;
-      AsyncStorage.getItem(todayKey)
-        .then((val) => setHydrationCount(val ? parseInt(val, 10) || 0 : 0))
+      loadTodayHydrationGlasses()
+        .then(setHydrationCount)
         .catch(() => setHydrationCount(0));
       if (condConfig?.features.glucoseTracking && glucoseReadings.length > 0) {
         // Only re-run the dawn scan when the data actually changed.
@@ -1186,7 +1222,7 @@ export default function DashboardScreen() {
         ]}
       >
         {envMode === "demo" && (
-          <View style={[styles.demoBanner, { backgroundColor: "#F59E0B" }]}>
+          <View style={[styles.demoBanner, { backgroundColor: "#B45309" }]}>
             <Ionicons name="flask" size={14} color="#fff" />
             <Text style={styles.demoBannerText}>RUNNING IN DEMO MODE (SIMULATED DATA)</Text>
           </View>
@@ -1204,9 +1240,9 @@ export default function DashboardScreen() {
                   styles.streakHeaderPill,
                   {
                     backgroundColor:
-                      streakData.currentStreak >= 3 ? "#F59E0B18" : colors.primary + "15",
+                      streakData.currentStreak >= 3 ? "#B4530918" : colors.primary + "15",
                     borderColor:
-                      streakData.currentStreak >= 3 ? "#F59E0B40" : colors.primary + "30",
+                      streakData.currentStreak >= 3 ? "#B4530940" : colors.primary + "30",
                   },
                 ]}
                 onPress={() => {
@@ -1218,14 +1254,14 @@ export default function DashboardScreen() {
                 <Ionicons
                   name="flame"
                   size={14}
-                  color={streakData.currentStreak >= 3 ? "#F59E0B" : colors.primary}
+                  color={streakData.currentStreak >= 3 ? "#B45309" : colors.primary}
                 />
                 <Text
                   style={[
                     styles.streakHeaderPillText,
                     {
                       color:
-                        streakData.currentStreak >= 3 ? "#F59E0B" : colors.primary,
+                        streakData.currentStreak >= 3 ? "#B45309" : colors.primary,
                     },
                   ]}
                 >
@@ -1257,7 +1293,8 @@ export default function DashboardScreen() {
 
         <Text style={[styles.dateText, { color: colors.mutedForeground }]}>{today}</Text>
 
-        {/* AI Insight Section */}
+        {/* Home trend summary is local/free for everyone (no AI call);
+            AI companion chat is the PRO surface. */}
         <View style={{ marginTop: 8 }}>
           <AIInsightCard />
         </View>
@@ -1323,7 +1360,19 @@ export default function DashboardScreen() {
               onPress={() => {
                 Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
                 if (action.route === 'vision') {
-                  setShowVisualFood(true);
+                  if (isPro) {
+                    setShowVisualFood(true);
+                  } else {
+                    Alert.alert(
+                      "AI Vision",
+                      "Scanning a meal photo for carbs and calories is a HEEDKEA PRO feature. Scanning your glucometer or BP-monitor screen is free.",
+                      [
+                        { text: "Cancel", style: "cancel" },
+                        { text: "Scan device screen (free)", onPress: () => setShowVisualFood(true) },
+                        { text: "View PRO plans", onPress: () => setShowPremium(true) },
+                      ]
+                    );
+                  }
                 } else {
                   router.push(action.route as any);
                 }
@@ -1381,8 +1430,8 @@ export default function DashboardScreen() {
           <TouchableOpacity onPress={() => router.push("/(tabs)/streaks" as any)} style={{ marginTop: 8 }}>
             <GradientCard padding={16}>
               <View style={{ flexDirection: "row", alignItems: "center", gap: 14 }}>
-                <View style={{ width: 48, height: 48, borderRadius: 24, backgroundColor: streakData.currentStreak >= 3 ? "#F59E0B20" : colors.primary + "20", alignItems: "center", justifyContent: "center" }}>
-                  <Ionicons name="flame" size={24} color={streakData.currentStreak >= 3 ? "#F59E0B" : colors.primary} />
+                <View style={{ width: 48, height: 48, borderRadius: 24, backgroundColor: streakData.currentStreak >= 3 ? "#B4530920" : colors.primary + "20", alignItems: "center", justifyContent: "center" }}>
+                  <Ionicons name="flame" size={24} color={streakData.currentStreak >= 3 ? "#B45309" : colors.primary} />
                 </View>
                 <View style={{ flex: 1 }}>
                   <Text style={{ fontSize: 16, fontFamily: "Inter_700Bold", color: colors.foreground }}>
@@ -1400,16 +1449,16 @@ export default function DashboardScreen() {
 
         {dawnResult?.detected && (
           <View style={{ marginTop: 8 }}>
-            <GradientCard padding={16} style={{ borderColor: "#F59E0B40", borderWidth: 1 }}>
+            <GradientCard padding={16} style={{ borderColor: "#B4530940", borderWidth: 1 }}>
               <View style={{ flexDirection: "row", alignItems: "center", gap: 10, marginBottom: 8 }}>
-                <Ionicons name="partly-sunny" size={22} color="#F59E0B" />
+                <Ionicons name="partly-sunny" size={22} color="#B45309" />
                 <Text style={{ fontSize: 16, fontFamily: "Inter_700Bold", color: colors.foreground }}>Dawn Phenomenon</Text>
               </View>
               <Text style={{ fontSize: 14, fontFamily: "Inter_400Regular", color: colors.foreground, marginBottom: 8 }}>
                 {dawnResult.explanation}
               </Text>
-              <View style={{ backgroundColor: "#F59E0B15", padding: 12, borderRadius: 10 }}>
-                <Text style={{ fontSize: 13, fontFamily: "Inter_500Medium", color: "#F59E0B", marginBottom: 4 }}>Recommendation:</Text>
+              <View style={{ backgroundColor: "#B4530915", padding: 12, borderRadius: 10 }}>
+                <Text style={{ fontSize: 13, fontFamily: "Inter_500Medium", color: "#B45309", marginBottom: 4 }}>Recommendation:</Text>
                 <Text style={{ fontSize: 13, fontFamily: "Inter_400Regular", color: colors.foreground, lineHeight: 18 }}>
                   {dawnResult.actionTips[0]}
                 </Text>
@@ -1625,11 +1674,11 @@ const styles = StyleSheet.create({
     width: 56,
     height: 56,
     borderRadius: 28,
-    backgroundColor: "#EF4444",
+    backgroundColor: "#B91C1C",
     alignItems: "center",
     justifyContent: "center",
     elevation: 8,
-    shadowColor: "#EF4444",
+    shadowColor: "#B91C1C",
     shadowOpacity: 0.4,
     shadowRadius: 10,
     shadowOffset: { width: 0, height: 4 }

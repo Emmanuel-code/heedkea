@@ -17,7 +17,14 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 
 export type SyncOperation = {
   id: string;
-  type: "glucose" | "bp" | "symptom" | "alert" | "medication" | "profile";
+  type: "glucose" | "bp" | "symptom" | "alert" | "medication" | "profile" | "health_event";
+  /**
+   * Account that owns this op, or "local" for local-mode data. An op is
+   * only ever uploaded for its owner — local-mode ops never upload to
+   * whichever account signs in next. Legacy ops without an owner are
+   * treated as "local" (never uploaded).
+   */
+  ownerId?: string;
   action: "insert" | "upsert" | "delete";
   data: any;
   timestamp: number;
@@ -34,6 +41,24 @@ export interface SyncQueueStatus {
 }
 
 const QUEUE_KEY = "heedkea_sync_queue";
+const OWNER_KEY = "heedkea_sync_queue_owner";
+export const LOCAL_OWNER = "local";
+
+/** Tag future enqueues with the signed-in account (null = local mode). */
+export async function setSyncQueueOwner(userId: string | null): Promise<void> {
+  try {
+    if (userId) await AsyncStorage.setItem(OWNER_KEY, userId);
+    else await AsyncStorage.removeItem(OWNER_KEY);
+  } catch { /* filtering at process time is the hard guard */ }
+}
+
+export async function getSyncQueueOwner(): Promise<string> {
+  try {
+    return (await AsyncStorage.getItem(OWNER_KEY)) || LOCAL_OWNER;
+  } catch { return LOCAL_OWNER; }
+}
+
+const opOwner = (op: SyncOperation): string => op.ownerId || LOCAL_OWNER;
 const CORRUPT_BACKUP_KEY = "heedkea_sync_queue_corrupt_backup";
 export const MAX_SYNC_RETRIES = 5;
 
@@ -77,12 +102,13 @@ function dedupeKey(op: Pick<SyncOperation, "type" | "action" | "data">): string 
 export async function addToSyncQueue(
   op: Omit<SyncOperation, "id" | "timestamp" | "retryCount" | "status">
 ): Promise<SyncOperation> {
+  const ownerId = op.ownerId || (await getSyncQueueOwner());
   return withQueueLock(async () => {
     const queue = await readQueueRaw();
     const key = dedupeKey(op);
     if (key) {
       const existing = queue.find(
-        (queued) => queued.status === "pending" && dedupeKey(queued) === key
+        (queued) => queued.status === "pending" && dedupeKey(queued) === key && opOwner(queued) === ownerId
       );
       if (existing) {
         // Newest data wins; id/retryCount preserved for the processor.
@@ -94,6 +120,7 @@ export async function addToSyncQueue(
     }
     const newOp: SyncOperation = {
       ...op,
+      ownerId,
       id: `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`,
       timestamp: Date.now(),
       retryCount: 0,
@@ -105,10 +132,29 @@ export async function addToSyncQueue(
   });
 }
 
-/** Pending ops that can still be retried (processor view). */
-export async function getSyncQueue(): Promise<SyncOperation[]> {
+/**
+ * Pending ops that can still be retried (processor view).
+ * With `ownerId`, only that account's ops — the processor must pass the
+ * session user id so another account's/local ops can never upload.
+ */
+export async function getSyncQueue(ownerId?: string): Promise<SyncOperation[]> {
   const queue = await readQueueRaw();
-  return queue.filter((op) => op.status === "pending" && (op.retryCount ?? 0) < MAX_SYNC_RETRIES);
+  return queue.filter(
+    (op) =>
+      op.status === "pending" &&
+      (op.retryCount ?? 0) < MAX_SYNC_RETRIES &&
+      (ownerId === undefined || opOwner(op) === ownerId)
+  );
+}
+
+/** Drop every op not owned by `ownerId` (sign-in/out hygiene). */
+export async function clearSyncQueueForOtherOwners(ownerId: string): Promise<number> {
+  return withQueueLock(async () => {
+    const queue = await readQueueRaw();
+    const kept = queue.filter((op) => opOwner(op) === ownerId);
+    await writeQueue(kept);
+    return queue.length - kept.length;
+  });
 }
 
 export async function getSyncQueueStatus(): Promise<SyncQueueStatus> {

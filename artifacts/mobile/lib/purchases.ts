@@ -1,4 +1,5 @@
 import { Platform } from "react-native";
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import Constants from "expo-constants";
 
 // Only import native module on mobile to prevent Web crashes
@@ -17,25 +18,42 @@ const REVENUE_CAT_API_KEYS = {
  * The single truthful HEEDKEA PRO feature list. Both paywalls render this
  * exact list so they can never drift apart. Every item is actually gated
  * on `isPro` in the app today:
- *  - caregivers.tsx: free = 1 caregiver; PRO = unlimited + alerts to circle
- *  - AIChatBubble / VoiceLogModal: AI companion chat + voice logging
- *  - lab-results.tsx: lab result AI analysis
- *  - history.tsx / AppContext.exportDataAsCSV: CSV export
- *  - marketplace.tsx: ordering from listed pharmacies (directory is free)
- * Deliberately NOT promised: PDF reports (don't exist), free trial (not
- * read from a Play offer), cloud sync / meal scanner / digital twin /
- * risk forecasts (not PRO-gated), nurse/clinician access (doesn't exist).
+ *  - caregivers.tsx: free = 1 caregiver; PRO = adding more than one.
+ *    Alerting itself is NOT sold: critical/SOS alerts to your saved
+ *    caregiver(s) work on the free plan too (delivery still depends on
+ *    account mode, network, and provider configuration).
+ *  - live-chat.tsx / AIChatBubble: AI companion chat. The Home trend
+ *    summary is computed on-device from your readings, is not AI,
+ *    and is free for everyone.
+ *  - VoiceLogModal: voice logging.
+ *  - lab-results.tsx: lab result AI analysis.
+ *  - log-meal.tsx / Home AI Vision entry: AI meal-photo scan. Scanning
+ *    a glucometer/BP-monitor screen stays free.
+ *  - marketplace.tsx: ordering from listed pharmacies (directory free).
+ *  - AppContext.syncHealthData: Apple HealthKit import (iOS only,
+ *    where HealthKit is available; there is no Android health sync).
+ * FREE, deliberately not sold: core tracking, 1 caregiver + alerts,
+ * CSV export (History/Settings), device-screen scan, on-device Home
+ * summary, pharmacy directory browsing, SOS, cloud sync with an
+ * account. Deliberately NOT promised: PDF reports (don't exist),
+ * free trial (not read from a Play offer), nurse/clinician access
+ * (doesn't exist), emergency automation (alerting is ungated).
  */
 export const PRO_FEATURES: Array<{ icon: string; title: string; desc: string }> = [
   {
     icon: "people",
     title: "Unlimited Care Circle",
-    desc: "Add more than one caregiver and send critical-reading alerts to your full circle. Free includes 1 caregiver.",
+    desc: "Add more than one caregiver. Free includes 1 caregiver, and critical-reading alerts to your saved caregiver are free on every plan — PRO only lifts the one-caregiver limit.",
   },
   {
     icon: "chatbubbles",
     title: "AI Companion & Voice Logging",
-    desc: "Chat with the automated HEEDKEA AI companion and log readings by voice. It is not a clinician.",
+    desc: "Chat with the automated HEEDKEA AI companion and log readings by voice. The AI is not a clinician. The Home trend summary stays free — it is computed on your device and is not AI.",
+  },
+  {
+    icon: "camera",
+    title: "AI Vision Meal Scan",
+    desc: "Photograph your plate for an AI estimate of carbs and calories. Scanning a glucometer or BP-monitor screen stays free.",
   },
   {
     icon: "flask",
@@ -43,14 +61,14 @@ export const PRO_FEATURES: Array<{ icon: string; title: string; desc: string }> 
     desc: "Upload a lab report photo or PDF for an AI summary of its markers.",
   },
   {
-    icon: "download",
-    title: "CSV Export",
-    desc: "Export your glucose and blood pressure readings as a CSV file to share.",
-  },
-  {
     icon: "cart",
     title: "Pharmacy Ordering",
     desc: "Message listed partner pharmacies on WhatsApp to order supplies. Browsing the directory is free; listings depend on pharmacies joining.",
+  },
+  {
+    icon: "heart",
+    title: "Apple HealthKit Import (iOS)",
+    desc: "Import glucose and blood pressure from Apple HealthKit on iPhone, where HealthKit is available. There is no Android health sync yet.",
   },
 ];
 
@@ -150,6 +168,7 @@ export const purchasePackage = async (pack: any): Promise<SubscriptionStatus> =>
       "The purchase finished but HEEDKEA PRO was not activated on this account. If you were charged, tap Restore Purchases, or contact support before paying again."
     );
   }
+  await persistProState(true);
   return status;
 };
 
@@ -161,9 +180,10 @@ export const restorePurchases = async (): Promise<SubscriptionStatus> => {
   const status = checkSubscriptionStatus(customerInfo);
   if (!status.isPro) {
     throw new Error(
-      "No active HEEDKEA PRO subscription was found for this store account. Make sure you are signed in with the account you subscribed with."
+      "No active HEEDKEA PRO subscription was found for this store account. Make sure you are signed in with the same Google Play (or Apple ID) account you subscribed with — on a new phone, sign in with that same account first, then tap Restore Purchases."
     );
   }
+  await persistProState(true);
   return status;
 };
 
@@ -182,3 +202,117 @@ export const checkSubscriptionStatus = (customerInfo: any): SubscriptionStatus =
 
   return { isPro, type, expiryDate };
 };
+
+/* ---------------- Entitlement persistence & revalidation ----------------
+ * Contract used by AppContext:
+ *  - On launch: seed state from loadPersistedPro(), then call
+ *    revalidatePro(); apply the result only when it is non-null
+ *    (null = SDK unconfigured/offline/error: keep the cached value,
+ *    never strip PRO because a check could not run).
+ *  - Subscribe with subscribeProChanges() so expiry/refund/renewal
+ *    changes RevenueCat reports while the app runs are enforced.
+ *  - When a stable account id becomes known (cloud sign-in), call
+ *    identifyPurchaser(cloudUserId); on sign-out call
+ *    identifyPurchaser(null). Restore on a new phone works with the
+ *    same Google Play / Apple ID account even without this, but
+ *    logIn ties the entitlement to the HEEDKEA account as well.
+ * The AsyncStorage key is exactly "isPro" (JSON boolean), matching
+ * the key AppContext's loader already reads.
+ */
+const PRO_STORAGE_KEY = "isPro";
+
+export async function persistProState(isPro: boolean): Promise<void> {
+  try {
+    await AsyncStorage.setItem(PRO_STORAGE_KEY, JSON.stringify(isPro));
+  } catch {
+    // A failed cache write must not fail a purchase/restore that the
+    // store already confirmed; revalidation on next launch recovers.
+  }
+}
+
+export async function loadPersistedPro(): Promise<boolean> {
+  try {
+    const raw = await AsyncStorage.getItem(PRO_STORAGE_KEY);
+    if (!raw) return false;
+    const parsed = JSON.parse(raw);
+    return parsed === true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Ask RevenueCat for the current entitlement.
+ * Returns true/false when the store answered (and persists it, so
+ * expiry and refunds take effect), or null when the SDK is
+ * unconfigured, offline, or errored — caller keeps its cached value.
+ */
+export async function revalidatePro(): Promise<boolean | null> {
+  if (!(await initPurchases())) return null;
+  try {
+    const customerInfo = await Purchases.getCustomerInfo();
+    const { isPro } = checkSubscriptionStatus(customerInfo);
+    await persistProState(isPro);
+    return isPro;
+  } catch (e) {
+    if (__DEV__) console.warn("PRO revalidation failed; keeping cached state", e);
+    return null;
+  }
+}
+
+/**
+ * Listen for entitlement changes (renewal, expiry, refund, restore on
+ * another device). Persists each change before calling back.
+ * Returns an unsubscribe function; safe to call when unconfigured.
+ */
+export function subscribeProChanges(cb: (isPro: boolean) => void): () => void {
+  if (Platform.OS === "web" || !Purchases) return () => {};
+  let active = true;
+  const listener = (customerInfo: any) => {
+    const { isPro } = checkSubscriptionStatus(customerInfo);
+    void persistProState(isPro);
+    if (active) cb(isPro);
+  };
+  // Configure first (no-op if already configured); if configuration is
+  // impossible in this build, the listener simply never fires and the
+  // cached state stands.
+  void initPurchases().then((ok) => {
+    if (ok && active) {
+      try {
+        Purchases.addCustomerInfoUpdateListener(listener);
+      } catch {
+        // Listener registration failure: launch revalidation still applies.
+      }
+    }
+  });
+  return () => {
+    active = false;
+    try {
+      Purchases.removeCustomerInfoUpdateListener(listener);
+    } catch {
+      // Already removed / never added.
+    }
+  };
+}
+
+/**
+ * Tie RevenueCat to the signed-in HEEDKEA account id (Supabase user
+ * id), or back to an anonymous id on sign-out (null). AppContext must
+ * call this when cloudUserId is set/cleared. Returns the entitlement
+ * after identification, or null if purchases are unavailable/errored
+ * (caller keeps cached state). Never throws.
+ */
+export async function identifyPurchaser(userId: string | null): Promise<boolean | null> {
+  if (!(await initPurchases())) return null;
+  try {
+    const customerInfo = userId
+      ? (await Purchases.logIn(userId)).customerInfo
+      : await Purchases.logOut();
+    const { isPro } = checkSubscriptionStatus(customerInfo);
+    await persistProState(isPro);
+    return isPro;
+  } catch (e) {
+    if (__DEV__) console.warn("identifyPurchaser failed; keeping cached state", e);
+    return null;
+  }
+}

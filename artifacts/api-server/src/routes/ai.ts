@@ -29,22 +29,28 @@ const GROQ_CHAT_MODEL = process.env.GROQ_CHAT_MODEL || "llama-3.3-70b-versatile"
 const GROQ_TRANSCRIBE_MODEL = process.env.GROQ_TRANSCRIBE_MODEL || "whisper-large-v3-turbo";
 const GEMINI_MODEL = process.env.GEMINI_MODEL || "gemini-2.0-flash";
 
+// Anonymous caps are sized for Ghana CGNAT (many real users share one IP):
+// per-device when the client sends x-device-id, with a higher per-IP
+// ceiling bounding total abuse. Signed-in limits are per account.
 const aiLimit = rateLimit({
   windowMs: 60 * 60 * 1000,
   maxAuthed: 120,
-  maxAnonymous: 20,
+  maxAnonymous: 60,
+  maxAnonymousIpCeiling: 300,
   message: "AI request limit reached for this hour. Please wait and try again.",
 });
 const visionLimit = rateLimit({
   windowMs: 60 * 60 * 1000,
   maxAuthed: 40,
-  maxAnonymous: 8,
+  maxAnonymous: 24,
+  maxAnonymousIpCeiling: 120,
   message: "Scan limit reached for this hour. Please wait and try again.",
 });
 const transcribeLimit = rateLimit({
   windowMs: 60 * 60 * 1000,
   maxAuthed: 60,
-  maxAnonymous: 10,
+  maxAnonymous: 30,
+  maxAnonymousIpCeiling: 150,
   message: "Voice transcription limit reached for this hour. Please wait and try again.",
 });
 
@@ -497,30 +503,51 @@ Respond ONLY in JSON: {"deviceType":"glucometer|bp_monitor|unknown","primaryValu
   },
 };
 
-const VISION_MIME_TYPES = new Set(["image/jpeg", "image/png", "image/webp", "application/pdf"]);
-const MAX_BASE64_CHARS = 9_500_000; // ~7 MB decoded; JSON body cap is the outer bound
+// HEIC/HEIF accepted and passed to Gemini (it supports them); rejecting
+// iPhone photos with an opaque 400 was a scan-breaker.
+const VISION_MIME_TYPES = new Set([
+  "image/jpeg",
+  "image/png",
+  "image/webp",
+  "image/heic",
+  "image/heif",
+  "application/pdf",
+]);
+const MAX_BASE64_CHARS = 11_000_000; // ~8.25 MB decoded; 12 MB AI JSON cap is the outer bound
 
 async function handleVision(kind: string, reqBody: unknown, res: Response) {
   const spec = VISION_PROMPTS[kind];
   if (!spec) return badPayload(res, "kind must be one of: food, lab, glucometer.");
   const body = (reqBody ?? {}) as Record<string, unknown>;
   const base64Data = typeof body.base64Data === "string" ? body.base64Data : "";
-  const mimeType = boundedString(body.mimeType, 60) ?? "image/jpeg";
+  const mimeType = (boundedString(body.mimeType, 60) ?? "image/jpeg").toLowerCase().split(";")[0].trim();
   if (!base64Data) return badPayload(res, "base64Data is required.");
   if (base64Data.length > MAX_BASE64_CHARS) {
     return res.status(413).json({
       ok: false,
       success: false,
       error: "payload_too_large",
-      message: "Image is too large. Try a smaller or lower-resolution photo.",
+      message: "Image is too large (scans accept up to about 8 MB). Try a smaller or compressed photo.",
     });
   }
   if (!/^[A-Za-z0-9+/=\s]+$/.test(base64Data.slice(0, 4096))) {
     return badPayload(res, "base64Data is not valid base64.");
   }
-  if (!VISION_MIME_TYPES.has(mimeType)) return badPayload(res, "Unsupported file type.");
+  if (!VISION_MIME_TYPES.has(mimeType)) {
+    return res.status(415).json({
+      ok: false,
+      success: false,
+      error: "unsupported_media_type",
+      message: `Unsupported file type "${mimeType}". Use a JPEG, PNG, WebP or HEIC photo${kind === "lab" ? ", or a PDF" : ""}.`,
+    });
+  }
   if (mimeType === "application/pdf" && kind !== "lab") {
-    return badPayload(res, "PDF documents are only supported for lab analysis.");
+    return res.status(415).json({
+      ok: false,
+      success: false,
+      error: "unsupported_media_type",
+      message: "PDF documents are only supported for lab analysis. Use a JPEG, PNG, WebP or HEIC photo.",
+    });
   }
   if (!process.env.GEMINI_API_KEY) return aiNotConfigured(res, "Gemini");
 
@@ -577,7 +604,7 @@ router.post(
   asyncHandler(async (req, res) => {
     const body = (req.body ?? {}) as Record<string, unknown>;
     const audioBase64 = typeof body.audioBase64 === "string" ? body.audioBase64 : "";
-    const mimeType = boundedString(body.mimeType, 60) ?? "audio/m4a";
+    const mimeType = (boundedString(body.mimeType, 60) ?? "audio/m4a").toLowerCase().split(";")[0].trim();
     if (!audioBase64) return badPayload(res, "audioBase64 is required.");
     if (audioBase64.length > MAX_BASE64_CHARS) {
       return res.status(413).json({
@@ -587,7 +614,14 @@ router.post(
         message: "Recording is too large. Try a shorter recording.",
       });
     }
-    if (!AUDIO_MIME_TYPES.has(mimeType)) return badPayload(res, "Unsupported audio type.");
+    if (!AUDIO_MIME_TYPES.has(mimeType)) {
+      return res.status(415).json({
+        ok: false,
+        success: false,
+        error: "unsupported_media_type",
+        message: `Unsupported audio type "${mimeType}". Use m4a, mp3, wav, webm or ogg.`,
+      });
+    }
     if (!process.env.GROQ_API_KEY) return aiNotConfigured(res, "Groq");
 
     let bytes: Buffer;

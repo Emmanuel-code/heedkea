@@ -13,15 +13,26 @@ Notifications.setNotificationHandler({
   }),
 });
 
+/**
+ * Just-in-time permission: requested when the first reminder is actually
+ * scheduled (Android 13+ silently drops reminders without it), never on
+ * first launch. Only prompts while the OS still allows asking.
+ */
+export async function ensureNotificationPermission(): Promise<boolean> {
+  if (Platform.OS === 'web' || !Device.isDevice) return false;
+  const existing = await Notifications.getPermissionsAsync().catch(() => null);
+  if (!existing) return false;
+  if (existing.status === 'granted') return true;
+  if (!existing.canAskAgain) return false;
+  const { status } = await Notifications.requestPermissionsAsync().catch(() => ({ status: 'denied' as const }));
+  return status === 'granted';
+}
+
 export async function registerForPushNotificationsAsync() {
   if (Platform.OS === 'web' || !Device.isDevice) return null;
-  const { status: existingStatus } = await Notifications.getPermissionsAsync();
-  let finalStatus = existingStatus;
-  if (existingStatus !== 'granted') {
-    const { status } = await Notifications.requestPermissionsAsync();
-    finalStatus = status;
-  }
-  if (finalStatus !== 'granted') return null;
+  const granted = await ensureNotificationPermission();
+  if (!granted) return null;
+  const finalStatus = 'granted';
   if (Platform.OS === 'android') {
     await Notifications.setNotificationChannelAsync('default', {
       name: 'default',
@@ -42,6 +53,7 @@ export async function scheduleMedicationReminder(medId: string, medName: string,
   if (Platform.OS === 'web') return null;
   const parsed = parseValidTime(time);
   if (!parsed) return null;
+  if (!(await ensureNotificationPermission())) return null; // denied: honest no-op
   return Notifications.scheduleNotificationAsync({
     identifier: medicationReminderId(medId, time),
     content: {
@@ -90,6 +102,7 @@ export async function cancelCheckInReminders() {
 export const CHECKIN_HOURS = [8, 12, 16, 20];
 export async function scheduleCheckInReminder(condition: string) {
   if (Platform.OS === 'web') return;
+  if (!(await ensureNotificationPermission())) return;
   await cancelCheckInReminders();
   for (const hour of CHECKIN_HOURS) {
     await Notifications.scheduleNotificationAsync({

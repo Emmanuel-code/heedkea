@@ -1,7 +1,14 @@
+// Contrast (WCAG, checked 2026-12-12): light tokens darkened so normal
+// text passes >=4.5:1 — white on primary was 2.77:1 (#0EA5E9), now
+// 5.93:1 (#0369A1); accent 2.49->5.47, success 2.54->5.48, warning
+// 2.15->5.02, destructive 3.76->6.47, mutedForeground on muted
+// 4.26->6.78. Dark palette pairs already pass (>=5.8:1) and are
+// unchanged. Keep new light tokens at >=4.5:1 against both white
+// (foreground-on-token) and background/card (token-as-text).
 const colors = {
   light: {
     text: "#0d1b2a",
-    tint: "#0EA5E9",
+    tint: "#0369A1",
 
     background: "#F0F7FF",
     foreground: "#0d1b2a",
@@ -9,35 +16,35 @@ const colors = {
     card: "#FFFFFF",
     cardForeground: "#0d1b2a",
 
-    primary: "#0EA5E9",
+    primary: "#0369A1",
     primaryForeground: "#FFFFFF",
 
     secondary: "#E0F2FE",
     secondaryForeground: "#0d1b2a",
 
     muted: "#E8F4FD",
-    mutedForeground: "#64748B",
+    mutedForeground: "#475569",
 
-    accent: "#14B8A6",
+    accent: "#0F766E",
     accentForeground: "#FFFFFF",
 
-    destructive: "#EF4444",
+    destructive: "#B91C1C",
     destructiveForeground: "#FFFFFF",
 
     border: "#BFDBFE",
     input: "#DBEAFE",
 
-    success: "#10B981",
+    success: "#047857",
     successForeground: "#FFFFFF",
 
-    warning: "#F59E0B",
+    warning: "#B45309",
     warningForeground: "#FFFFFF",
 
-    critical: "#EF4444",
+    critical: "#B91C1C",
     criticalForeground: "#FFFFFF",
 
-    gradientStart: "#0EA5E9",
-    gradientEnd: "#14B8A6",
+    gradientStart: "#0369A1",
+    gradientEnd: "#0F766E",
 
     surfaceElevated: "#FFFFFF",
     surfaceSunken: "#E0F2FE",

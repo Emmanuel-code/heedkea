@@ -1,7 +1,12 @@
 # HEEDKEA — Play Store Closed Testing Checklist
 
-Status after 11 Dec 2026 fix pass. App: `com.heedkea.app`, HEEDKEA PRO
+Status after 12 Dec 2026 final-audit blocker fix pass. App: `com.heedkea.app`, HEEDKEA PRO
 (entitlement `pro`, $8.99/mo `heedkea_pro_monthly`, $49.99/yr `heedkea_pro_annual`).
+
+> **Lockfile:** regenerated 12 Dec 2026 (mockup-sandbox/shop-portal
+> importers gone, NetInfo + expo-image-manipulator in);
+> `pnpm install --frozen-lockfile` verified passing. On your laptop just
+> run `pnpm install` once to install the new dependency before building.
 
 ## Before building (Emmanuel / laptop)
 - [ ] `cd artifacts/mobile && eas init` — links a real EAS projectId into app.json
@@ -16,7 +21,7 @@ Status after 11 Dec 2026 fix pass. App: `com.heedkea.app`, HEEDKEA PRO
 - [ ] Confirm Supabase phone-auth SMS provider is configured in the Supabase
       dashboard (Auth → Providers → Phone), or tell testers to use local PIN
       mode. Note: Arkesel keys below power the api-server's own caregiver/
-      emergency SMS + OTP endpoints; Supabase phone sign-in needs its own
+      emergency SMS endpoints (server OTP endpoints were deleted — zero app callers); Supabase phone sign-in needs its own
       provider/hook configuration in the dashboard.
 - [ ] `eas build --platform android --profile production` (AAB; autoIncrement now on).
 - [ ] Smoke-test the AAB/APK on a real phone: launch, onboarding, log glucose/BP, paywall opens.
@@ -27,34 +32,99 @@ Status after 11 Dec 2026 fix pass. App: `com.heedkea.app`, HEEDKEA PRO
       **12 testers opted in + 14 days** of closed testing.
 - [ ] Host `docs/privacy.html` at a public URL and paste it into the listing +
       data-safety form (hosting still to do — Muse can host it like Umbra's).
-- [ ] Data safety declarations: health data (glucose/BP/meds/symptoms), location
-      (SOS only), audio (voice logging), photos (lab/meal scans), phone number
-      (account mode). Collected; shared with Supabase (sync) and Groq/Google
-      Gemini (AI features). Encrypted in transit; deletion available in-app.
-- [ ] **Health apps declaration form** (Health Connect glucose/BP permissions trigger it).
+- [ ] Data safety declarations (declare ALL of these — incomplete lists are
+      a rejection risk): **health data** (glucose/BP readings, medications,
+      symptoms, lab documents, meal/health events, A1C), **name and age**
+      (profile), **caregiver contact details** (names, phone numbers, emails
+      the user saves), **phone number / email** (account mode), **location**
+      (SOS only, at that moment), **audio** (voice logging), **photos**
+      (meal/glucometer/lab scans). Collected; shared with: **Supabase**
+      (sign-in + cloud sync), **Groq** (AI chat text, voice audio),
+      **Google Gemini** (scan images), **Arkesel** (primary alert SMS —
+      caregiver phone numbers + alert text), **Twilio** (fallback alert SMS),
+      **Resend** (alert/account email), **RevenueCat + Google Play**
+      (subscription/entitlement), **WhatsApp / the user's SMS/email app**
+      (messages the user sends to caregivers or pharmacies; listed
+      pharmacies receive whatever the user sends when ordering),
+      **Apple HealthKit** (iOS only: glucose/BP import with permission).
+      Encrypted in transit; in-app deletion available (see service-role
+      note below for complete deletion). Do NOT claim data is encrypted
+      at rest on-device or HIPAA compliance — neither is true.
+- [ ] **Health apps declaration form**: complete it because HEEDKEA handles
+      health data (glucose/BP tracking for diabetes/hypertension) and gives
+      health information — NOT because of Health Connect: Android Health
+      Connect / BODY_SENSORS permissions are blocked in app.json and there
+      is no Android health sync. (Apple HealthKit import is iOS-only and
+      PRO-gated; declare it in App Store privacy, not Play.) Answer as a
+      health-tracking/information app, not a medical device; no diagnosis,
+      treatment, or prediction claims anywhere in the listing.
 - [ ] Target audience 18+ recommended (health + AI chat).
 - [ ] Subscriptions in Play Console: `heedkea_pro_monthly` (base plan `monthly`,
       $8.99) and `heedkea_pro_annual` (base plan `annual`, $49.99); attach both to
       RevenueCat entitlement `pro`, offering `default`, packages `$rc_monthly`/`$rc_annual`
-      (or run updated `scripts/src/seedRevenueCat.ts`). **Verify the 7-day trial
-      actually exists on each base plan — see RevenueCat section below.**
+      (or run updated `scripts/src/seedRevenueCat.ts`). **Trial wording: the
+      app promises NO free trial. Only add trial copy if a trial offer
+      actually exists on that base plan in Play Console — see below.**
 - [ ] Listing icon: use converted true-PNG `artifacts/mobile/assets/images/icon.png` (1024×1024).
 
 ## Known limits (fix during closed testing, before production)
-- Marketplace is a labelled coming-soon preview with sample listings; ordering disabled.
-- Google Fit path disabled (API shut down 2025); Health Connect integration pending.
+- Marketplace is a real directory backed by Supabase (`shops` /
+  `master_products` / `shop_inventory`): browsing is free, ordering (WhatsApp
+  message to the listed pharmacy) is PRO. It is empty until real pharmacies
+  are approved + active and add stock — there are no sample listings and it
+  is not a coming-soon preview. Listing copy must say listings depend on
+  pharmacies joining.
+- No Android health sync: Google Fit shut down (2025), Health Connect not
+  integrated, its permissions blocked. Apple HealthKit import (iOS) is PRO.
 - Server caregiver/emergency alerts require a signed-in account (JWT). Local-mode
   users get the on-device WhatsApp/SMS compose fallback — app copy must say so.
 - AI in local mode runs under strict anonymous per-IP caps on the server;
   signed-in users get higher limits.
 
-## HEEDKEA PRO premium features (paywall copy must match these)
-AI Vision meal scan · lab result AI analysis · voice logging · unlimited
-caregivers / Circle of Care (free = 1) · emergency automation on critical
-glucose/BP · marketplace Local Health Hub (PRO-gated; coming-soon preview
-until real shops join) · CSV/data export + doctor reports · Premium Nurse
-Coach call · cloud sync/backup · pattern insights (no prediction claims).
-One price set everywhere: $8.99/mo, $49.99/yr.
+## HEEDKEA PRO premium features (paywall copy must match these — one gating matrix)
+This is the exact matrix in `artifacts/mobile/lib/purchases.ts`
+(`PRO_FEATURES`, rendered by both paywalls). Copying anything else into the
+Play listing is a deceptive-behaviour risk.
+
+| Feature | Free | PRO |
+|---|---|---|
+| Core tracking (glucose/BP/meds/symptoms/hydration), SOS | ✅ | ✅ |
+| Caregivers | 1 caregiver | More than one caregiver |
+| Critical/SOS caregiver alerting | ✅ (automatic SMS/email needs a cloud account; local mode = compose/WhatsApp fallback) | ✅ (same — alerting is NOT a PRO feature) |
+| AI Companion chat | ❌ | ✅ |
+| Home trend summary (on-device, not AI) | ✅ | ✅ |
+| Voice logging | ❌ | ✅ |
+| AI Vision meal scan | ❌ | ✅ |
+| Glucometer/BP screen scan | ✅ | ✅ |
+| Lab result AI analysis | ❌ | ✅ |
+| Pharmacy directory browsing | ✅ | ✅ |
+| Pharmacy ordering (WhatsApp) | ❌ | ✅ |
+| Apple HealthKit import (iOS only) | ❌ | ✅ |
+| CSV export + backup export/import | ✅ free | ✅ |
+| Cloud sync (with account) | ✅ | ✅ |
+
+NOT features — never claim them: nurse/clinician coach or calls, emergency
+automation (alerting is ungated), PDF/doctor reports, risk prediction,
+free trial (unless a Play trial offer verifiably exists), Android health
+sync. One price set everywhere: $8.99/mo, $49.99/yr ($4.17/mo billed yearly).
+PRO persists across restarts and is revalidated against RevenueCat on
+launch (expiry/refund enforced); restore works on a new phone with the
+same Google Play account.
+
+## Changing phones — what survives and what does not (support + listing truth)
+- **Survives with a cloud account:** synced records (readings, medications,
+  profile, caregivers, and health events where synced) after signing in on
+  the new phone.
+- **Survives via store account:** HEEDKEA PRO — sign in with the same
+  Google Play (or Apple ID) account and tap Restore Purchases (Settings or
+  PRO screen). No need to pay again.
+- **Does NOT survive automatically:** local-only data (no account = data
+  only on that phone) unless the user exported a backup file first and
+  imports it on the new phone; the PIN/biometrics (per-device — set a new
+  PIN on the new phone); demo/sample data; anything never synced because
+  sync was off or the old phone was lost before syncing.
+- Tell testers this BEFORE they switch phones; Settings shows the
+  local-only warning and backup export/import rows.
 
 ## Server env (api-server) — real dispatch, no simulations
 - [ ] **Rotate the Groq key** if it ever shipped in a build/APK or was set as an
@@ -65,30 +135,33 @@ One price set everywhere: $8.99/mo, $49.99/yr.
       `EXPO_PUBLIC_API_URL` (EAS) to its public URL. Without it the app shows
       honest "AI unavailable — server not configured" errors.
 - [ ] api-server env vars:
-      `SUPABASE_URL`, `SUPABASE_ANON_KEY` (anon key only — never service-role),
+      `SUPABASE_URL`, `SUPABASE_ANON_KEY`, and `SUPABASE_SERVICE_ROLE_KEY`
+      (**required for complete account deletion** — without it the Supabase
+      auth user and shop rows survive deletion; server-only secret, NEVER
+      in the app, EAS secrets, or repo),
       `GROQ_API_KEY` (AI chat/voice/drug/burnout),
       `GEMINI_API_KEY` (meal/lab/glucometer scans — separate key from Groq),
       `ARKESEL_API_KEY`, `ARKESEL_SENDER_ID` (primary SMS provider — see
-      Arkesel setup below; caregiver/emergency/OTP SMS. Without them: honest
+      Arkesel setup below; caregiver/emergency SMS. Without them: honest
       503, never fake success. Twilio env `TWILIO_ACCOUNT_SID` /
       `TWILIO_AUTH_TOKEN` / `TWILIO_FROM_NUMBER` is an optional fallback only,
       used if Arkesel is unconfigured or a send fails),
       `RESEND_API_KEY` + `RESEND_FROM_EMAIL` on a **verified domain**
       (`onboarding@resend.dev` only delivers to the Resend account owner),
       optional `RESEND_EMERGENCY_FROM_EMAIL`, `CORS_ALLOWED_ORIGINS`
-      (exact web origins, comma-separated), `TRUST_PROXY` (default 1 for
-      Render/Railway; set 0 if the server is directly exposed).
+      (exact web origins, comma-separated), `TRUST_PROXY` (default 0 =
+      trust no proxy; set to the exact hop count, e.g. 1 behind one
+      Render/Railway edge — higher re-opens X-Forwarded-For spoofing).
 - [ ] After deploy, open `<api-url>/api/healthz` — it must report each
       integration `configured`/`reachable`, not `degraded`.
 - [ ] Rate limits are in-memory: fine for ONE api-server instance. If you
       scale to multiple instances, move limits to Redis/Upstash first.
 
-## Arkesel SMS setup (Emmanuel — primary SMS/OTP provider)
+## Arkesel SMS setup (Emmanuel — primary SMS provider)
 - [ ] Sign up at arkesel.com and generate the Main API key
-      (Dashboard → SMS API). OTP needs the main key, not a sub-key.
+      (Dashboard → SMS API).
 - [ ] Buy an SMS bundle (~GHS 20 to start) via MoMo
-      (Recharge → Purchase SMS Plan; OTP/voice bill the Main Balance, so top
-      that up too if you use OTP).
+      (Recharge → Purchase SMS Plan).
 - [ ] Register sender ID `HEEDKEA` (max 11 characters) in the dashboard and
       wait for approval — sends fail until the sender ID is approved.
 - [ ] Set `ARKESEL_API_KEY` + `ARKESEL_SENDER_ID=HEEDKEA` in the api-server
@@ -96,35 +169,40 @@ One price set everywhere: $8.99/mo, $49.99/yr.
       confirm delivery + balance deduction in the Arkesel dashboard.
 - API shape coded from Arkesel's public docs (verified Dec 2026):
   `POST https://sms.arkesel.com/api/v2/sms/send`, `api-key` header,
-  `{sender, message, recipients[]}`. OTP codes are generated on our server
-  and sent by SMS (burn after 5 wrong attempts, 10-minute expiry).
+  `{sender, message, recipients[]}`. (Server OTP endpoints were deleted
+  12 Dec — zero app callers; phone sign-in OTP is Supabase's own.)
 
 ## Supabase dashboard checks (Emmanuel)
 - [ ] Re-run the updated `supabase_schema.sql` in the SQL Editor (safe to
       re-run). It adds `updated_at`/`deleted_at` merge columns and closes the
-      marketplace self-activation hole: shops are born `approved=false`,
+      marketplace self-activation hole and adds the `health_events` table
+      (insulin/meal events now sync + restore on a new phone): shops are
+      born `approved=false`,
       `subscription_status='inactive'`, and only service-role/dashboard SQL
       can approve them (example UPDATE is in the schema comments).
 - [ ] Confirm RLS is enabled on every table (Authentication → Policies):
       health tables own-row only; `shops` public-select requires
       `approved=true AND subscription_status='active'`.
-- [ ] Confirm no service-role key exists in the app, EAS secrets, or repo.
+- [ ] Confirm no service-role key exists in the app, EAS secrets, or repo (api-server env only — it is required there for complete deletion).
 - [ ] Auth settings: email/phone providers as intended, OTP expiry short,
       leaked-password protection on if available on your plan.
 - [ ] Marketplace reads live `shops`/`master_products`/`shop_inventory`;
       empty until real pharmacies are approved + active and add stock.
 
 ## RevenueCat / Play trial verification (Emmanuel)
-- [ ] In Play Console, check the actual base plans/offers for
-      `heedkea_pro_monthly` and `heedkea_pro_annual`: does a 7-day free trial
-      offer really exist on each plan the paywall claims it for? If a plan has
-      no trial offer, remove the trial copy for that plan before submitting —
-      claiming a trial that does not exist is a deceptive-subscription risk.
+- [ ] Trial wording: the app and paywalls promise **no free trial**, and
+      that is the safe default — keep it that way unless you deliberately
+      add a trial offer to a base plan in Play Console AND update the
+      paywall copy to match that exact offer. Never claim a trial that
+      does not exist on the plan being sold (deceptive-subscription risk).
 - [ ] In RevenueCat, confirm entitlement `pro` is attached to both products,
       offering `default` has `$rc_monthly`/`$rc_annual` packages, and prices
       read $8.99/mo and $49.99/yr.
 - [ ] Sandbox-test purchase + restore on a real phone and confirm PRO only
-      unlocks when the entitlement is actually granted.
+      unlocks when the entitlement is actually granted, survives killing
+      and restarting the app, and restores on a second phone signed in
+      with the same Google Play account.
 
-- [ ] Optional but recommended: set `SUPABASE_SERVICE_ROLE_KEY` on the api-server only (never in the app) so account deletion also removes the Supabase auth user; without it deletion removes health records and honestly tells the user to contact support for the sign-in identity.
-- [ ] Run `pnpm install` on your laptop to regenerate `pnpm-lock.yaml` (mockup-sandbox/shop-portal removed, NetInfo added, deps moved to dependencies) — the lockfile could not be regenerated in the fix environment (file owned by root, EPERM).
+- [ ] `SUPABASE_SERVICE_ROLE_KEY` is set on the api-server only (see Server
+      env above) so account deletion is complete; test deletion end-to-end
+      and confirm the auth user is gone, not just the health records.

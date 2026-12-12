@@ -24,7 +24,7 @@ import * as Haptics from "expo-haptics";
 export default function CaregiversScreen() {
   const colors = useColors();
   const insets = useSafeAreaInsets();
-  const { profile, updateProfile, isPro, glucoseReadings, bpReadings } = useApp();
+  const { profile, updateProfile, isPro, glucoseReadings, bpReadings, authMode } = useApp();
 
   const [isAdding, setIsAdding] = useState(false);
   const [newName, setNewName] = useState("");
@@ -48,7 +48,7 @@ export default function CaregiversScreen() {
     if (!isPro && profile.caregivers.length >= 1) {
       Alert.alert(
         "PRO Feature",
-        "Free members can add 1 caregiver. Upgrade to PRO to build a full Circle of Care.",
+        "Free members can add 1 caregiver, and alerts to that caregiver are free. HEEDKEA PRO only lifts the limit so you can add more than one caregiver.",
         [
           { text: "Later", style: "cancel" },
           { text: "View Plans", onPress: () => router.push("/paywall" as any) },
@@ -164,8 +164,18 @@ export default function CaregiversScreen() {
         <View style={styles.introCard}>
           <Text style={[styles.introTitle, { color: colors.foreground }]}>Emergency Notifications</Text>
           <Text style={[styles.introSub, { color: colors.mutedForeground }]}>
-            When you log a critical reading, HEEDKEA can alert these contacts. Delivery depends on their phone, network, and the contact details you save — it is not guaranteed or instant.
+            When you log a critical reading, HEEDKEA can alert these contacts. Alerting is free on every plan — HEEDKEA PRO only lets you add more than one caregiver (free includes 1). Delivery depends on their phone, network, and the contact details you save — it is not guaranteed or instant.
           </Text>
+          {authMode !== "account" && (
+            <View style={{ marginTop: 12, padding: 12, borderRadius: 12, backgroundColor: colors.warning + "22", borderWidth: 1, borderColor: colors.warning }}>
+              <Text style={{ fontSize: 14, fontFamily: "Inter_700Bold", color: colors.foreground }}>
+                You are in local mode — automatic alerts are off
+              </Text>
+              <Text style={{ fontSize: 13, fontFamily: "Inter_400Regular", color: colors.foreground, lineHeight: 19, marginTop: 4 }}>
+                Automatic SMS/email caregiver alerts need a cloud account, because they are sent by HEEDKEA's server. In local mode HEEDKEA cannot send them for you: SOS and summaries open a WhatsApp/SMS/email message for you to send yourself, and a critical reading logged here will not automatically message your caregiver. Create a cloud account in Settings if you want automatic alerts.
+              </Text>
+            </View>
+          )}
         </View>
 
         {profile.caregivers.length === 0 ? (
@@ -207,7 +217,7 @@ export default function CaregiversScreen() {
                     accessibilityLabel={`Invite ${item.name} using your share sheet`}
                     onPress={async () => {
                       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-                      const inviteMessage = `Hi ${item.name}, I've added you to my Circle of Care on HEEDKEA, the app I use to track my glucose and blood pressure. If I log a critical reading, HEEDKEA may alert you using the contact details I saved.\n\nDownload HEEDKEA: https://play.google.com/store/apps/details?id=com.heedkea.app`;
+                      const inviteMessage = `Hi ${item.name}, I've added you to my Circle of Care on HEEDKEA, the app I use to track my glucose and blood pressure. ${authMode === "account" ? "If I log a critical reading, HEEDKEA may alert you using the contact details I saved." : "I use HEEDKEA in local mode, so it cannot alert you automatically — I may message you myself in an emergency."}\n\nDownload HEEDKEA: https://play.google.com/store/apps/details?id=com.heedkea.app`;
 
                       try {
                         await Share.share({

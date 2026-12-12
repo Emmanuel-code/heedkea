@@ -18,6 +18,7 @@ import * as Haptics from "expo-haptics";
 import * as DocumentPicker from "expo-document-picker";
 import * as FileSystem from "expo-file-system";
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import { assertDocumentSizeOk, resizeScanImage, ImagePrepError } from "@/lib/imagePrep";
 
 const LAB_RESULTS_KEY = "labResultsHistory";
 
@@ -31,6 +32,7 @@ export default function LabResultsScreen() {
   const [results, setResults] = useState<any>(null);
   const [lastAsset, setLastAsset] = useState<any>(null);
   const [failed, setFailed] = useState(false);
+  const [failMessage, setFailMessage] = useState("");
   const runToken = useRef(0);
 
   // Show the most recently saved analysis instead of losing it on exit.
@@ -48,16 +50,40 @@ export default function LabResultsScreen() {
     const token = ++runToken.current;
     setAnalyzing(true);
     setFailed(false);
+    setFailMessage("");
     setPhase("Reading your document…");
     try {
-      const base64 = await FileSystem.readAsStringAsync(asset.uri, {
-        encoding: FileSystem.EncodingType.Base64,
-      });
+      // Fail fast on oversize/HEIC before loading the file into memory or
+      // uploading it (server would 413/400). JPG/PNG/PDF only.
+      const mime = String(asset.mimeType || "").toLowerCase();
+      const isImage = mime.startsWith("image/");
+      // Images are resized/re-encoded on-device (HEIC -> JPEG, longest
+      // edge capped, lab text kept readable); PDFs go as-is with the
+      // pre-read size check.
+      let base64: string;
+      let sendMime = asset.mimeType || "image/jpeg";
+      const resized = isImage ? await resizeScanImage(asset.uri, "lab") : null;
+      if (resized) {
+        base64 = resized.base64;
+        sendMime = resized.mimeType;
+      } else {
+        assertDocumentSizeOk(asset.size);
+        if (mime === "image/heic" || mime === "image/heif") {
+          throw new ImagePrepError(
+            "This photo is in HEIC format, which the scanner cannot read. Please convert it to JPG or PNG (for example, share/export it as JPG, or take a screenshot of it) and try again.",
+            "heic",
+          );
+        }
+        base64 = await FileSystem.readAsStringAsync(asset.uri, {
+          encoding: FileSystem.EncodingType.Base64,
+        });
+      }
       if (runToken.current !== token) return; // cancelled
       setPhase("Sending to the AI provider (Google Gemini) for analysis…");
-      const analysis = await analyzeDocument(base64, asset.mimeType || "image/jpeg");
+      const analysis = await analyzeDocument(base64, sendMime);
       if (runToken.current !== token) return; // cancelled while waiting
       if (!analysis?.success) {
+        setFailMessage(analysis?.errorMessage || "");
         setFailed(true);
         return;
       }
@@ -91,8 +117,11 @@ export default function LabResultsScreen() {
         // Saving is best-effort; the result is still shown.
       }
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-    } catch {
-      if (runToken.current === token) setFailed(true);
+    } catch (err) {
+      if (runToken.current === token) {
+        setFailMessage(err instanceof ImagePrepError ? err.message : "");
+        setFailed(true);
+      }
     } finally {
       if (runToken.current === token) {
         setAnalyzing(false);
@@ -141,7 +170,7 @@ export default function LabResultsScreen() {
   return (
     <View style={[styles.container, { backgroundColor: colors.background }]}>
       <View style={[styles.header, { paddingTop: insets.top + 8 }]}>
-        <TouchableOpacity onPress={() => router.back()} style={styles.backBtn}>
+        <TouchableOpacity onPress={() => router.back()} style={styles.backBtn} accessibilityLabel="Go back" accessibilityRole="button">
           <Ionicons name="arrow-back" size={24} color={colors.foreground} />
         </TouchableOpacity>
         <Text style={[styles.headerTitle, { color: colors.foreground }]}>Lab Results AI</Text>
@@ -159,9 +188,9 @@ export default function LabResultsScreen() {
               Upload a PDF or photo of your blood work. With your permission, it is sent to Google Gemini, which extracts your markers and writes a summary. Always confirm results with your doctor.
             </Text>
             
-            <TouchableOpacity style={[styles.uploadBtn, { backgroundColor: colors.primary }]} onPress={handleUpload}>
-              <Ionicons name="cloud-upload" size={20} color="#fff" />
-              <Text style={styles.uploadBtnText}>Upload Document</Text>
+            <TouchableOpacity style={[styles.uploadBtn, { backgroundColor: colors.primary }]} onPress={handleUpload} accessibilityLabel="Upload lab document for AI analysis" accessibilityRole="button">
+              <Ionicons name="cloud-upload" size={20} color={colors.primaryForeground} />
+              <Text style={[styles.uploadBtnText, { color: colors.primaryForeground }]}>Upload Document</Text>
             </TouchableOpacity>
           </View>
         )}
@@ -189,17 +218,17 @@ export default function LabResultsScreen() {
             <Ionicons name="alert-circle" size={44} color={colors.critical} />
             <Text style={[styles.analyzingTitle, { color: colors.foreground }]}>Analysis failed</Text>
             <Text style={[styles.analyzingDesc, { color: colors.mutedForeground }]}>
-              HEEDKEA could not analyze this document. Check your connection and that the photo or PDF is clear, then try again.
+              {failMessage || "HEEDKEA could not analyze this document. Check your connection and that the photo or PDF is clear (JPG, PNG or PDF), then try again."}
             </Text>
             {lastAsset && (
               <TouchableOpacity
                 style={[styles.uploadBtn, { backgroundColor: colors.primary }]}
                 onPress={() => analyzeAsset(lastAsset)}
                 accessibilityRole="button"
-                accessibilityLabel="Retry analysis"
+                accessibilityLabel="Retry analysis with the same document"
               >
-                <Ionicons name="refresh" size={20} color="#fff" />
-                <Text style={styles.uploadBtnText}>Retry</Text>
+                <Ionicons name="refresh" size={20} color={colors.primaryForeground} />
+                <Text style={[styles.uploadBtnText, { color: colors.primaryForeground }]}>Retry</Text>
               </TouchableOpacity>
             )}
           </View>
@@ -240,8 +269,8 @@ export default function LabResultsScreen() {
 
               {true && (
                 <View style={[styles.disclaimerBanner, { backgroundColor: "rgba(251,191,36,0.15)", borderColor: "rgba(251,191,36,0.4)" }]}>
-                  <Ionicons name="information-circle" size={16} color="#F59E0B" />
-                  <Text style={[styles.disclaimerText, { color: "#F59E0B" }]}>
+                  <Ionicons name="information-circle" size={16} color={colors.warning} />
+                  <Text style={[styles.disclaimerText, { color: colors.warning }]}>
                     AI-generated summary of your document. This is not a substitute for professional medical advice — confirm with your doctor.
                   </Text>
                 </View>
@@ -256,16 +285,18 @@ export default function LabResultsScreen() {
                 <Text style={[styles.sectionTitle, { color: colors.mutedForeground }]}>RECOMMENDATIONS</Text>
                 {results.recommendations.map((rec: string, i: number) => (
                   <View key={i} style={styles.recRow}>
-                    <Ionicons name="checkmark-circle" size={16} color="#10B981" />
+                    <Ionicons name="checkmark-circle" size={16} color={colors.success} />
                     <Text style={[styles.recText, { color: colors.foreground, flex: 1 }]}>{rec}</Text>
                   </View>
                 ))}
               </View>
             </GradientCard>
 
-            <TouchableOpacity 
-              style={[styles.reUploadBtn, { borderColor: colors.border }]} 
+            <TouchableOpacity
+              style={[styles.reUploadBtn, { borderColor: colors.border }]}
               onPress={() => setResults(null)}
+              accessibilityLabel="Upload another lab report"
+              accessibilityRole="button"
             >
               <Text style={[styles.reUploadText, { color: colors.mutedForeground }]}>Upload Another Report</Text>
             </TouchableOpacity>
@@ -295,13 +326,13 @@ const styles = StyleSheet.create({
   resultHeader: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 16 },
   resultDate: { color: "#0d1b2a", fontSize: 16, fontFamily: "Inter_700Bold" },
   aiBadge: { backgroundColor: "rgba(20,184,166,0.15)", paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6 },
-  aiBadgeText: { color: "#0d1b2a", fontSize: 9, fontFamily: "Inter_800ExtraBold" },
+  aiBadgeText: { color: "#0d1b2a", fontSize: 12, fontFamily: "Inter_800ExtraBold" },
   metricsGrid: { flexDirection: "row", gap: 12, marginBottom: 24 },
   metricItem: { flex: 1, backgroundColor: "rgba(100,116,139,0.12)", borderRadius: 16, padding: 16, gap: 4 },
   metricLabel: { color: "rgba(100,116,139,1)", fontSize: 12, fontFamily: "Inter_500Medium" },
   metricValue: { color: "#0d1b2a", fontSize: 20, fontFamily: "Inter_700Bold" },
   summarySection: { marginBottom: 24 },
-  sectionTitle: { color: "rgba(100,116,139,1)", fontSize: 11, fontFamily: "Inter_800ExtraBold", letterSpacing: 1, marginBottom: 10 },
+  sectionTitle: { color: "rgba(71,85,105,1)", fontSize: 12, fontFamily: "Inter_800ExtraBold", letterSpacing: 1, marginBottom: 10 },
   summaryText: { color: "#0d1b2a", fontSize: 15, fontFamily: "Inter_400Regular", lineHeight: 22 },
   recSection: { gap: 12 },
   recRow: { flexDirection: "row", alignItems: "center", gap: 10 },

@@ -64,7 +64,7 @@ function guideSteps(title: string, description: string): string[] {
   if (t.includes("caregiver") || t.includes("circle") || t.includes("family")) {
     return [
       "Open Circle of Care from Settings and add a caregiver with a correct phone number or email.",
-      "Free accounts can add 1 caregiver; HEEDKEA PRO allows a full circle.",
+      "Free accounts can add 1 caregiver and critical-reading alerts to that caregiver are free; HEEDKEA PRO only lifts the limit so you can add more than one. Automatic SMS/email alerts need a cloud account — in local mode HEEDKEA opens a message for you to send yourself.",
       "Caregivers can receive critical-reading alerts and summaries you send — they cannot watch your readings live.",
       "Check the contact details are correct; alerts cannot reach a wrong number.",
     ];
@@ -201,7 +201,7 @@ export default function LearnScreen() {
                 { label: "Log Hydration", desc: "Record glasses of water you drink", route: "/log-hydration", icon: "water" },
                 { label: "What-If Simulation", desc: "Educational estimate of how choices may affect readings", route: "/digital-twin", icon: "analytics" },
                 { label: "Pharmacy Directory", desc: "Browse listed partner pharmacies (ordering is PRO)", route: "/(tabs)/marketplace", icon: "storefront" },
-                { label: "AI Companion Chat", desc: "Automated AI — not a clinician", route: "/live-chat", icon: "chatbubbles" },
+                { label: "AI Companion Chat · PRO", desc: "Automated AI — not a clinician. Included with HEEDKEA PRO", route: "/live-chat", icon: "chatbubbles" },
               ].map((tool) => (
                 <TouchableOpacity
                   key={tool.route}
@@ -255,12 +255,12 @@ export default function LearnScreen() {
           <>
             <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}>
               <View style={styles.cardHeaderRow}>
-                <Ionicons name="checkmark-circle" size={20} color="#10B981" />
+                <Ionicons name="checkmark-circle" size={20} color="#047857" />
                 <Text style={[styles.cardTitle, { color: colors.foreground }]}>Encourage</Text>
               </View>
               {guide.diet.encourage.map((s, i) => (
                 <View key={i} style={styles.bulletRow}>
-                  <View style={[styles.bullet, { backgroundColor: "#10B981" }]} />
+                  <View style={[styles.bullet, { backgroundColor: "#047857" }]} />
                   <Text style={[styles.bulletText, { color: colors.foreground }]}>{s}</Text>
                 </View>
               ))}
@@ -268,12 +268,12 @@ export default function LearnScreen() {
 
             <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}>
               <View style={styles.cardHeaderRow}>
-                <Ionicons name="alert-circle" size={20} color="#F59E0B" />
+                <Ionicons name="alert-circle" size={20} color="#B45309" />
                 <Text style={[styles.cardTitle, { color: colors.foreground }]}>Limit</Text>
               </View>
               {guide.diet.limit.map((s, i) => (
                 <View key={i} style={styles.bulletRow}>
-                  <View style={[styles.bullet, { backgroundColor: "#F59E0B" }]} />
+                  <View style={[styles.bullet, { backgroundColor: "#B45309" }]} />
                   <Text style={[styles.bulletText, { color: colors.foreground }]}>{s}</Text>
                 </View>
               ))}
@@ -281,12 +281,12 @@ export default function LearnScreen() {
 
             <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}>
               <View style={styles.cardHeaderRow}>
-                <Ionicons name="close-circle" size={20} color="#EF4444" />
+                <Ionicons name="close-circle" size={20} color="#B91C1C" />
                 <Text style={[styles.cardTitle, { color: colors.foreground }]}>Avoid</Text>
               </View>
               {guide.diet.avoid.map((s, i) => (
                 <View key={i} style={styles.bulletRow}>
-                  <View style={[styles.bullet, { backgroundColor: "#EF4444" }]} />
+                  <View style={[styles.bullet, { backgroundColor: "#B91C1C" }]} />
                   <Text style={[styles.bulletText, { color: colors.foreground }]}>{s}</Text>
                 </View>
               ))}

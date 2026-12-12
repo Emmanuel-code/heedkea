@@ -11,45 +11,17 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { router } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
-import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useColors } from "@/hooks/useColors";
 import * as Haptics from "expo-haptics";
+import { addHydrationGlasses, getHydrationGlasses } from "@/lib/hydration";
 
 /**
- * Hydration entries persist to AsyncStorage key "hydrationEntries"
- * (array of { id, timestamp, ml, glasses }, newest first, capped at 500).
- * AppContext exposes no hydration state, so this screen owns the key;
- * Home/History can read the same key to surface today's total.
+ * Hydration uses the ONE shared key system in lib/hydration
+ * (`hydration_YYYY-MM-DD` -> glasses), the same keys Home and History
+ * read. Legacy `hydrationEntries` are migrated there once.
  */
-export const HYDRATION_STORAGE_KEY = "hydrationEntries";
 const ML_PER_GLASS = 250;
 const MAX_GLASSES = 20;
-
-interface HydrationEntry {
-  id: string;
-  timestamp: number;
-  ml: number;
-  glasses: number;
-}
-
-async function loadEntries(): Promise<HydrationEntry[]> {
-  try {
-    const raw = await AsyncStorage.getItem(HYDRATION_STORAGE_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
-  }
-}
-
-function todayTotalMl(entries: HydrationEntry[]): number {
-  const start = new Date();
-  start.setHours(0, 0, 0, 0);
-  return entries
-    .filter((e) => e.timestamp >= start.getTime())
-    .reduce((sum, e) => sum + (e.ml || 0), 0);
-}
 
 export default function LogHydrationScreen() {
   const colors = useColors();
@@ -60,29 +32,21 @@ export default function LogHydrationScreen() {
 
   useEffect(() => {
     let cancelled = false;
-    loadEntries().then((entries) => {
-      if (!cancelled) setTodayMl(todayTotalMl(entries));
-    });
+    getHydrationGlasses().then((glassesToday) => {
+      if (!cancelled) setTodayMl(glassesToday * ML_PER_GLASS);
+    }).catch(() => { if (!cancelled) setTodayMl(0); });
     return () => { cancelled = true; };
   }, []);
 
   const handleSave = async () => {
     if (saving) return;
     setSaving(true);
-    const entry: HydrationEntry = {
-      id: Date.now().toString(),
-      timestamp: Date.now(),
-      ml: glasses * ML_PER_GLASS,
-      glasses,
-    };
     try {
-      const existing = await loadEntries();
-      const updated = [entry, ...existing].slice(0, 500);
-      await AsyncStorage.setItem(HYDRATION_STORAGE_KEY, JSON.stringify(updated));
-      // Only claim success after the write actually completed.
-      setTodayMl(todayTotalMl(updated));
+      const totalGlasses = await addHydrationGlasses(glasses);
+      const totalMl = totalGlasses * ML_PER_GLASS;
+      setTodayMl(totalMl);
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-      Alert.alert("Saved", `${entry.ml} ml logged. Today's total is ${todayTotalMl(updated)} ml.`, [
+      Alert.alert("Saved", `${glasses * ML_PER_GLASS} ml logged. Today's total is ${totalMl} ml.`, [
         { text: "Done", onPress: () => router.back() },
       ]);
     } catch {

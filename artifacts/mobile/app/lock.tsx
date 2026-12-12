@@ -13,7 +13,8 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useColors } from "@/hooks/useColors";
 import { useApp } from "@/context/AppContext";
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { verifyPin, isHashedPin, hashPin, lockoutSecondsForAttempt } from "@/lib/clinical";
+import { verifyPinDetailed, isWeakPin, lockoutSecondsForAttempt } from "@/lib/clinical";
+import { getStoredPin } from "@/lib/pinStorage";
 
 const ATTEMPTS_KEY = "pinAttempts";
 const LOCKOUT_UNTIL_KEY = "pinLockoutUntil";
@@ -21,7 +22,9 @@ const LOCKOUT_UNTIL_KEY = "pinLockoutUntil";
 export default function LockScreen() {
   const colors = useColors();
   const insets = useSafeAreaInsets();
-  const { unlock, profile, logout } = useApp();
+  const { unlock, profile, logout, setPin: setContextPin } = useApp();
+  const [mode, setMode] = useState<"unlock" | "set_new" | "confirm_new">("unlock");
+  const [newPin, setNewPin] = useState("");
   const [pin, setPin] = useState("");
   const [error, setError] = useState("");
   const [biometricAvail, setBiometricAvail] = useState(false);
@@ -116,23 +119,54 @@ export default function LockScreen() {
 
   const checkPin = async (entered: string) => {
     if (lockoutSecs > 0) return;
-    if (!profile.pinEnabled) {
-      unlock(); // no PIN was ever set — nothing to verify
-      return;
-    }
-    const { getPIN, savePIN } = await import("@/lib/secureStorage");
-    const stored = await getPIN().catch(() => null);
-    if (!stored) {
-      // Fail closed: a PIN was set but is missing. Only sign-out (which
-      // clears all data) resets this — never a silent unlock.
+    if (mode === "set_new") {
+      if (isWeakPin(entered)) {
+        setPin("");
+        setError("That PIN is too easy to guess. Choose a less obvious 6-digit PIN.");
+        return;
+      }
+      setNewPin(entered);
       setPin("");
-      setError("Your PIN could not be found on this device. Sign out & clear data to reset the app.");
-      setAttempts(5);
+      setMode("confirm_new");
+      setError("");
       return;
     }
-    if (verifyPin(entered, stored)) {
-      // Migrate legacy plaintext storage to a salted hash on first success.
-      if (!isHashedPin(stored)) await savePIN(hashPin(entered)).catch(() => { });
+    if (mode === "confirm_new") {
+      if (entered !== newPin) {
+        setPin(""); setNewPin(""); setMode("set_new");
+        setError("PINs don't match. Choose your new PIN again.");
+        return;
+      }
+      const ok = await setContextPin(entered);
+      if (!ok) {
+        setPin(""); setNewPin(""); setMode("set_new");
+        setError("Your new PIN could not be saved on this device. Please try again.");
+        return;
+      }
+      await AsyncStorage.multiRemove([ATTEMPTS_KEY, LOCKOUT_UNTIL_KEY]).catch(() => { });
+      setAttempts(0);
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      unlock();
+      return;
+    }
+    const stored = await getStoredPin().catch(() => null);
+    if (!stored) {
+      // No PIN on THIS device (never set, toggle off, or new phone after
+      // cloud restore). Never accept arbitrary digits as a PIN.
+      setPin("");
+      setError("No PIN is set on this phone, so there is nothing to unlock with a PIN. Your PIN does not carry over from another phone — set a new PIN for this phone in Settings.");
+      return;
+    }
+    const verdict = verifyPinDetailed(entered, stored);
+    if (verdict === "ok_must_reset") {
+      // Legacy weak/plaintext PIN: it was correct, so no lockout — but a
+      // new, stronger PIN must be set before entering.
+      setPin("");
+      setMode("set_new");
+      setError("That PIN is too easy to guess. Set a new 6-digit PIN for this phone to continue.");
+      await AsyncStorage.multiRemove([ATTEMPTS_KEY, LOCKOUT_UNTIL_KEY]).catch(() => { });
+      setAttempts(0);
+    } else if (verdict === "ok") {
       await AsyncStorage.multiRemove([ATTEMPTS_KEY, LOCKOUT_UNTIL_KEY]).catch(() => { });
       setAttempts(0);
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
@@ -169,7 +203,13 @@ export default function LockScreen() {
         </LinearGradient>
         <Text style={[styles.title, { color: colors.foreground }]}>HEEDKEA is locked</Text>
         <Text style={[styles.subtitle, { color: colors.mutedForeground }]}>
-          {profile.pinEnabled ? "Enter your PIN to continue" : "Unlock with biometrics"}
+          {mode === "set_new"
+            ? "Set a new PIN for this phone"
+            : mode === "confirm_new"
+            ? "Enter the new PIN again"
+            : profile.pinEnabled
+            ? "Enter your PIN to continue"
+            : "No PIN is set on this phone"}
         </Text>
       </View>
 
@@ -248,7 +288,18 @@ export default function LockScreen() {
         </TouchableOpacity>
       </View>
 
-      {attempts >= 5 && (
+      {!profile.pinEnabled && mode === "unlock" && (
+        <TouchableOpacity
+          style={[styles.signOutBtn, { backgroundColor: colors.primary + "15", borderColor: colors.primary }]}
+          onPress={unlock}
+          accessibilityLabel="Continue without a PIN"
+          accessibilityRole="button"
+        >
+          <Text style={[styles.signOutText, { color: colors.primary }]}>Continue (set a PIN in Settings)</Text>
+        </TouchableOpacity>
+      )}
+
+      {attempts >= 5 && mode === "unlock" && (
         <TouchableOpacity
           style={[styles.signOutBtn, { backgroundColor: colors.destructive + "15", borderColor: colors.destructive }]}
           onPress={logout}

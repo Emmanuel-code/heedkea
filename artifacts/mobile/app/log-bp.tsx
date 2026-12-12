@@ -19,13 +19,14 @@ import { useApp } from "@/context/AppContext";
 import { GradientCard } from "@/components/GradientCard";
 import * as Haptics from "expo-haptics";
 import * as Linking from "expo-linking";
-import { bpAlertLevel, isPlausibleBP, localDateKey } from "@/lib/clinical";
+import { bpAlertLevel, isExtremeBP, isPlausibleBP, localDateKey, generateId } from "@/lib/clinical";
 
 export default function LogBPScreen() {
   const colors = useColors();
   const insets = useSafeAreaInsets();
   const { profile, addBPReading, broadcastEmergency, medications, toggleMedicationTaken } = useApp();
   const [emergencyStatus, setEmergencyStatus] = useState<string | null>(null);
+  const [eventKey, setEventKey] = useState<string>("");
   
   const [systolic, setSystolic] = useState("");
   const [diastolic, setDiastolic] = useState("");
@@ -39,40 +40,56 @@ export default function LogBPScreen() {
   const [showSafetyCheck, setShowSafetyCheck] = useState(false);
   const [safetyAns1, setSafetyAns1] = useState<boolean | null>(null);
 
-  const handleSave = async () => {
-    const sys = parseInt(systolic);
-    const dia = parseInt(diastolic);
-    const pls = pulse.trim() === "" ? undefined : parseInt(pulse);
-
-    if (!isPlausibleBP(sys, dia, pls)) {
-      Alert.alert(
-        "Check the values",
-        "Please enter a plausible blood pressure (systolic 50–300, diastolic 30–200, systolic higher than diastolic, pulse 30–220 if entered)."
-      );
-      return;
-    }
+  const doSave = async (sys: number, dia: number, pls?: number) => {
+    const key = `bp:${generateId()}`;
+    setEventKey(key);
     setSubmitting(true);
-    const saved = addBPReading(sys, dia, pls, notes, position);
+    const saved = addBPReading(sys, dia, pls, notes, position, {
+      eventKey: key, showDispatchResult: false,
+    });
     if (!saved) {
       setSubmitting(false);
       Alert.alert("Not saved", "That reading did not look plausible, so nothing was logged.");
       return;
     }
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-
-    // Both extremes are critical regardless of condition; alerts are free
-    // for everyone and the real dispatch status is shown.
     if (bpAlertLevel(sys, dia, profile) === "critical") {
       setCriticalType(sys < 90 || dia < 60 ? "low" : "high");
       setShowCriticalModal(true);
       const result = await broadcastEmergency(
         `Critical blood pressure detected (${sys}/${dia} mmHg)`,
-        `${sys}/${dia} mmHg`
+        `${sys}/${dia} mmHg`,
+        { eventKey: key }
       );
       setEmergencyStatus(result.message);
     } else {
       setTimeout(() => router.back(), 500);
     }
+  };
+
+  const handleSave = async () => {
+    const sys = parseInt(systolic);
+    const dia = parseInt(diastolic);
+    const pls = pulse.trim() === "" ? undefined : parseInt(pulse);
+    if (!isPlausibleBP(sys, dia, pls)) {
+      Alert.alert(
+        "Check the values",
+        "Please enter a plausible blood pressure (systolic 30–350, diastolic 15–250, systolic higher than diastolic, pulse 20–260 if entered)."
+      );
+      return;
+    }
+    if (isExtremeBP(sys, dia)) {
+      Alert.alert(
+        "Extreme reading — is this right?",
+        `${sys}/${dia} mmHg is outside the usual meter range. If your monitor really shows this, log it now and your caregivers will be alerted. If it was a typo, go back and correct it.`,
+        [
+          { text: "Correct it", style: "cancel" },
+          { text: "Yes, log it", style: "destructive", onPress: () => doSave(sys, dia, pls) },
+        ]
+      );
+      return;
+    }
+    doSave(sys, dia, pls);
   };
 
   return (
@@ -337,6 +354,7 @@ export default function LogBPScreen() {
                       const result = await broadcastEmergency(
                         `Blood pressure level critical at ${systolic}/${diastolic} mmHg! Need immediate assistance.`,
                         `${systolic}/${diastolic} mmHg`
+                      , { eventKey }
                       );
                       setEmergencyStatus(result.message);
                       Alert.alert("Emergency alert status", result.message);
@@ -448,7 +466,7 @@ export default function LogBPScreen() {
                               const result = await broadcastEmergency(
                                 `EMERGENCY: User flagged high-risk symptoms during critical ${criticalType} blood pressure check-in (${systolic}/${diastolic} mmHg).`,
                                 `${systolic}/${diastolic} mmHg`,
-                                { force: true }
+                                { eventKey }
                               );
                               Alert.alert("Emergency alert status", result.message, [
                                 { text: "OK", onPress: () => { setShowCriticalModal(false); router.back(); } },

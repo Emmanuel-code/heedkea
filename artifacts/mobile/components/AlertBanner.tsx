@@ -15,7 +15,7 @@ interface AlertBannerProps {
 const ALERT_CONFIG: Record<AlertLevel, { icon: string; bg: string; text: string }> = {
   normal: { icon: "checkmark-circle", bg: "#047857", text: "#FFFFFF" },
   low: { icon: "warning", bg: "#FBBF24", text: "#451A03" },
-  medium: { icon: "alert-circle", bg: "#F59E0B", text: "#451A03" },
+  medium: { icon: "alert-circle", bg: "#B45309", text: "#451A03" },
   critical: { icon: "alert-circle", bg: "#B91C1C", text: "#FFFFFF" },
 };
 

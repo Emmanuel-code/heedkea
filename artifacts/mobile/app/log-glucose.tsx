@@ -18,7 +18,7 @@ import { useColors } from "@/hooks/useColors";
 import { useApp } from "@/context/AppContext";
 import { GradientCard } from "@/components/GradientCard";
 import { convertToStore, convertToDisplay } from "@/lib/units";
-import { isCriticalGlucose, isPlausibleGlucoseMgDl, localDateKey } from "@/lib/clinical";
+import { isCriticalGlucose, isExtremeGlucoseMgDl, isPlausibleGlucoseMgDl, localDateKey, generateId } from "@/lib/clinical";
 import * as Haptics from "expo-haptics";
 import * as Linking from "expo-linking";
 
@@ -39,6 +39,38 @@ export default function LogGlucoseScreen() {
 
   const displayUnit = profile.glucoseUnit || "mmol/L";
   const [emergencyStatus, setEmergencyStatus] = useState<string | null>(null);
+  // One event key for the auto-dispatch and every modal SOS button:
+  // caregivers are alerted exactly once for this reading.
+  const [eventKey, setEventKey] = useState<string>("");
+
+  const doSave = async (numVal: number, storedValue: number) => {
+    const key = `glucose:${generateId()}`;
+    setEventKey(key);
+    setSubmitting(true);
+    const saved = addGlucoseReading(storedValue, mealContext, notes, undefined, undefined, {
+      eventKey: key, showDispatchResult: false,
+    });
+    if (!saved) {
+      setSubmitting(false);
+      Alert.alert("Not saved", "That reading did not look plausible, so nothing was logged.");
+      return;
+    }
+    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+    if (isCriticalGlucose(storedValue)) {
+      setCriticalType(storedValue < 70 ? "low" : "high");
+      setShowCriticalModal(true);
+      // Same eventKey as the dispatch inside addGlucoseReading: this returns
+      // that dispatch's result (deduped), it does not send a second alert.
+      const result = await broadcastEmergency(
+        `Critical ${storedValue < 70 ? "low" : "high"} glucose detected (${numVal} ${displayUnit})`,
+        `${numVal} ${displayUnit}`,
+        { eventKey: key }
+      );
+      setEmergencyStatus(result.message);
+    } else {
+      setTimeout(() => router.back(), 500);
+    }
+  };
 
   const handleSave = async () => {
     const numVal = parseFloat(value);
@@ -47,33 +79,25 @@ export default function LogGlucoseScreen() {
       Alert.alert(
         "Check the value",
         displayUnit === "mmol/L"
-          ? "Please enter a glucose value between 1.1 and 33.3 mmol/L. Check the unit on your meter."
-          : "Please enter a glucose value between 20 and 600 mg/dL. Check the unit on your meter."
+          ? "Please enter a glucose value between 0.6 and 55.5 mmol/L. Check the unit on your meter."
+          : "Please enter a glucose value between 10 and 1000 mg/dL. Check the unit on your meter."
       );
       return;
     }
-    setSubmitting(true);
-    const saved = addGlucoseReading(storedValue, mealContext, notes);
-    if (!saved) {
-      setSubmitting(false);
-      Alert.alert("Not saved", "That reading did not look plausible, so nothing was logged.");
+    if (isExtremeGlucoseMgDl(storedValue)) {
+      // Genuine HI/LO extremes are logged + alerted, after confirming the
+      // meter really said that (not a typo / wrong unit).
+      Alert.alert(
+        storedValue > 600 ? "Meter says HI?" : "Meter says LO?",
+        `That is an extreme reading (${numVal} ${displayUnit}). If your meter really shows this, log it now and your caregivers will be alerted. If it was a typo, go back and correct it.`,
+        [
+          { text: "Correct it", style: "cancel" },
+          { text: "Yes, log it", style: "destructive", onPress: () => doSave(numVal, storedValue) },
+        ]
+      );
       return;
     }
-    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-
-    // One critical definition, emergency alert for everyone (never PRO-gated),
-    // with the real dispatch status shown — never "dispatched" by assumption.
-    if (isCriticalGlucose(storedValue)) {
-      setCriticalType(storedValue < 70 ? "low" : "high");
-      setShowCriticalModal(true);
-      const result = await broadcastEmergency(
-        `Critical ${storedValue < 70 ? "low" : "high"} glucose detected (${numVal} ${displayUnit})`,
-        `${numVal} ${displayUnit}`
-      );
-      setEmergencyStatus(result.message);
-    } else {
-      setTimeout(() => router.back(), 500);
-    }
+    doSave(numVal, storedValue);
   };
 
   const contexts = [
@@ -306,7 +330,8 @@ export default function LogGlucoseScreen() {
                       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy);
                       const result = await broadcastEmergency(
                         `Glucose level critical at ${value} ${displayUnit}! Need immediate assistance.`,
-                        `${value} ${displayUnit}`
+                        `${value} ${displayUnit}`,
+                        { eventKey }
                       );
                       setEmergencyStatus(result.message);
                       Alert.alert("Emergency alert status", result.message);
@@ -443,7 +468,7 @@ export default function LogGlucoseScreen() {
                               const result = await broadcastEmergency(
                                 `EMERGENCY: User flagged high-risk symptoms during critical ${criticalType} glucose check-in (${value} ${displayUnit}).`,
                                 `${value} ${displayUnit}`,
-                                { force: true }
+                                { eventKey }
                               );
                               Alert.alert("Emergency alert status", result.message, [
                                 { text: "OK", onPress: () => { setShowCriticalModal(false); router.back(); } },

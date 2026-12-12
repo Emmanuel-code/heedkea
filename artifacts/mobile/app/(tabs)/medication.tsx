@@ -192,13 +192,13 @@ export default function MedicationScreen() {
           </Text>
           <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
             {past7Days.map((day) => {
-              const color = day.pct === 100 ? colors.success : day.pct > 0 ? "#F59E0B" : colors.muted;
+              const color = day.pct === 100 ? colors.success : day.pct > 0 ? "#B45309" : colors.muted;
               return (
                 <View key={day.dateStr} style={{ alignItems: "center", gap: 6 }}>
                   <Text style={{ fontSize: 11, fontFamily: "Inter_600SemiBold", color: colors.mutedForeground }}>{day.dayName}</Text>
                   <View style={{
                     width: 32, height: 32, borderRadius: 16,
-                    backgroundColor: day.pct === 100 ? colors.success + "15" : day.pct > 0 ? "#F59E0B" + "15" : colors.muted + "15",
+                    backgroundColor: day.pct === 100 ? colors.success + "15" : day.pct > 0 ? "#B45309" + "15" : colors.muted + "15",
                     alignItems: "center", justifyContent: "center",
                     borderWidth: 1.5, borderColor: color
                   }}>
@@ -448,7 +448,7 @@ export default function MedicationScreen() {
                 <Ionicons
                   name={interactionResult?.hasSeriousInteractions ? "warning" : "checkmark-circle"}
                   size={22}
-                  color={interactionResult?.hasSeriousInteractions ? "#EF4444" : "#10B981"}
+                  color={interactionResult?.hasSeriousInteractions ? "#B91C1C" : "#047857"}
                 />
                 <Text style={[styles.modalTitle, { color: colors.foreground }]}>
                   {interactionResult?.hasSeriousInteractions ? "⚠️ Interaction Found" : "Drug Interaction Check"}
@@ -460,12 +460,12 @@ export default function MedicationScreen() {
             </View>
 
             <ScrollView style={{ maxHeight: 400 }} contentContainerStyle={{ padding: 20, gap: 16 }}>
-              <View style={[styles.interactionSummary, { backgroundColor: interactionResult?.hasSeriousInteractions ? "#EF4444" + "10" : "#10B981" + "10", borderColor: interactionResult?.hasSeriousInteractions ? "#EF4444" + "30" : "#10B981" + "30" }]}>
+              <View style={[styles.interactionSummary, { backgroundColor: interactionResult?.hasSeriousInteractions ? "#B91C1C" + "10" : "#047857" + "10", borderColor: interactionResult?.hasSeriousInteractions ? "#B91C1C" + "30" : "#047857" + "30" }]}>
                 <Text style={[styles.interactionSummaryText, { color: colors.foreground }]}>{interactionResult?.summary}</Text>
               </View>
 
               {(interactionResult?.interactions ?? []).map((interaction, i) => {
-                const sevColor = interaction.severity === "major" || interaction.severity === "contraindicated" ? "#EF4444" : interaction.severity === "moderate" ? "#F59E0B" : "#10B981";
+                const sevColor = interaction.severity === "major" || interaction.severity === "contraindicated" ? "#B91C1C" : interaction.severity === "moderate" ? "#B45309" : "#047857";
                 return (
                   <View key={i} style={[styles.interactionCard, { backgroundColor: colors.muted, borderColor: sevColor + "40" }]}>
                     <View style={[styles.interactionBadge, { backgroundColor: sevColor + "20" }]}>

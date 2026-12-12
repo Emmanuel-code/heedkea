@@ -16,6 +16,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { useColors } from "@/hooks/useColors";
 import { useApp } from "@/context/AppContext";
 import { GradientCard } from "@/components/GradientCard";
+import { VisualFoodModal } from "@/components/VisualFoodModal";
 import * as Haptics from "expo-haptics";
 import { isPlausibleCarbs } from "@/lib/clinical";
 
@@ -27,6 +28,7 @@ export default function LogMealScreen() {
   const [food, setFood] = useState("");
   const [carbs, setCarbs] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [showScan, setShowScan] = useState(false);
 
   const handleSave = async () => {
     if (!food.trim()) {
@@ -106,19 +108,35 @@ export default function LogMealScreen() {
           />
         </View>
 
-        {!isPro && (
+{isPro ? (
           <TouchableOpacity
-            onPress={() => router.push("/paywall" as any)}
-            accessibilityLabel="Upgrade to PRO for AI Vision"
+            onPress={() => setShowScan(true)}
+            accessibilityLabel="Scan your meal with AI Vision"
             accessibilityRole="button"
           >
             <GradientCard padding={16} style={{ ...styles.proCard, backgroundColor: colors.primary }}>
               <View style={styles.proHeader}>
                 <Ionicons name="camera" size={20} color="#fff" />
-                <Text style={styles.proTitle}>Upgrade to PRO for AI Vision</Text>
+                <Text style={styles.proTitle}>Scan Meal with AI Vision · PRO</Text>
               </View>
               <Text style={styles.proDesc}>
-                Take a photo of your plate and let HEEDKEA AI estimate carbs and calories automatically.
+                Take a photo of your plate and let HEEDKEA AI estimate carbs and calories. Check the estimate before saving.
+              </Text>
+            </GradientCard>
+          </TouchableOpacity>
+        ) : (
+          <TouchableOpacity
+            onPress={() => router.push("/paywall" as any)}
+            accessibilityLabel="AI Vision meal scan is a HEEDKEA PRO feature. View PRO plans"
+            accessibilityRole="button"
+          >
+            <GradientCard padding={16} style={{ ...styles.proCard, backgroundColor: colors.primary }}>
+              <View style={styles.proHeader}>
+                <Ionicons name="camera" size={20} color="#fff" />
+                <Text style={styles.proTitle}>AI Vision Meal Scan · PRO</Text>
+              </View>
+              <Text style={styles.proDesc}>
+                Photograph your plate for an AI estimate of carbs and calories with HEEDKEA PRO. Logging meals by hand and scanning a glucometer/BP screen stay free.
               </Text>
             </GradientCard>
           </TouchableOpacity>
@@ -136,6 +154,7 @@ export default function LogMealScreen() {
           <Text style={styles.saveBtnText}>{submitting ? "Saving..." : "Save Meal Log"}</Text>
         </TouchableOpacity>
       </View>
+      <VisualFoodModal visible={showScan} onClose={() => setShowScan(false)} />
     </KeyboardAvoidingView>
   );
 }

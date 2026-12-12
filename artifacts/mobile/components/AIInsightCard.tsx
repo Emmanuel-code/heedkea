@@ -1,116 +1,123 @@
-import React, { useEffect, useState } from 'react';
-import { StyleSheet, Text, View, ActivityIndicator, TouchableOpacity } from 'react-native';
+import React, { useMemo, useState } from 'react';
+import { StyleSheet, Text, View, TouchableOpacity } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useApp } from '@/context/AppContext';
 import { useColors } from '@/hooks/useColors';
-import { analyzeGlucoseVelocity, analyzeBPVelocity, VelocityAnalysis } from '@/services/velocityEngine';
+import { analyzeGlucoseVelocity, analyzeBPVelocity } from '@/services/velocityEngine';
+import { formatGlucose, convertToDisplay } from '@/lib/units';
 
-type InsightSource = "ai" | "general-tip" | "none";
+/**
+ * Home trend summary — deliberately LOCAL and free.
+ *
+ * This card previously called askAI() (paid cloud AI) automatically on
+ * mount, ungated, while AI chat is sold as PRO. That made the paywall
+ * untrue in one direction and burned paid requests in the other. It now
+ * derives a plain descriptive summary from the readings already on the
+ * device: no network, no AI, no cost, nothing to gate. AI chat remains
+ * the PRO surface (paywall copy is owned elsewhere). The summary only
+ * describes logged numbers — it gives no medical advice.
+ */
 
-// Module-level cache: survives remounts (tab switches) so Home does not
-// fire a paid AI request on every mount or every new reading. Keyed by a
-// hash of the recent readings; entries expire after the TTL. A manual
-// refresh bypasses the cache but is still rate-limited by `loading`.
-const INSIGHT_TTL_MS = 6 * 60 * 60 * 1000;
-const insightCache = new Map<string, { text: string; source: InsightSource; at: number }>();
+const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
 
-function readingsHash(
-  glucose: Array<{ value: number; timestamp: number }>,
-  bp: Array<{ systolic: number; diastolic: number; timestamp: number }>,
-  condition: string | null
-): string {
-  const g = glucose.slice(0, 5).map((r) => `${r.value}@${r.timestamp}`).join(",");
-  const b = bp.slice(0, 5).map((r) => `${r.systolic}/${r.diastolic}@${r.timestamp}`).join(",");
-  return `${condition ?? ""}|${glucose.length}|${bp.length}|${g}|${b}`;
+function average(values: number[]): number {
+  return values.reduce((sum, v) => sum + v, 0) / values.length;
 }
 
 export function AIInsightCard() {
-  const { askAI, glucoseReadings, bpReadings, profile, condition } = useApp();
+  const { glucoseReadings, bpReadings, profile, condition } = useApp();
   const colors = useColors();
-  const [insight, setInsight] = useState<string>("");
-  const [source, setSource] = useState<InsightSource>("none");
-  const [loading, setLoading] = useState(false);
-  const [velocityAlert, setVelocityAlert] = useState<VelocityAnalysis | null>(null);
+  // Refresh simply recomputes the local summary (e.g. after the clock
+  // moves a reading out of the 7-day window). It never calls the network.
+  const [refreshTick, setRefreshTick] = useState(0);
 
-  const hash = readingsHash(glucoseReadings, bpReadings, condition);
+  const isBP = condition === 'hypertension' || condition === 'hypotension';
 
-  useEffect(() => {
-    const isBP = condition === 'hypertension' || condition === 'hypotension';
-    setVelocityAlert(
+  const velocityAlert = useMemo(
+    () =>
       isBP
         ? analyzeBPVelocity(bpReadings, profile.bpSystolicTarget)
-        : analyzeGlucoseVelocity(glucoseReadings, profile.lowThreshold, profile.highThreshold)
-    );
-  }, [bpReadings, glucoseReadings, condition, profile.bpSystolicTarget, profile.lowThreshold, profile.highThreshold]);
+        : analyzeGlucoseVelocity(glucoseReadings, profile.lowThreshold, profile.highThreshold),
+    [isBP, bpReadings, glucoseReadings, profile.bpSystolicTarget, profile.lowThreshold, profile.highThreshold]
+  );
 
-  useEffect(() => {
-    if (glucoseReadings.length === 0 && bpReadings.length === 0) {
-      setInsight("Log your first reading and HEEDKEA can summarize your trends here.");
-      setSource("general-tip");
-      return;
-    }
-    const cached = insightCache.get(hash);
-    if (cached && Date.now() - cached.at < INSIGHT_TTL_MS) {
-      setInsight(cached.text);
-      setSource(cached.source);
-      return;
-    }
-    // Debounce: logging several readings in a row triggers one request.
-    let cancelled = false;
-    const timer = setTimeout(() => {
-      if (!cancelled) generateInsight(false);
-    }, 1500);
-    return () => {
-      cancelled = true;
-      clearTimeout(timer);
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [hash]);
+  const summary = useMemo(() => {
+    void refreshTick;
+    const unit = profile.glucoseUnit || 'mmol/L';
+    const now = Date.now();
 
-  const generateInsight = async (force: boolean) => {
-    if (loading) return;
-    if (glucoseReadings.length === 0 && bpReadings.length === 0) {
-      setInsight("Log your first reading and HEEDKEA can summarize your trends here.");
-      setSource("general-tip");
-      return;
-    }
-    if (!force) {
-      const cached = insightCache.get(hash);
-      if (cached && Date.now() - cached.at < INSIGHT_TTL_MS) {
-        setInsight(cached.text);
-        setSource(cached.source);
-        return;
+    const glucoseSummary = (): string | null => {
+      if (glucoseReadings.length === 0) return null;
+      const sorted = [...glucoseReadings].sort((a, b) => b.timestamp - a.timestamp);
+      const recent = sorted.filter((r) => now - r.timestamp <= WEEK_MS);
+      const window = recent.length >= 2 ? recent : sorted.slice(0, 10);
+      const scope = recent.length >= 2 ? 'in the last 7 days' : `from your last ${window.length} reading${window.length === 1 ? '' : 's'}`;
+      const avg = average(window.map((r) => r.value));
+      const inRange = window.filter(
+        (r) => r.value >= profile.lowThreshold && r.value <= profile.highThreshold
+      ).length;
+      const inRangePct = Math.round((inRange / window.length) * 100);
+      const lows = window.filter((r) => r.value < profile.lowThreshold).length;
+
+      let text =
+        `You logged ${window.length} glucose reading${window.length === 1 ? '' : 's'} ${scope}. ` +
+        `Average ${formatGlucose(avg, unit)}; ${inRangePct}% were between ` +
+        `${formatGlucose(profile.lowThreshold, unit)} and ${formatGlucose(profile.highThreshold, unit)}` +
+        (lows > 0 ? `, with ${lows} below that range` : '') +
+        `. Most recent: ${formatGlucose(sorted[0].value, unit)}.`;
+
+      if (sorted.length >= 6) {
+        const latest3 = average(sorted.slice(0, 3).map((r) => r.value));
+        const previous3 = average(sorted.slice(3, 6).map((r) => r.value));
+        const diff = latest3 - previous3;
+        if (Math.abs(convertToDisplay(Math.abs(diff), unit)) >= (unit === 'mmol/L' ? 0.3 : 5)) {
+          text += ` Your latest 3 readings average about ${formatGlucose(Math.abs(diff), unit)} ${diff > 0 ? 'higher' : 'lower'} than the 3 before them.`;
+        }
       }
-    }
-    setLoading(true);
-    try {
-      const response = await askAI("How am I doing with my trends?");
-      // askAI reports where the text came from; local/error text must not
-      // be dressed up as an AI insight.
-      const src: InsightSource = response.source === "cloud" ? "ai" : "general-tip";
-      insightCache.set(hash, { text: response.text, source: src, at: Date.now() });
-      setInsight(response.text);
-      setSource(src);
-    } catch (err) {
-      const fallback = "General tip: logging at consistent times makes your trends easier to read. This tip is not AI-generated and is not medical advice.";
-      setInsight(fallback);
-      setSource("general-tip");
-    } finally {
-      setLoading(false);
-    }
-  };
+      return text;
+    };
+
+    const bpSummary = (): string | null => {
+      if (bpReadings.length === 0) return null;
+      const sorted = [...bpReadings].sort((a, b) => b.timestamp - a.timestamp);
+      const recent = sorted.filter((r) => now - r.timestamp <= WEEK_MS);
+      const window = recent.length >= 2 ? recent : sorted.slice(0, 10);
+      const scope = recent.length >= 2 ? 'in the last 7 days' : `from your last ${window.length} reading${window.length === 1 ? '' : 's'}`;
+      const avgSys = Math.round(average(window.map((r) => r.systolic)));
+      const avgDia = Math.round(average(window.map((r) => r.diastolic)));
+      const aboveTarget = window.filter(
+        (r) => r.systolic > profile.bpSystolicTarget || r.diastolic > profile.bpDiastolicTarget
+      ).length;
+      return (
+        `You logged ${window.length} blood pressure reading${window.length === 1 ? '' : 's'} ${scope}. ` +
+        `Average ${avgSys}/${avgDia} mmHg; ${aboveTarget} of ${window.length} were above your ` +
+        `${profile.bpSystolicTarget}/${profile.bpDiastolicTarget} mmHg target. ` +
+        `Most recent: ${sorted[0].systolic}/${sorted[0].diastolic} mmHg.`
+      );
+    };
+
+    const primary = isBP ? bpSummary() : glucoseSummary();
+    const secondary = isBP ? glucoseSummary() : bpSummary();
+    return (
+      primary ??
+      secondary ??
+      'Log your first reading and HEEDKEA will summarize your trends here, on this device.'
+    );
+  }, [refreshTick, glucoseReadings, bpReadings, isBP, profile.glucoseUnit, profile.lowThreshold, profile.highThreshold, profile.bpSystolicTarget, profile.bpDiastolicTarget]);
+
+  const velocityColor = velocityAlert?.urgency === 'critical' ? colors.critical : colors.warning;
 
   return (
-    <View style={[styles.container, { backgroundColor: colors.card, borderColor: velocityAlert ? (velocityAlert.urgency === 'critical' ? '#EF4444' : '#F59E0B') : colors.border }]}>
+    <View style={[styles.container, { backgroundColor: colors.card, borderColor: velocityAlert ? velocityColor : colors.border }]}>
       {velocityAlert && (
-        <View style={[styles.velocityBanner, { backgroundColor: velocityAlert.urgency === 'critical' ? 'rgba(239,68,68,0.15)' : 'rgba(245,158,11,0.15)' }]}>
+        <View style={[styles.velocityBanner, { backgroundColor: velocityColor + '20' }]}>
           <View style={styles.velocityHeader}>
             <Ionicons
               name={velocityAlert.urgency === 'critical' ? 'alert-circle' : 'warning'}
               size={18}
-              color={velocityAlert.urgency === 'critical' ? '#DC2626' : '#B45309'}
+              color={velocityColor}
             />
-            <Text style={[styles.velocityTitle, { color: velocityAlert.urgency === 'critical' ? '#DC2626' : '#B45309' }]}>
+            <Text style={[styles.velocityTitle, { color: velocityColor }]}>
               {velocityAlert.title}
             </Text>
           </View>
@@ -127,33 +134,26 @@ export function AIInsightCard() {
 
       <View style={styles.header}>
         <View style={styles.titleRow}>
-          <Ionicons name="sparkles" size={18} color={colors.accent} />
-          <Text style={[styles.title, { color: colors.foreground }]}>HEEDKEA INSIGHT</Text>
+          <Ionicons name="stats-chart" size={18} color={colors.accent} />
+          <Text style={[styles.title, { color: colors.foreground }]}>YOUR TRENDS</Text>
         </View>
         <TouchableOpacity
-          onPress={() => generateInsight(true)}
-          disabled={loading}
-          accessibilityLabel="Refresh AI insight"
+          onPress={() => setRefreshTick((t) => t + 1)}
+          accessibilityLabel="Refresh trend summary"
           accessibilityRole="button"
           hitSlop={{ top: 14, bottom: 14, left: 14, right: 14 }}
         >
-          <Ionicons name="refresh" size={16} color={loading ? colors.mutedForeground : colors.accent} />
+          <Ionicons name="refresh" size={16} color={colors.accent} />
         </TouchableOpacity>
       </View>
 
-      {loading ? (
-        <ActivityIndicator size="small" color={colors.accent} style={styles.loader} />
-      ) : (
-        <Text style={[styles.insightText, { color: colors.mutedForeground }]}>
-          {insight}
-        </Text>
-      )}
+      <Text style={[styles.insightText, { color: colors.mutedForeground }]}>
+        {summary}
+      </Text>
 
       <View style={[styles.footer, { borderTopColor: colors.border }]}>
         <Text style={[styles.sourceText, { color: colors.mutedForeground }]}>
-          {source === "ai"
-            ? "AI-generated summary of your logged readings. Not medical advice — confirm decisions with your clinician."
-            : "General information, not AI-generated and not medical advice."}
+          Calculated on this device from your logged readings — not AI-generated and not medical advice. Confirm decisions with your clinician.
         </Text>
       </View>
     </View>
@@ -182,9 +182,6 @@ const styles = StyleSheet.create({
     fontWeight: '800',
     marginLeft: 6,
     letterSpacing: 1,
-  },
-  loader: {
-    marginVertical: 10,
   },
   insightText: {
     fontSize: 15,

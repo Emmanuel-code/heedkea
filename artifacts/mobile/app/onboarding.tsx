@@ -25,7 +25,7 @@ const SLIDES = [
     title: "Track. Notice. Stay Prepared.",
     description:
       "HEEDKEA helps you track your readings and notice patterns over time, so you can discuss them with your healthcare provider. It does not predict or diagnose health events.",
-    accent: "#0EA5E9",
+    accent: "#0369A1",
   },
   {
     id: "2",
@@ -33,7 +33,7 @@ const SLIDES = [
     title: "Log in Seconds",
     description:
       "Log the readings you take with your own meter or cuff. HEEDKEA shows your history and patterns — it does not monitor you in real time.",
-    accent: "#14B8A6",
+    accent: "#0F766E",
   },
   {
     id: "3",
@@ -49,7 +49,7 @@ const SLIDES = [
     title: "Works Offline",
     description:
       "Core tracking works offline and your readings stay on this device unless you turn on cloud sync or use AI features — the app tells you before anything is sent.",
-    accent: "#10B981",
+    accent: "#047857",
   },
   {
     id: "5",
@@ -57,7 +57,7 @@ const SLIDES = [
     title: "Before You Start",
     description:
       "HEEDKEA is a tracking tool, NOT a doctor. It does not diagnose or predict health events. Always consult a medical professional for treatment. In an emergency in Ghana, call 112.",
-    accent: "#EF4444",
+    accent: "#B91C1C",
   },
 ];
 

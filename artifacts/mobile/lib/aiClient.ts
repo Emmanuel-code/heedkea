@@ -75,13 +75,17 @@ export async function aiPost<T = Record<string, unknown>>(
   if (!res.ok) {
     const payload = data as { message?: unknown; error?: unknown } | null;
     const message =
-      typeof payload?.message === "string" && payload.message
-        ? payload.message
-        : res.status === 401
-          ? "Your session has expired. Sign in again to use AI."
-          : res.status === 429
-            ? "AI request limit reached. Please wait and try again."
-            : "AI unavailable right now. Please try again in a moment.";
+      res.status === 413
+        ? "That photo or document is too large to send. Try a smaller JPG/PNG photo (crop to just the screen or results page) or a smaller PDF, then try again. Nothing was analyzed."
+        : res.status === 400
+          ? "The server could not read that file. Please use a JPG or PNG photo (PDF only for lab results); HEIC photos need converting to JPG/PNG first. Nothing was analyzed."
+          : typeof payload?.message === "string" && payload.message
+            ? payload.message
+            : res.status === 401
+              ? "Your session has expired. Sign in again to use AI."
+              : res.status === 429
+                ? "AI request limit reached. Please wait and try again."
+                : "AI unavailable right now. Please try again in a moment.";
     throw new AiUnavailableError(message, typeof payload?.error === "string" ? payload.error : "ai_error");
   }
   if (!data || typeof data !== "object") {

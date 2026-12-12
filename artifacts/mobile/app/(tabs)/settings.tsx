@@ -20,9 +20,9 @@ import {
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { GradientCard } from "@/components/GradientCard";
-import { useApp, CaregiverContactMethod } from "@/context/AppContext";
+import { useApp } from "@/context/AppContext";
 import { useColors } from "@/hooks/useColors";
-import { getPIN } from "@/lib/secureStorage";
+import { getStoredPin } from "@/lib/pinStorage";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import * as Notifications from "expo-notifications";
 import * as FileSystem from "expo-file-system";
@@ -74,18 +74,26 @@ function SettingRow({ label, value, onPress, rightElement, icon, iconColor, dang
 export default function SettingsScreen() {
   const colors = useColors();
   const insets = useSafeAreaInsets();
+  const app = useApp();
   const {
     profile, updateProfile, logout, phoneNumber, condition, resetSetup, getConditionConfig,
     resetTour, userRole, setUserRole, agents,
     authMode, cloudUserId, lastSyncedAt, syncEnabled, isSyncing,
     setPin, setSyncEnabled, syncToCloud, lock,
-    isPro, setGlucoseUnit, glucoseReadings, bpReadings, symptomEntries, setEnvMode, envMode, setIsPro, clearAllData, deleteAccount,
+    isPro, restorePro, setGlucoseUnit, glucoseReadings, bpReadings, symptomEntries, clearAllData, deleteAccount,
     apiKey, setApiKey,
-  } = useApp();
+  } = app;
+  // Backup export/import is provided by AppContext (exportBackup /
+  // importBackup). Accessed defensively so this screen stays honest
+  // ("unavailable in this build") if a build lacks them, instead of
+  // pretending a backup happened.
+  const backupApi = app as unknown as {
+    exportBackup?: () => Promise<{ ok: boolean; message: string } | void>;
+    importBackup?: () => Promise<{ ok: boolean; message: string } | void>;
+  };
   const condConfig = getConditionConfig();
   const [editingName, setEditingName] = useState(false);
   const [tempName, setTempName] = useState(profile.name);
-  const [showContactPicker, setShowContactPicker] = useState(false);
   const [showPinSetup, setShowPinSetup] = useState(false);
   const [hasStoredPin, setHasStoredPin] = useState(profile.pinEnabled);
   const [showApiKey, setShowApiKey] = useState(false);
@@ -108,9 +116,10 @@ export default function SettingsScreen() {
   const [editingMetrics, setEditingMetrics] = useState(false);
   const [tempAge, setTempAge] = useState(String(profile.age));
   const [tempWeight, setTempWeight] = useState(String(profile.weight));
-  const [showSensitivityPicker, setShowSensitivityPicker] = useState(false);
   const [biometricsEnabled, setBiometricsEnabled] = useState(false);
   const [exporting, setExporting] = useState(false);
+  const [backupBusy, setBackupBusy] = useState(false);
+  const [restoring, setRestoring] = useState(false);
 
   useEffect(() => {
     AsyncStorage.getItem(BIOMETRICS_KEY)
@@ -156,8 +165,64 @@ export default function SettingsScreen() {
     }
   };
 
+  const runBackupAction = async (kind: "export" | "import") => {
+    if (backupBusy) return;
+    const fn = kind === "export" ? backupApi.exportBackup : backupApi.importBackup;
+    if (!fn) {
+      Alert.alert(
+        "Backup unavailable in this build",
+        "Backup export/import is not available in this build yet, so nothing was exported or imported. Your free CSV export below still works, and a cloud account syncs your records to a new phone."
+      );
+      return;
+    }
+    if (kind === "import") {
+      const confirmed = await new Promise<boolean>((resolve) => {
+        Alert.alert(
+          "Import backup?",
+          "Importing a backup can replace or merge with the data on this phone. Only import a HEEDKEA backup file you trust.",
+          [
+            { text: "Cancel", style: "cancel", onPress: () => resolve(false) },
+            { text: "Import", onPress: () => resolve(true) },
+          ]
+        );
+      });
+      if (!confirmed) return;
+    }
+    setBackupBusy(true);
+    try {
+      const res = await fn();
+      if (res && typeof res === "object" && "ok" in res) {
+        Alert.alert(res.ok ? (kind === "export" ? "Backup exported" : "Backup imported") : "Backup failed", res.message);
+      }
+      // A void result means the context flow showed its own share /
+      // picker UI; do not claim success here.
+    } catch {
+      Alert.alert("Backup failed", `HEEDKEA could not ${kind} the backup. Nothing was changed. Please try again.`);
+    } finally {
+      setBackupBusy(false);
+    }
+  };
+
+  const handleRestorePurchases = async () => {
+    if (restoring) return;
+    setRestoring(true);
+    try {
+      const ok = await restorePro();
+      Alert.alert(
+        ok ? "Restored" : "Nothing to restore",
+        ok
+          ? "Your HEEDKEA PRO subscription is active on this phone."
+          : "No active HEEDKEA PRO subscription was found for this store account. On a new phone, sign in with the same Google Play (or Apple ID) account you subscribed with, then tap Restore Purchases again."
+      );
+    } catch {
+      Alert.alert("Restore failed", "Purchases could not be restored. Check your connection, make sure you are signed in with the same Google Play account you subscribed with, and try again.");
+    } finally {
+      setRestoring(false);
+    }
+  };
+
   useEffect(() => {
-    getPIN().then((p) => setHasStoredPin(!!p));
+    getStoredPin().then((p) => setHasStoredPin(!!p));
   }, [profile.pinEnabled]);
 
   useEffect(() => {
@@ -210,13 +275,6 @@ export default function SettingsScreen() {
     if (diffM < 60) return `${diffM}m ago`;
     if (d.toDateString() === now.toDateString()) return `Today ${d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`;
     return d.toLocaleDateString();
-  };
-
-  const contactMethodLabel: Record<CaregiverContactMethod, string> = {
-    sms: "Text message",
-    call: "Phone call",
-    both: "Text & call",
-    in_app: "In-app only",
   };
 
   const topPad = Platform.OS === "web" ? 67 : 0;
@@ -353,16 +411,6 @@ export default function SettingsScreen() {
             Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
           },
         },
-        {
-          label: "Alert Sensitivity",
-          value: profile.alertSensitivity.charAt(0).toUpperCase() + profile.alertSensitivity.slice(1),
-          icon: "notifications",
-          iconColor: colors.primary,
-          onPress: () => {
-            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-            setShowSensitivityPicker(true);
-          },
-        },
       ],
     },
     {
@@ -408,16 +456,6 @@ export default function SettingsScreen() {
             setEditingCaregiver(true);
           },
         },
-        {
-          label: "Contact Method",
-          value: contactMethodLabel[profile.caregiverContactMethod] ?? "Text message",
-          icon: "send",
-          iconColor: colors.primary,
-          onPress: () => {
-            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-            setShowContactPicker(true);
-          },
-        },
       ],
     },
     {
@@ -451,10 +489,10 @@ export default function SettingsScreen() {
           },
         },
         {
-          label: "Support Chat",
-          value: "In-app chat",
+          label: "AI Companion Chat · PRO",
+          value: isPro ? "Included with your PRO plan" : "Included with HEEDKEA PRO",
           icon: "chatbubbles",
-          iconColor: "#10B981",
+          iconColor: "#047857",
           onPress: () => {
             Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
             router.push("/live-chat");
@@ -479,7 +517,7 @@ export default function SettingsScreen() {
         {
           label: "PIN Lock",
           icon: "lock-closed",
-          iconColor: "#F59E0B",
+          iconColor: "#B45309",
           rightElement: (
             <Switch
               value={profile.pinEnabled}
@@ -520,7 +558,7 @@ export default function SettingsScreen() {
         ...(profile.pinEnabled ? [{
           label: "Change PIN",
           icon: "keypad",
-          iconColor: "#F59E0B",
+          iconColor: "#B45309",
           onPress: () => {
             Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
             setNewPin(""); setConfirmPin(""); setPinStep("enter");
@@ -561,7 +599,7 @@ export default function SettingsScreen() {
         {
           label: "Lock Now",
           icon: "shield-checkmark",
-          iconColor: "#10B981",
+          iconColor: "#047857",
           onPress: () => {
             Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
             lock();
@@ -682,10 +720,17 @@ export default function SettingsScreen() {
       items: [
         {
           label: "Current Plan",
-          value: profile.subscriptionType === "free" ? "Free Member" : `PRO ${profile.subscriptionType.toUpperCase()}`,
+          value: isPro ? `PRO${profile.subscriptionType !== "free" ? " " + profile.subscriptionType.toUpperCase() : ""}` : "Free Member",
           icon: "star",
-          iconColor: isPro ? "#F59E0B" : colors.mutedForeground,
+          iconColor: isPro ? "#B45309" : colors.mutedForeground,
           onPress: !isPro ? () => router.push("/paywall" as any) : undefined,
+        },
+        {
+          label: restoring ? "Restoring…" : "Restore Purchases",
+          value: "New phone? Same Google Play account",
+          icon: "refresh-circle",
+          iconColor: colors.primary,
+          onPress: handleRestorePurchases,
         },
         ...(isPro && profile.subscriptionExpiry ? [
           {
@@ -747,6 +792,20 @@ export default function SettingsScreen() {
           icon: "download",
           iconColor: colors.primary,
           onPress: exportCSV,
+        },
+        {
+          label: backupBusy ? "Working…" : "Export Backup File (free)",
+          value: "For moving to a new phone",
+          icon: "archive",
+          iconColor: colors.primary,
+          onPress: () => runBackupAction("export"),
+        },
+        {
+          label: backupBusy ? "Working…" : "Import Backup File",
+          value: "Restore a HEEDKEA backup",
+          icon: "folder-open",
+          iconColor: colors.primary,
+          onPress: () => runBackupAction("import"),
         },
         {
           label: "Delete All Health Data",
@@ -840,6 +899,17 @@ export default function SettingsScreen() {
             </View>
           </View>
         </GradientCard>
+
+        {authMode !== "account" && (
+          <View style={{ padding: 14, borderRadius: 14, backgroundColor: colors.warning + "22", borderWidth: 1, borderColor: colors.warning, marginBottom: 16 }}>
+            <Text style={{ fontSize: 14, fontFamily: "Inter_700Bold", color: colors.foreground }}>
+              No account = data only on this phone
+            </Text>
+            <Text style={{ fontSize: 13, fontFamily: "Inter_400Regular", color: colors.foreground, lineHeight: 19, marginTop: 4 }}>
+              Export a backup or create an account before changing phones, or your readings, medications, and caregivers will not move with you. Automatic caregiver SMS/email alerts also need a cloud account — in local mode HEEDKEA opens a message for you to send yourself.
+            </Text>
+          </View>
+        )}
 
         {editingName && (
           <GradientCard padding={16}>
@@ -1148,89 +1218,6 @@ export default function SettingsScreen() {
         </View>
       </Modal>
 
-      {/* Contact method picker */}
-      <Modal visible={showContactPicker} transparent animationType="slide" presentationStyle="overFullScreen" onRequestClose={() => setShowContactPicker(false)}>
-        <View style={styles.modalOverlay}>
-          <View style={[styles.modalCard, { backgroundColor: colors.card, paddingBottom: insets.bottom + 20 }]}>
-            <Text style={[styles.modalTitle, { color: colors.foreground }]}>Contact Method</Text>
-            <Text style={[styles.modalHint, { color: colors.mutedForeground }]}>
-              Your preferred way to reach your caregiver. Alert delivery depends on your network and the messaging services configured; HEEDKEA cannot guarantee delivery.
-            </Text>
-            {(["sms", "call", "both", "in_app"] as CaregiverContactMethod[]).map((m) => (
-              <TouchableOpacity
-                key={m}
-                style={[
-                  styles.contactOption,
-                  {
-                    backgroundColor: profile.caregiverContactMethod === m ? colors.primary + "15" : colors.muted,
-                    borderColor: profile.caregiverContactMethod === m ? colors.primary : colors.border,
-                  },
-                ]}
-                onPress={() => {
-                  updateProfile({ caregiverContactMethod: m });
-                  setShowContactPicker(false);
-                  Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-                }}
-              >
-                <Text style={[styles.modalBtnText, { color: colors.foreground }]}>{contactMethodLabel[m]}</Text>
-                {profile.caregiverContactMethod === m && (
-                  <Ionicons name="checkmark-circle" size={20} color={colors.primary} />
-                )}
-              </TouchableOpacity>
-            ))}
-            <TouchableOpacity
-              style={[styles.modalBtn, { backgroundColor: colors.muted, marginTop: 8 }]}
-              onPress={() => setShowContactPicker(false)}
-            >
-              <Text style={[styles.modalBtnText, { color: colors.foreground }]}>Close</Text>
-            </TouchableOpacity>
-          </View>
-        </View>
-      </Modal>
-
-      {/* Alert Sensitivity picker */}
-      <Modal visible={showSensitivityPicker} transparent animationType="slide" presentationStyle="overFullScreen" onRequestClose={() => setShowSensitivityPicker(false)}>
-        <View style={styles.modalOverlay}>
-          <View style={[styles.modalCard, { backgroundColor: colors.card, paddingBottom: insets.bottom + 20 }]}>
-            <Text style={[styles.modalTitle, { color: colors.foreground }]}>Alert Sensitivity</Text>
-            <Text style={[styles.modalHint, { color: colors.mutedForeground }]}>
-              How far above your high threshold a reading must be before it is flagged medium/critical. Low readings are always flagged at your low threshold.
-            </Text>
-            {([
-              { key: "high", label: "High — flag sooner above target" },
-              { key: "medium", label: "Medium — balanced" },
-              { key: "low", label: "Low — only larger rises" },
-            ] as const).map((opt) => (
-              <TouchableOpacity
-                key={opt.key}
-                style={[
-                  styles.contactOption,
-                  {
-                    backgroundColor: profile.alertSensitivity === opt.key ? colors.primary + "15" : colors.muted,
-                    borderColor: profile.alertSensitivity === opt.key ? colors.primary : colors.border,
-                  },
-                ]}
-                onPress={() => {
-                  updateProfile({ alertSensitivity: opt.key });
-                  setShowSensitivityPicker(false);
-                  Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-                }}
-              >
-                <Text style={[styles.modalBtnText, { color: colors.foreground }]}>{opt.label}</Text>
-                {profile.alertSensitivity === opt.key && (
-                  <Ionicons name="checkmark-circle" size={20} color={colors.primary} />
-                )}
-              </TouchableOpacity>
-            ))}
-            <TouchableOpacity
-              style={[styles.modalBtn, { backgroundColor: colors.muted, marginTop: 8 }]}
-              onPress={() => setShowSensitivityPicker(false)}
-            >
-              <Text style={[styles.modalBtnText, { color: colors.foreground }]}>Close</Text>
-            </TouchableOpacity>
-          </View>
-        </View>
-      </Modal>
     </View>
   );
 }

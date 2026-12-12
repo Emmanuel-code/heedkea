@@ -17,7 +17,7 @@ import { GradientCard } from "@/components/GradientCard";
 import { useApp } from "@/context/AppContext";
 import { useColors } from "@/hooks/useColors";
 import * as Haptics from "expo-haptics";
-import AsyncStorage from "@react-native-async-storage/async-storage";
+import { getHydrationHistory, HydrationDay } from "@/lib/hydration";
 import * as FileSystem from "expo-file-system";
 import * as Sharing from "expo-sharing";
 import { convertToDisplay } from "@/lib/units";
@@ -27,8 +27,13 @@ const { width } = Dimensions.get("window");
 const CHART_WIDTH = width - 64;
 const CHART_HEIGHT = 140;
 
-// Period means a real calendar window: today (local) or the last 7 local days.
-type Period = "today" | "week";
+// Period means a real calendar window. "all" removes the old 7-day
+// amputation: the FlatList is virtualized, so full history is fine.
+type Period = "today" | "week" | "month" | "all";
+const PERIOD_DAYS: Record<Period, number | null> = { today: 1, week: 7, month: 30, all: null };
+const PERIOD_LABEL: Record<Period, string> = {
+  today: "Today", week: "Last 7 Days", month: "Last 30 Days", all: "All Time",
+};
 
 function startOfLocalDay(ts: number): number {
   const d = new Date(ts);
@@ -123,12 +128,12 @@ export default function HistoryScreen() {
   const insets = useSafeAreaInsets();
   const {
     glucoseReadings, bpReadings, symptomEntries, condition, getConditionConfig, profile,
-    deleteGlucoseReading, deleteBPReading, deleteSymptomEntry, getMedicationAdherence,
+    deleteGlucoseReading, deleteBPReading, deleteSymptomEntry, getMedicationAdherence, pendingSyncCount,
   } = useApp();
   const condConfig = getConditionConfig();
   const [period, setPeriod] = useState<Period>("week");
   const [activeTab, setActiveTab] = useState<"readings" | "hydration">("readings");
-  const [hydrationHistory, setHydrationHistory] = useState<number[]>([]);
+  const [hydrationDays, setHydrationDays] = useState<HydrationDay[]>([]);
   const [exporting, setExporting] = useState(false);
 
   const isBP = condition === "hypertension" || condition === "hypotension";
@@ -136,18 +141,15 @@ export default function HistoryScreen() {
   const unit = profile.glucoseUnit;
 
   useEffect(() => {
-    const keys = Array.from({ length: 7 }, (_, i) => {
-      const d = new Date(startOfLocalDay(Date.now()) - (6 - i) * 86400000);
-      return `hydration_${d.toISOString().split("T")[0]}`;
-    });
-    AsyncStorage.multiGet(keys)
-      .then((pairs) => setHydrationHistory(pairs.map(([, v]) => (v ? parseInt(v, 10) || 0 : 0))))
-      .catch(() => setHydrationHistory([]));
-  }, []);
+    getHydrationHistory(PERIOD_DAYS[period])
+      .then(setHydrationDays)
+      .catch(() => setHydrationDays([]));
+  }, [period]);
 
   const windowStart = useMemo(() => {
-    const today = startOfLocalDay(Date.now());
-    return period === "today" ? today : today - 6 * 86400000;
+    const days = PERIOD_DAYS[period];
+    if (days === null) return 0;
+    return startOfLocalDay(Date.now()) - (days - 1) * 86400000;
   }, [period]);
 
   const inWindow = useCallback(
@@ -158,13 +160,13 @@ export default function HistoryScreen() {
   // Rows for the list, newest first, filtered to the selected period.
   const rows = useMemo<Row[]>(() => {
     if (activeTab === "hydration") {
-      const today = startOfLocalDay(Date.now());
-      return hydrationHistory
-        .map((glasses, i) => ({
+      return hydrationDays
+        .filter((d) => period === "all" ? d.glasses > 0 : true)
+        .map((d) => ({
           kind: "hydration" as const,
-          id: `hydration-${i}`,
-          timestamp: today - (6 - i) * 86400000,
-          glasses,
+          id: `hydration-${d.dateKey}`,
+          timestamp: d.timestamp,
+          glasses: d.glasses,
         }))
         .filter((r) => inWindow(r.timestamp))
         .reverse();
@@ -178,7 +180,7 @@ export default function HistoryScreen() {
       for (const r of glucoseReadings) if (inWindow(r.timestamp)) list.push({ kind: "glucose", ...r });
     }
     return list.sort((a, b) => b.timestamp - a.timestamp);
-  }, [activeTab, hydrationHistory, condition, isBP, symptomEntries, bpReadings, glucoseReadings, inWindow]);
+  }, [activeTab, hydrationDays, condition, isBP, symptomEntries, bpReadings, glucoseReadings, inWindow]);
 
   // Chart thresholds per metric, in display units.
   const thresholds = useMemo(() => {
@@ -194,7 +196,7 @@ export default function HistoryScreen() {
 
   const chartData = useMemo(() => {
     if (activeTab === "hydration") {
-      return period === "today" ? hydrationHistory.slice(-1) : hydrationHistory;
+      return hydrationDays.slice(-31).map((d) => d.glasses);
     }
     const valueOf = (r: Row): number =>
       r.kind === "glucose" ? convertToDisplay(r.value, unit)
@@ -215,8 +217,9 @@ export default function HistoryScreen() {
     }
     return [...byDay.entries()]
       .sort((a, b) => a[0] - b[0])
+      .slice(-31) // chart: most recent 31 days; list: everything
       .map(([, vals]) => Math.round((vals.reduce((s, v) => s + v, 0) / vals.length) * 10) / 10);
-  }, [activeTab, period, hydrationHistory, rows, unit]);
+  }, [activeTab, period, hydrationDays, rows, unit]);
 
   const stats = useMemo(() => {
     const vals = rows.map((r) =>
@@ -244,7 +247,7 @@ export default function HistoryScreen() {
 
   // Honest, data-derived summary. No canned/AI text.
   const summary = useMemo(() => {
-    const periodLabel = period === "today" ? "today" : "in the last 7 days";
+    const periodLabel = period === "today" ? "today" : period === "all" ? "in your full history" : `in the last ${PERIOD_DAYS[period]} days`;
     if (stats.count === 0) return `No readings logged ${periodLabel}. Log a reading and your summary will appear here.`;
     if (activeTab === "hydration") {
       return `You logged hydration on ${stats.count} day${stats.count === 1 ? "" : "s"} ${periodLabel}, averaging ${stats.avg} glasses. You met the 8-glass goal on ${stats.inRange}% of those days.`;
@@ -373,7 +376,7 @@ export default function HistoryScreen() {
   }, [colors, profile.lowThreshold, profile.highThreshold, unit, deleteGlucoseReading, deleteBPReading, deleteSymptomEntry, confirmDelete]);
 
   const topPad = Platform.OS === "web" ? 67 : 0;
-  const periodLabel = period === "today" ? "Today" : "Last 7 Days";
+  const periodLabel = PERIOD_LABEL[period];
 
   const header = (
     <View style={{ gap: 16 }}>
@@ -411,7 +414,7 @@ export default function HistoryScreen() {
           </View>
         </View>
         <View style={[styles.periodToggle, { backgroundColor: colors.muted }]}>
-          {([["today", "Today"], ["week", "7 Days"]] as [Period, string][]).map(([p, label]) => (
+          {([["today", "Today"], ["week", "7 Days"], ["month", "30 Days"], ["all", "All"]] as [Period, string][]).map(([p, label]) => (
             <TouchableOpacity
               key={p}
               style={[styles.periodBtn, period === p && { backgroundColor: colors.card }]}
@@ -425,6 +428,12 @@ export default function HistoryScreen() {
           ))}
         </View>
       </View>
+
+      {pendingSyncCount > 0 && (
+        <Text style={{ fontSize: 13, fontFamily: "Inter_500Medium", color: colors.warning }}>
+          {pendingSyncCount} change{pendingSyncCount === 1 ? "" : "s"} waiting to sync to your account. They are saved on this phone and will upload when you are online and signed in.
+        </Text>
+      )}
 
       <View style={{ flexDirection: "row", gap: 10 }}>
         {([["readings", "Health Readings"], ["hydration", "Hydration"]] as const).map(([tab, label]) => (
@@ -447,7 +456,7 @@ export default function HistoryScreen() {
 
       <GradientCard padding={20}>
         <Text style={[styles.chartTitle, { color: colors.foreground }]}>
-          {activeTab === "hydration" ? `Hydration — ${periodLabel}` : `${periodLabel}${period === "week" ? " (daily averages)" : ""}`}
+          {activeTab === "hydration" ? `Hydration — ${periodLabel}` : `${periodLabel}${period !== "today" ? " (daily averages)" : ""}`}
         </Text>
         <View style={styles.chartContainer}>
           {Platform.OS === "web" ? (
@@ -519,7 +528,7 @@ export default function HistoryScreen() {
         ListEmptyComponent={
           <View style={[styles.emptyState, { backgroundColor: colors.card, borderRadius: 16, marginTop: 8 }]}>
             <Ionicons name="pulse" size={40} color={colors.mutedForeground} />
-            <Text style={[styles.emptyText, { color: colors.mutedForeground }]}>No readings {period === "today" ? "today" : "in the last 7 days"}</Text>
+            <Text style={[styles.emptyText, { color: colors.mutedForeground }]}>No readings {period === "today" ? "today" : period === "all" ? "yet" : `in the last ${PERIOD_DAYS[period]} days`}</Text>
             <Text style={[styles.emptySubtext, { color: colors.mutedForeground }]}>Log a reading, or switch the period above.</Text>
           </View>
         }

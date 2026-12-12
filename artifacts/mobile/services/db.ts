@@ -37,7 +37,7 @@ const TOMBSTONE_KEY = "heedkea_tombstones";
 type WithUpdatedAt<T> = T & { updatedAt?: number };
 
 interface Tombstone {
-  type: "glucose" | "bp" | "symptom" | "alert" | "medication";
+  type: "glucose" | "bp" | "symptom" | "alert" | "medication" | "health_event";
   id: string;
   deletedAt: number;
 }
@@ -48,6 +48,7 @@ const TOMBSTONE_TABLES: Record<Tombstone["type"], string> = {
   symptom: "symptom_entries",
   alert: "alerts",
   medication: "medications",
+  health_event: "health_events",
 };
 
 async function getUserId(): Promise<string | null> {
@@ -302,7 +303,7 @@ export async function fetchProfile(): Promise<{
       glucoseBaseline: data.glucose_baseline,
       lowThreshold: data.low_threshold,
       highThreshold: data.high_threshold,
-      glucoseUnit: data.glucose_unit ?? "mg/dL",
+      glucoseUnit: data.glucose_unit ?? undefined,
       bpSystolicTarget: data.bp_systolic_target,
       bpDiastolicTarget: data.bp_diastolic_target,
       alertSensitivity: data.alert_sensitivity,

@@ -49,7 +49,7 @@ const SUGGESTIONS = [
 export default function LiveChatScreen() {
   const colors = useColors();
   const insets = useSafeAreaInsets();
-  const { profile, askAI, apiMode } = useApp();
+  const { profile, askAI, apiMode, isPro } = useApp();
   const [messages, setMessages] = useState<ChatMsg[]>([
     {
       id: "greet",
@@ -66,7 +66,7 @@ export default function LiveChatScreen() {
 
   const send = async (override?: string) => {
     const trimmed = (override ?? input).trim();
-    if (!trimmed || sending) return;
+    if (!trimmed || sending || !isPro) return; // AI companion chat is PRO (see lib/purchases PRO_FEATURES)
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     setMessages((p) => [...p, { id: "u_" + Date.now(), text: trimmed, fromAI: false, timestamp: Date.now() }]);
     setInput("");
@@ -116,6 +116,42 @@ export default function LiveChatScreen() {
       ]
     );
   };
+
+  if (!isPro) {
+    return (
+      <View style={[styles.container, { backgroundColor: colors.background, paddingTop: insets.top + 8, paddingHorizontal: 24 }]}>
+        <Stack.Screen options={{ headerShown: false }} />
+        <TouchableOpacity
+          onPress={() => router.back()}
+          style={[styles.headerBtn, { backgroundColor: colors.muted }]}
+          accessibilityRole="button"
+          accessibilityLabel="Go back"
+        >
+          <Ionicons name="chevron-back" size={20} color={colors.foreground} />
+        </TouchableOpacity>
+        <View style={{ flex: 1, justifyContent: "center", alignItems: "center", gap: 14 }}>
+          <Ionicons name="chatbubbles-outline" size={56} color={colors.mutedForeground} />
+          <Text style={{ fontSize: 20, fontFamily: "Inter_700Bold", color: colors.foreground, textAlign: "center" }}>
+            AI Companion is a HEEDKEA PRO feature
+          </Text>
+          <Text style={{ fontSize: 15, fontFamily: "Inter_400Regular", color: colors.mutedForeground, textAlign: "center", lineHeight: 22 }}>
+            Chatting with the automated AI companion (not a clinician) is included with PRO. Core tracking, your free on-device Home summary, 1 caregiver with alerts, CSV export, and SOS stay free.
+          </Text>
+          <TouchableOpacity
+            onPress={() => router.push("/paywall" as any)}
+            accessibilityRole="button"
+            accessibilityLabel="View HEEDKEA PRO plans"
+            style={{ minHeight: 52, paddingHorizontal: 28, borderRadius: 14, backgroundColor: "#0369A1", alignItems: "center", justifyContent: "center" }}
+          >
+            <Text style={{ color: "#fff", fontSize: 16, fontFamily: "Inter_700Bold" }}>View PRO Plans</Text>
+          </TouchableOpacity>
+          <Text style={{ fontSize: 13, fontFamily: "Inter_400Regular", color: colors.mutedForeground, textAlign: "center" }}>
+            Already subscribed? On a new phone, sign in with the same Google Play account and tap Restore Purchases on the plans screen.
+          </Text>
+        </View>
+      </View>
+    );
+  }
 
   return (
     <KeyboardAvoidingView

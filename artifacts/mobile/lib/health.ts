@@ -109,11 +109,9 @@ export class HealthBridge {
   /**
    * Fetch recent samples that have NOT been imported before.
    *
-   * Imported sample ids are persisted, so re-running sync on every launch
-   * never re-adds the same 7 days of samples — in particular an old critical
-   * value cannot re-fire caregiver alerts. (The caller stamps imported
-   * readings with the current time, so timestamp comparison alone cannot
-   * dedupe; the persisted id set is the guard.)
+   * Imported sample ids are persisted (by the caller, after import), so
+   * re-running sync never re-adds the same samples. Samples carry their
+   * real timestamps; imported readings never fire caregiver alerts.
    */
   static async fetchRecentData(days: number = 7): Promise<HealthData[]> {
     const hk = loadHealthKit();
@@ -183,11 +181,19 @@ export class HealthBridge {
     });
 
     const imported = await loadImportedIds();
-    const fresh = [...glucose, ...bp].filter((s) => !imported.has(s.sourceId));
-    if (fresh.length > 0) {
-      fresh.forEach((s) => imported.add(s.sourceId));
-      await rememberImportedIds(imported);
-    }
-    return fresh.sort((a, b) => b.timestamp - a.timestamp);
+    // NOTE: ids are NOT marked here. The caller marks only samples it
+    // actually imported (markImported) — marking on fetch lost every
+    // sample the caller's stale-state loop dropped, permanently.
+    return [...glucose, ...bp]
+      .filter((s) => !imported.has(s.sourceId))
+      .sort((a, b) => b.timestamp - a.timestamp);
+  }
+
+  /** Persist ids of samples the caller actually imported (or already had). */
+  static async markImported(sourceIds: string[]): Promise<void> {
+    if (!sourceIds.length) return;
+    const imported = await loadImportedIds();
+    sourceIds.forEach((id) => imported.add(id));
+    await rememberImportedIds(imported);
   }
 }

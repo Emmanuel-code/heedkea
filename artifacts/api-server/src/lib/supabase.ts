@@ -7,8 +7,9 @@ import { logger } from "./logger.js";
  * Prefer SUPABASE_URL / SUPABASE_ANON_KEY on the server; the EXPO_PUBLIC_*
  * names are accepted as a fallback so an existing deployment keeps working.
  * These are the public anon credentials — Row-Level Security is the guard,
- * and per-request clients carry the caller's JWT. Never put a service-role
- * key here.
+ * and per-request clients carry the caller's JWT. The service-role key
+ * (SUPABASE_SERVICE_ROLE_KEY, server env only, never shipped to clients) is
+ * used solely for complete account deletion; see createServiceSupabaseClient.
  *
  * Missing config must NOT crash-loop the process: the server still boots,
  * /api/healthz reports "degraded", and authenticated routes return an
@@ -87,4 +88,16 @@ export async function probeSupabase(
   } catch {
     return "unreachable";
   }
+}
+
+/**
+ * Service-role client for account deletion ONLY (bypasses RLS so shops /
+ * inventory / auth user can be removed completely). Null when
+ * SUPABASE_SERVICE_ROLE_KEY is unset — deletion then reports honestly what
+ * remains instead of claiming completeness.
+ */
+export function createServiceSupabaseClient(): SupabaseClient | null {
+  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  if (!supabaseConfigured || !serviceKey) return null;
+  return createClient(supabaseUrl, serviceKey, { auth: { persistSession: false } });
 }

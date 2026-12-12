@@ -1,6 +1,7 @@
 import { normalizeGlucoseToMgDl } from "@/lib/units";
 import { aiPost, AiUnavailableError } from "@/lib/aiClient";
 import { isPlausibleBP, isPlausibleGlucoseMgDl } from "@/lib/clinical";
+import { prepareScanImage, ImagePrepError } from "@/lib/imagePrep";
 /**
  * Feature 1 — CGM Camera Scanner
  * Uses Gemini 2.0 Flash Vision to read numeric values off legacy glucometer
@@ -30,9 +31,12 @@ export async function scanGlucometerDisplay(
   mimeType: string = "image/jpeg"
 ): Promise<GlucometerScanResult> {
   try {
+    // Reject HEIC/oversize locally with retry guidance instead of a
+    // server 400/413; sniffed mime wins over the declared one.
+    const prepared = prepareScanImage({ base64: base64Image, mimeType, kind: "device" });
     const parsed = await aiPost<Record<string, unknown>>(
       "/api/ai/vision",
-      { kind: "glucometer", base64Data: base64Image, mimeType },
+      { kind: "glucometer", base64Data: prepared.base64, mimeType: prepared.mimeType },
       45_000,
     ) as { deviceType?: string; primaryValue?: number | null; secondaryValue?: number | null; unit?: string | null; confidence?: string; rawText?: string };
 
@@ -84,7 +88,7 @@ export async function scanGlucometerDisplay(
       success: false,
       deviceType: "unknown",
       confidence: "low",
-      errorMessage: err instanceof AiUnavailableError ? err.message : "Scan failed. Check your internet connection or try a clearer photo.",
+      errorMessage: err instanceof AiUnavailableError || err instanceof ImagePrepError ? err.message : "Scan failed. Check your internet connection or try a clearer photo.",
     };
   }
 }

@@ -55,7 +55,7 @@ const styles = StyleSheet.create({
     marginTop: 20, backgroundColor: "rgba(239,68,68,0.1)",
     borderRadius: 12, padding: 12, borderWidth: 1, borderColor: "rgba(239,68,68,0.3)",
   },
-  errorText: { color: "#EF4444", fontSize: 12, fontFamily: "monospace" },
+  errorText: { color: "#B91C1C", fontSize: 12, fontFamily: "monospace" },
   btn: {
     marginTop: 32, backgroundColor: "#6366F1",
     paddingHorizontal: 32, paddingVertical: 14, minHeight: 48, justifyContent: "center", borderRadius: 16,

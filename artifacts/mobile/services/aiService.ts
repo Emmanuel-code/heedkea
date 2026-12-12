@@ -350,12 +350,13 @@ export interface FoodAnalysis {
 export async function analyzeFoodImage(
   base64Image: string,
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
-  _legacyApiKeyIgnored?: string
+  _legacyApiKeyIgnored?: string,
+  mimeType?: string
 ): Promise<FoodAnalysis> {
   try {
     const data = await aiPost<Record<string, unknown>>(
       "/api/ai/vision",
-      { kind: "food", base64Data: base64Image, mimeType: "image/jpeg" },
+      { kind: "food", base64Data: base64Image, mimeType: mimeType || "image/jpeg" },
       40_000,
     );
     const food = typeof data.food === "string" && data.food ? data.food : null;

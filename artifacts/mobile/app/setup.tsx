@@ -63,19 +63,6 @@ const PERSONAL_QUESTIONS: SetupQuestion[] = [
     key: "caregiverPhone",
     placeholder: "+233 24 000 0000 (optional)",
   },
-  {
-    id: "caregiver_method",
-    question: "How should we contact them?",
-    subtitle: "Your preferred way to reach them in an emergency",
-    type: "single_choice",
-    key: "caregiverContactMethod",
-    options: [
-      { value: "sms", label: "Text message (SMS)", subtitle: "Alert by SMS/email where configured", icon: "chatbox" },
-      { value: "call", label: "Phone call", subtitle: "HEEDKEA prompts you to call — it does not auto-dial", icon: "call" },
-      { value: "both", label: "Both — text & call", subtitle: "Text alert plus a prompt to call", icon: "alert-circle" },
-      { value: "in_app", label: "In-app only", subtitle: "Don't notify externally", icon: "phone-portrait" },
-    ],
-  },
 ];
 
 const GLUCOSE_UNIT_QUESTION: SetupQuestion = {
@@ -240,7 +227,6 @@ export default function SetupScreen() {
     if (finalAnswers.caregiverName) u.caregiverName = finalAnswers.caregiverName as string;
     if (finalAnswers.doctorPhone) u.doctorPhone = finalAnswers.doctorPhone as string;
     if (finalAnswers.doctorName) u.doctorName = finalAnswers.doctorName as string;
-    if (finalAnswers.caregiverContactMethod) u.caregiverContactMethod = finalAnswers.caregiverContactMethod as string;
     if (finalAnswers.glucoseUnit) u.glucoseUnit = finalAnswers.glucoseUnit as string;
     if (finalAnswers.diagnosisYear) u.diagnosisYear = parseInt(finalAnswers.diagnosisYear as string);
     if (finalAnswers.bpTarget === "130_80") { u.bpSystolicTarget = 130; u.bpDiastolicTarget = 80; }
