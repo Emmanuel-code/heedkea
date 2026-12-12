@@ -8,6 +8,7 @@ import React, {
   useState,
 } from "react";
 import { Alert as RNAlert, AppState as RNAppState } from "react-native";
+import * as Linking from "expo-linking";
 import { ConditionType, getConditionConfig } from "@/constants/conditions";
 import { askAI as askAIService, parseVoiceLog, AIResponse, ApiMode } from "@/services/aiService";
 import { GlucoseUnit, convertToStore, convertToDisplay, formatGlucose, voiceGlucoseToMgDl, migrateGlucoseUnit, DEFAULT_GLUCOSE_UNIT } from "@/lib/units";
@@ -19,6 +20,9 @@ import {
   generateId as clinicalGenerateId, hashPin, isWeakPin, parseValidTime,
 } from "@/lib/clinical";
 import { supabase } from "@/lib/supabase";
+import { parseAuthDeepLink, shouldPreserveLocalData } from "@/lib/emailAuth";
+import { savePushToken, deletePushToken } from "@/lib/caregiverLinks";
+import { Platform } from "react-native";
 import {
   fetchAllUserData,
   insertGlucoseReading,
@@ -239,6 +243,10 @@ export interface AppState {
   pinSetupNeeded: boolean;
   /** ISO country for the emergency number (or "OTHER" = 112 fallback). */
   emergencyCountry: string;
+  /** A password-recovery deep link was opened: route to /auth reset form. */
+  passwordResetPending: boolean;
+  /** Honest error from an expired/invalid auth email link, shown on /auth. */
+  authLinkError: string | null;
 }
 
 interface AppContextType extends AppState {
@@ -321,6 +329,13 @@ interface AppContextType extends AppState {
   unlock: () => void;
   // Cloud sync
   setCloudUserId: (id: string) => void;
+  /**
+   * Finish any account sign-in (email, phone, confirmation link) the same
+   * way: preserve first-account local data, restore cloud, mark signed in.
+   */
+  completeAccountSignIn: (userId: string) => Promise<void>;
+  clearPasswordReset: () => void;
+  clearAuthLinkError: () => void;
   setSyncEnabled: (v: boolean) => void;
   syncToCloud: () => Promise<{ ok: boolean; message: string }>;
   restoreFromCloud: (userId?: string) => Promise<{ ok: boolean; message: string }>;
@@ -407,6 +422,8 @@ const defaultState: AppState = {
     }) ?? "OTHER",
   isLocked: false,
   envMode: "production",
+  passwordResetPending: false,
+  authLinkError: null,
 };
 
 function safeParse<T>(raw: string | null | undefined, fallback: T): T {
@@ -675,6 +692,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         updates.automaticAlertsAvailable = true;
         updates.automaticAlertsWarning = null;
         updates.localBackupWarning = null;
+        registerForPushNotificationsAsync()
+          .then(async (token) => {
+            if (token) {
+              await AsyncStorage.setItem("expoPushToken", token).catch(() => { });
+              await savePushToken(userId, token, Platform.OS).catch(() => false);
+            }
+          })
+          .catch(() => { });
         await setSyncQueueOwner(userId);
       // RevenueCat: tie purchases to the cloud account so PRO follows the
       // user to a new phone (restore also works via store account).
@@ -1381,6 +1406,113 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }
   }, [save]);
 
+  const completeAccountSignIn = useCallback(async (userId: string): Promise<void> => {
+    const storedOwner = await AsyncStorage.getItem("cloudUserId").catch(() => null);
+    const cur = stateRef.current;
+    const localRecordCount =
+      cur.glucoseReadings.length + cur.bpReadings.length + cur.medications.length +
+      cur.symptomEntries.length + cur.healthEvents.length +
+      (cur.profile?.caregivers?.length ?? 0);
+    setState((p) => ({
+      ...p,
+      cloudUserId: userId,
+      authMode: "account" as AuthMode,
+      syncEnabled: true,
+      automaticAlertsAvailable: true,
+      automaticAlertsWarning: null,
+      localBackupWarning: null,
+    }));
+    save("authMode", "account");
+    save("syncEnabled", true);
+    // In-app caregiver alerts: register this device's Expo push token.
+    // Honest no-op when permission/EAS projectId is missing — email
+    // remains the channel and delivery history says no_app/not_configured.
+    registerForPushNotificationsAsync()
+      .then(async (token) => {
+        if (token) {
+          await AsyncStorage.setItem("expoPushToken", token).catch(() => { });
+          await savePushToken(userId, token, Platform.OS).catch(() => false);
+        }
+      })
+      .catch(() => { });
+    AsyncStorage.setItem("cloudUserId", userId).catch(() => { });
+    try { await require("@/lib/purchases").identifyPurchaser(userId); } catch { /* cached PRO kept */ }
+    // First account on a phone that already holds private-mode records:
+    // push them up BEFORE restore replaces local lists with cloud copies.
+    // A previous account's data (storedOwner set) is never pushed.
+    if (shouldPreserveLocalData({ storedCloudUserId: storedOwner, localRecordCount })) {
+      await syncToCloud().catch(() => null);
+    }
+    await restoreFromCloud(userId).catch(() => null);
+    setAuthenticated(true);
+  }, [save, setAuthenticated, syncToCloud, restoreFromCloud]);
+
+  const clearPasswordReset = useCallback(() => {
+    setState((p) => ({ ...p, passwordResetPending: false }));
+  }, []);
+  const clearAuthLinkError = useCallback(() => {
+    setState((p) => ({ ...p, authLinkError: null }));
+  }, []);
+
+  // Supabase auth email links (confirm account / reset password) deep-link
+  // back as heedkea://auth-callback#access_token=…&type=recovery|signup
+  // (or ?code=… under PKCE). Recovery must land on the reset form even
+  // when already signed in; confirmation completes sign-in like phone OTP.
+  const handledAuthUrls = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    let cancelled = false;
+    const handleUrl = async (url: string | null) => {
+      if (!url || handledAuthUrls.current.has(url)) return;
+      const link = parseAuthDeepLink(url);
+      if (!link) return;
+      handledAuthUrls.current.add(url);
+      if (link.errorDescription && !link.accessToken && !link.code) {
+        if (!cancelled) {
+          setState((p) => ({
+            ...p,
+            authLinkError:
+              "That email link has expired or was already used. Sign in, or request a new link from “Forgot password?” / resend confirmation.",
+          }));
+        }
+        return;
+      }
+      try {
+        let userId: string | null = null;
+        if (link.accessToken && link.refreshToken) {
+          const { data, error } = await supabase.auth.setSession({
+            access_token: link.accessToken,
+            refresh_token: link.refreshToken,
+          });
+          if (error) throw error;
+          userId = data.user?.id ?? data.session?.user?.id ?? null;
+        } else if (link.code) {
+          const { data, error } = await supabase.auth.exchangeCodeForSession(link.code);
+          if (error) throw error;
+          userId = data.user?.id ?? data.session?.user?.id ?? null;
+        }
+        if (!userId || cancelled) return;
+        if (link.type === "recovery") {
+          // Session is live so updateUser() can set the new password.
+          // Do NOT mark authenticated yet: _layout routes to /auth reset.
+          setState((p) => ({ ...p, passwordResetPending: true, authLinkError: null }));
+        } else {
+          await completeAccountSignIn(userId);
+        }
+      } catch {
+        if (!cancelled) {
+          setState((p) => ({
+            ...p,
+            authLinkError:
+              "That email link has expired or was already used. Sign in, or request a new link from “Forgot password?” / resend confirmation.",
+          }));
+        }
+      }
+    };
+    Linking.getInitialURL().then(handleUrl).catch(() => { });
+    const sub = Linking.addEventListener("url", (e) => { handleUrl(e.url); });
+    return () => { cancelled = true; sub.remove(); };
+  }, [completeAccountSignIn]);
+
   const processSyncQueue = useCallback(async () => {
     const { data: sessionData } = await supabase.auth.getSession().catch(() => ({ data: { session: null } }));
     const userId = sessionData.session?.user?.id;
@@ -1437,6 +1569,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const logout = useCallback(async () => {
     try { await require("@/lib/purchases").identifyPurchaser(null); } catch { /* anonymous already */ }
+    // Stop in-app caregiver alerts reaching this phone after sign-out.
+    const pushToken = await AsyncStorage.getItem("expoPushToken").catch(() => null);
+    if (pushToken) await deletePushToken(pushToken).catch(() => { });
     await supabase.auth.signOut().catch(() => { });
     await cancelAllNotifications().catch(() => { });
     await clearSyncQueue().catch(() => { });
@@ -2038,6 +2173,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     addAgent, removeAgent, askAI, notifyCaregiver,
     setAuthMode, setPin, lock, unlock,
     setCloudUserId, setSyncEnabled, syncToCloud, restoreFromCloud,
+    completeAccountSignIn, clearPasswordReset, clearAuthLinkError,
     setIsPro, purchasePro, restorePro, setGlucoseUnit, setEnvMode,
     exportDataAsCSV, exportBackup, importBackup, processVoiceCommand, broadcastEmergency,
     syncHealthData, getForecast, analyzeDocument,

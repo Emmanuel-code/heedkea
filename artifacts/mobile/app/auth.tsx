@@ -1,7 +1,8 @@
 import { Ionicons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
 import { LinearGradient } from "expo-linear-gradient";
-import React, { useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
+import * as Linking from "expo-linking";
 import {
   ActivityIndicator,
   Keyboard,
@@ -21,8 +22,12 @@ import { useColors } from "@/hooks/useColors";
 import { useApp, AuthMode } from "@/context/AppContext";
 import { supabase } from "@/lib/supabase";
 import { isWeakPin } from "@/lib/clinical";
+import {
+  normalizeEmail, validateEmail, validatePasswordPair,
+  mapEmailAuthError, signUpOutcome,
+} from "@/lib/emailAuth";
 
-type Step = "choose" | "pin_setup" | "pin_confirm" | "phone" | "otp" | "success";
+type Step = "choose" | "pin_setup" | "pin_confirm" | "phone" | "otp" | "email" | "email_confirm" | "forgot" | "reset_sent" | "reset_password" | "success";
 
 const COUNTRY_CODES = [
   { code: "+1", label: "United States / Canada (+1)" },
@@ -119,7 +124,7 @@ function detectDefaultCountryCode(): string {
 export default function AuthScreen() {
   const colors = useColors();
   const insets = useSafeAreaInsets();
-  const { setAuthenticated, setPhoneNumber, setAuthMode, setPin, setCloudUserId, setSyncEnabled, restoreFromCloud } = useApp();
+  const { setAuthenticated, setPhoneNumber, setAuthMode, setPin, completeAccountSignIn, passwordResetPending, clearPasswordReset, authLinkError, clearAuthLinkError } = useApp();
 
   const [step, setStep] = useState<Step>("choose");
   const [chosenMode, setChosenMode] = useState<AuthMode>("local");
@@ -132,6 +137,13 @@ export default function AuthScreen() {
   const [pinConfirm, setPinConfirm] = useState("");
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
+  const [emailMode, setEmailMode] = useState<"sign_in" | "sign_up">("sign_in");
+  const [needsConfirmResend, setNeedsConfirmResend] = useState(false);
   const otpRefs = useRef<(TextInput | null)[]>([]);
 
   const formatPhone = (text: string) => {
@@ -143,14 +155,38 @@ export default function AuthScreen() {
 
   const chooseMode = (mode: AuthMode) => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    clearAuthLinkError();
+    setError(""); setNotice("");
     setChosenMode(mode);
     setAuthMode(mode);
     if (mode === "local") {
       setStep("pin_setup");
     } else {
-      setStep("phone");
+      setStep("email");
     }
   };
+
+  const choosePhone = () => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    clearAuthLinkError();
+    setError(""); setNotice("");
+    setChosenMode("account");
+    setAuthMode("account");
+    setStep("phone");
+  };
+
+  // Recovery deep link: land straight on the new-password form.
+  useEffect(() => {
+    if (passwordResetPending) {
+      setChosenMode("account");
+      setStep("reset_password");
+    }
+  }, [passwordResetPending]);
+
+  // Expired/invalid email link: show the honest error on this screen.
+  useEffect(() => {
+    if (authLinkError) setError(authLinkError);
+  }, [authLinkError]);
 
   /* ─── PIN flow ─── */
   const handlePinDigit = (digit: string, isConfirm: boolean) => {
@@ -301,22 +337,169 @@ export default function AuthScreen() {
         return;
       }
       if (data.user?.id) {
-        setCloudUserId(data.user.id);
-        setSyncEnabled(true);
-        setAuthMode("account");
-        // Phone change: pull readings/meds/caregivers/profile/health events
-        // down NOW, not only on next cold start.
-        await restoreFromCloud(data.user.id).catch(() => null);
+        // Same completion as email: preserve first-account local data,
+        // restore cloud NOW (not only on next cold start), mark signed in.
+        await completeAccountSignIn(data.user.id);
       }
       setStep("success");
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-      setTimeout(() => setAuthenticated(true), 1200);
     } catch {
       setError("Verification failed. Check your connection.");
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
     }
     setIsLoading(false);
   };
+
+  /* ─── Email + password flow via Supabase ─── */
+  const authRedirectUrl = () => Linking.createURL("auth-callback");
+
+  const finishAccountAuth = async (userId: string) => {
+    await completeAccountSignIn(userId);
+    setStep("success");
+    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+  };
+
+  const submitEmail = async () => {
+    const cleanEmail = normalizeEmail(email);
+    const emailError = validateEmail(cleanEmail);
+    if (emailError) { setError(emailError); return; }
+    if (emailMode === "sign_up") {
+      const pwError = validatePasswordPair(password, confirmPassword);
+      if (pwError) { setError(pwError); return; }
+    } else if (!password) {
+      setError("Enter your password.");
+      return;
+    }
+    setIsLoading(true); setError(""); setNotice(""); setNeedsConfirmResend(false);
+    try {
+      if (emailMode === "sign_up") {
+        const { data, error: signUpError } = await supabase.auth.signUp({
+          email: cleanEmail,
+          password,
+          options: { emailRedirectTo: authRedirectUrl() },
+        });
+        if (signUpError) {
+          const mapped = mapEmailAuthError(signUpError, "sign_up");
+          setError(mapped.message);
+          if (mapped.code === "already_registered") setEmailMode("sign_in");
+          return;
+        }
+        const outcome = signUpOutcome(data);
+        if (outcome === "session" && data.user?.id) {
+          await finishAccountAuth(data.user.id);
+        } else if (outcome === "already_registered") {
+          setEmailMode("sign_in");
+          setError("An account with this email already exists. Sign in instead — or use “Forgot password?” if you can't remember the password.");
+        } else {
+          // Confirmation ON: account created, NOT signed in yet.
+          setStep("email_confirm");
+        }
+      } else {
+        const { data, error: signInError } = await supabase.auth.signInWithPassword({
+          email: cleanEmail,
+          password,
+        });
+        if (signInError) {
+          const mapped = mapEmailAuthError(signInError, "sign_in");
+          setError(mapped.message);
+          if (mapped.code === "unconfirmed") setNeedsConfirmResend(true);
+          return;
+        }
+        if (data.user?.id) await finishAccountAuth(data.user.id);
+        else setError("Sign-in didn't complete. Check your connection and try again.");
+      }
+    } catch (e: any) {
+      setError(mapEmailAuthError(e, emailMode === "sign_up" ? "sign_up" : "sign_in").message);
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const resendConfirmation = async () => {
+    const cleanEmail = normalizeEmail(email);
+    const emailError = validateEmail(cleanEmail);
+    if (emailError) { setError(emailError); return; }
+    setIsLoading(true); setError(""); setNotice("");
+    try {
+      const { error: resendError } = await supabase.auth.resend({
+        type: "signup",
+        email: cleanEmail,
+        options: { emailRedirectTo: authRedirectUrl() },
+      });
+      if (resendError) {
+        setError(mapEmailAuthError(resendError, "resend").message);
+        return;
+      }
+      setNotice(`Confirmation link sent to ${cleanEmail}. Open it, then come back and sign in. Check spam/junk if it doesn't arrive in a few minutes.`);
+      setNeedsConfirmResend(false);
+    } catch (e: any) {
+      setError(mapEmailAuthError(e, "resend").message);
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const sendPasswordReset = async () => {
+    const cleanEmail = normalizeEmail(email);
+    const emailError = validateEmail(cleanEmail);
+    if (emailError) { setError(emailError); return; }
+    setIsLoading(true); setError(""); setNotice("");
+    try {
+      const { error: resetError } = await supabase.auth.resetPasswordForEmail(cleanEmail, {
+        redirectTo: authRedirectUrl(),
+      });
+      if (resetError) {
+        const mapped = mapEmailAuthError(resetError, "reset");
+        // Rate-limit / offline / provider-off are real failures worth
+        // showing; anything else stays neutral so this screen never
+        // reveals whether an account exists for an address.
+        if (["rate_limit", "network", "provider_disabled"].includes(mapped.code)) {
+          setError(mapped.message);
+          return;
+        }
+      }
+      setStep("reset_sent");
+    } catch (e: any) {
+      const mapped = mapEmailAuthError(e, "reset");
+      if (mapped.code === "network") setError(mapped.message);
+      else setStep("reset_sent");
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const submitNewPassword = async () => {
+    const pwError = validatePasswordPair(password, confirmPassword);
+    if (pwError) { setError(pwError); return; }
+    setIsLoading(true); setError("");
+    try {
+      const { data, error: updateError } = await supabase.auth.updateUser({ password });
+      if (updateError) {
+        setError(mapEmailAuthError(updateError, "update_password").message);
+        return;
+      }
+      const userId = data.user?.id;
+      clearPasswordReset();
+      setPassword(""); setConfirmPassword("");
+      if (userId) await finishAccountAuth(userId);
+      else { setStep("email"); setNotice("Password updated. Sign in with your new password."); }
+    } catch (e: any) {
+      setError(mapEmailAuthError(e, "update_password").message);
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const cancelPasswordReset = async () => {
+    // The recovery link created a live session; cancelling signs it out
+    // rather than leaving the phone signed in via the link alone.
+    clearPasswordReset();
+    clearAuthLinkError();
+    setPassword(""); setConfirmPassword(""); setError("");
+    await supabase.auth.signOut().catch(() => { });
+    setStep("choose");
+  };
+
 
   return (
     <>
@@ -346,6 +529,52 @@ export default function AuthScreen() {
                 </Text>
 
                 <TouchableOpacity
+                  style={[styles.modeCard, { backgroundColor: colors.card, borderColor: colors.accent, borderWidth: 2 }]}
+                  onPress={() => chooseMode("account")} activeOpacity={0.85}
+                  accessibilityLabel="Use an email account with cloud sync"
+                  accessibilityRole="button"
+                >
+                  <LinearGradient colors={[colors.accent + "15", "transparent"]} style={styles.modeGrad}>
+                    <View style={[styles.modeIcon, { backgroundColor: colors.accent + "20" }]}>
+                      <Ionicons name="mail" size={28} color={colors.accent} />
+                    </View>
+                    <View style={{ flex: 1 }}>
+                      <Text style={[styles.modeTitle, { color: colors.foreground }]}>Email account</Text>
+                      <Text style={[styles.modeSubtitle, { color: colors.mutedForeground }]}>
+                        Sign up or sign in with email and password. Your records sync to the cloud, so a new phone restores your readings, medications, caregivers and profile.
+                      </Text>
+                      <View style={styles.modeBullets}>
+                        {["Cloud backup of your records", "Sign in on another device", "Automatic caregiver alerts"].map((b) => (
+                          <View key={b} style={styles.modeBulletRow}>
+                            <Ionicons name="checkmark-circle" size={14} color={colors.accent} />
+                            <Text style={[styles.modeBulletText, { color: colors.mutedForeground }]}>{b}</Text>
+                          </View>
+                        ))}
+                      </View>
+                    </View>
+                  </LinearGradient>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  style={[styles.modeCard, { backgroundColor: colors.card, borderColor: colors.border, borderWidth: 1.5 }]}
+                  onPress={choosePhone} activeOpacity={0.85}
+                  accessibilityLabel="Use a phone number account with cloud sync"
+                  accessibilityRole="button"
+                >
+                  <View style={styles.modeGrad}>
+                    <View style={[styles.modeIcon, { backgroundColor: colors.muted }]}>
+                      <Ionicons name="call" size={26} color={colors.foreground} />
+                    </View>
+                    <View style={{ flex: 1 }}>
+                      <Text style={[styles.modeTitle, { color: colors.foreground }]}>Phone number</Text>
+                      <Text style={[styles.modeSubtitle, { color: colors.mutedForeground }]}>
+                        Same cloud account, verified with an SMS code instead of a password. Your PIN stays per-phone either way: set a new one on a new phone.
+                      </Text>
+                    </View>
+                  </View>
+                </TouchableOpacity>
+
+                <TouchableOpacity
                   style={[styles.modeCard, { backgroundColor: colors.card, borderColor: colors.primary, borderWidth: 2 }]}
                   onPress={() => chooseMode("local")} activeOpacity={0.85}
                 >
@@ -370,30 +599,7 @@ export default function AuthScreen() {
                   </LinearGradient>
                 </TouchableOpacity>
 
-                <TouchableOpacity
-                  style={[styles.modeCard, { backgroundColor: colors.card, borderColor: colors.accent, borderWidth: 2 }]}
-                  onPress={() => chooseMode("account")} activeOpacity={0.85}
-                >
-                  <LinearGradient colors={[colors.accent + "15", "transparent"]} style={styles.modeGrad}>
-                    <View style={[styles.modeIcon, { backgroundColor: colors.accent + "20" }]}>
-                      <Ionicons name="cloud" size={28} color={colors.accent} />
-                    </View>
-                    <View style={{ flex: 1 }}>
-                      <Text style={[styles.modeTitle, { color: colors.foreground }]}>Sync across devices</Text>
-                      <Text style={[styles.modeSubtitle, { color: colors.mutedForeground }]}>
-                        Phone verification creates an account (via Supabase) and syncs your health records to the cloud, so signing in on a new phone restores your readings, medications, caregivers and profile. Your PIN stays per-phone: set a new one there.
-                      </Text>
-                      <View style={styles.modeBullets}>
-                        {["Sign in on another device", "Cloud backup of your records", "Sync when you are online"].map((b) => (
-                          <View key={b} style={styles.modeBulletRow}>
-                            <Ionicons name="checkmark-circle" size={14} color={colors.accent} />
-                            <Text style={[styles.modeBulletText, { color: colors.mutedForeground }]}>{b}</Text>
-                          </View>
-                        ))}
-                      </View>
-                    </View>
-                  </LinearGradient>
-                </TouchableOpacity>
+                {error ? <Text style={[styles.errorText, { color: colors.destructive }]}>{error}</Text> : null}
 
                 <Text style={[styles.privacyNote, { color: colors.mutedForeground }]}>
                   🔒 Your data is never sold or shared with advertisers.
@@ -553,6 +759,295 @@ export default function AuthScreen() {
               </View>
             )}
 
+            {/* ── Email + password ── */}
+            {step === "email" && (
+              <View style={styles.formArea}>
+                <TouchableOpacity onPress={() => { setStep("choose"); setError(""); setNotice(""); }} style={styles.backBtn} accessibilityLabel="Back to sign-in choices" accessibilityRole="button">
+                  <Ionicons name="arrow-back" size={20} color={colors.primary} />
+                  <Text style={[styles.backText, { color: colors.primary }]}>Back</Text>
+                </TouchableOpacity>
+                <Text style={[styles.stepTitle, { color: colors.foreground }]}>
+                  {emailMode === "sign_in" ? "Sign in with email" : "Create your account"}
+                </Text>
+                <Text style={[styles.stepSubtitle, { color: colors.mutedForeground }]}>
+                  {emailMode === "sign_in"
+                    ? "Welcome back. Signing in restores your synced readings, medications, caregivers and profile."
+                    : "One account for cloud backup and automatic caregiver alerts. We may email you a confirmation link first."}
+                </Text>
+
+                <View style={[styles.segment, { backgroundColor: colors.muted }]}>
+                  {(["sign_in", "sign_up"] as const).map((m) => (
+                    <TouchableOpacity
+                      key={m}
+                      style={[styles.segmentBtn, emailMode === m && { backgroundColor: colors.card }]}
+                      onPress={() => { setEmailMode(m); setError(""); setNotice(""); setNeedsConfirmResend(false); }}
+                      accessibilityLabel={m === "sign_in" ? "Sign in" : "Create account"}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected: emailMode === m }}
+                    >
+                      <Text style={[styles.segmentText, { color: emailMode === m ? colors.foreground : colors.mutedForeground }]}>
+                        {m === "sign_in" ? "Sign in" : "Create account"}
+                      </Text>
+                    </TouchableOpacity>
+                  ))}
+                </View>
+
+                <View style={[styles.inputWrapper, { borderColor: colors.border, backgroundColor: colors.card }]}>
+                  <Ionicons name="mail-outline" size={20} color={colors.mutedForeground} />
+                  <TextInput
+                    style={[styles.textInput, { color: colors.foreground }]}
+                    placeholder="Email address"
+                    placeholderTextColor={colors.mutedForeground}
+                    value={email}
+                    onChangeText={(t) => { setEmail(t); setError(""); }}
+                    keyboardType="email-address"
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    autoComplete="email"
+                    textContentType="emailAddress"
+                    returnKeyType="next"
+                    accessibilityLabel="Email address"
+                  />
+                </View>
+
+                <View style={[styles.inputWrapper, { borderColor: colors.border, backgroundColor: colors.card }]}>
+                  <Ionicons name="lock-closed-outline" size={20} color={colors.mutedForeground} />
+                  <TextInput
+                    style={[styles.textInput, { color: colors.foreground }]}
+                    placeholder={emailMode === "sign_up" ? "Password (8+ chars, letter + number)" : "Password"}
+                    placeholderTextColor={colors.mutedForeground}
+                    value={password}
+                    onChangeText={(t) => { setPassword(t); setError(""); }}
+                    secureTextEntry={!showPassword}
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    autoComplete={emailMode === "sign_up" ? "new-password" : "current-password"}
+                    textContentType={emailMode === "sign_up" ? "newPassword" : "password"}
+                    returnKeyType={emailMode === "sign_up" ? "next" : "done"}
+                    onSubmitEditing={emailMode === "sign_in" ? submitEmail : undefined}
+                    accessibilityLabel="Password"
+                  />
+                  <TouchableOpacity
+                    onPress={() => setShowPassword((v) => !v)}
+                    style={styles.eyeBtn}
+                    accessibilityLabel={showPassword ? "Hide password" : "Show password"}
+                    accessibilityRole="button"
+                  >
+                    <Ionicons name={showPassword ? "eye-off-outline" : "eye-outline"} size={22} color={colors.mutedForeground} />
+                  </TouchableOpacity>
+                </View>
+
+                {emailMode === "sign_up" && (
+                  <View style={[styles.inputWrapper, { borderColor: colors.border, backgroundColor: colors.card }]}>
+                    <Ionicons name="lock-closed-outline" size={20} color={colors.mutedForeground} />
+                    <TextInput
+                      style={[styles.textInput, { color: colors.foreground }]}
+                      placeholder="Confirm password"
+                      placeholderTextColor={colors.mutedForeground}
+                      value={confirmPassword}
+                      onChangeText={(t) => { setConfirmPassword(t); setError(""); }}
+                      secureTextEntry={!showPassword}
+                      autoCapitalize="none"
+                      autoCorrect={false}
+                      autoComplete="new-password"
+                      textContentType="newPassword"
+                      returnKeyType="done"
+                      onSubmitEditing={submitEmail}
+                      accessibilityLabel="Confirm password"
+                    />
+                  </View>
+                )}
+
+                {error ? <Text style={[styles.errorText, { color: colors.destructive }]}>{error}</Text> : null}
+                {notice ? <Text style={[styles.noticeText, { color: colors.success }]}>{notice}</Text> : null}
+
+                <TouchableOpacity
+                  style={[styles.primaryBtn, { backgroundColor: colors.primary, opacity: isLoading ? 0.7 : 1 }]}
+                  onPress={submitEmail} disabled={isLoading} activeOpacity={0.85}
+                  accessibilityLabel={emailMode === "sign_in" ? "Sign in" : "Create account"}
+                  accessibilityRole="button"
+                >
+                  {isLoading
+                    ? <ActivityIndicator color="#fff" />
+                    : <><Text style={styles.primaryBtnText}>{emailMode === "sign_in" ? "Sign in" : "Create account"}</Text><Ionicons name="arrow-forward" size={20} color="#fff" /></>
+                  }
+                </TouchableOpacity>
+
+                {needsConfirmResend && (
+                  <TouchableOpacity onPress={resendConfirmation} style={styles.resendBtn} disabled={isLoading} accessibilityRole="button">
+                    <Text style={[styles.resendText, { color: colors.primary }]}>Resend confirmation email</Text>
+                  </TouchableOpacity>
+                )}
+                {emailMode === "sign_in" && (
+                  <TouchableOpacity
+                    onPress={() => { setStep("forgot"); setError(""); setNotice(""); }}
+                    style={styles.resendBtn} accessibilityRole="button"
+                  >
+                    <Text style={[styles.resendText, { color: colors.primary }]}>Forgot password?</Text>
+                  </TouchableOpacity>
+                )}
+              </View>
+            )}
+
+            {/* ── Confirm email (account created, not signed in) ── */}
+            {step === "email_confirm" && (
+              <View style={styles.formArea}>
+                <View style={[styles.successCircle, { backgroundColor: colors.accent + "20", alignSelf: "center" }]}>
+                  <Ionicons name="mail-unread-outline" size={44} color={colors.accent} />
+                </View>
+                <Text style={[styles.stepTitle, { color: colors.foreground, textAlign: "center" }]}>Check your inbox</Text>
+                <Text style={[styles.stepSubtitle, { color: colors.mutedForeground, textAlign: "center" }]}>
+                  We sent a confirmation link to {normalizeEmail(email)}. Open it to activate your account, then come back and sign in. You're not signed in yet. Check spam/junk if it doesn't arrive in a few minutes.
+                </Text>
+                {error ? <Text style={[styles.errorText, { color: colors.destructive }]}>{error}</Text> : null}
+                {notice ? <Text style={[styles.noticeText, { color: colors.success }]}>{notice}</Text> : null}
+                <TouchableOpacity
+                  style={[styles.primaryBtn, { backgroundColor: colors.primary }]}
+                  onPress={() => { setEmailMode("sign_in"); setStep("email"); setError(""); setNotice(""); }}
+                  activeOpacity={0.85} accessibilityRole="button"
+                >
+                  <Text style={styles.primaryBtnText}>I've confirmed — sign in</Text>
+                </TouchableOpacity>
+                <TouchableOpacity onPress={resendConfirmation} style={styles.resendBtn} disabled={isLoading} accessibilityRole="button">
+                  <Text style={[styles.resendText, { color: colors.primary }]}>{isLoading ? "Sending…" : "Resend confirmation email"}</Text>
+                </TouchableOpacity>
+                <TouchableOpacity onPress={() => { setStep("choose"); setError(""); setNotice(""); }} style={styles.resendBtn} accessibilityRole="button">
+                  <Text style={[styles.resendText, { color: colors.mutedForeground }]}>Use another way</Text>
+                </TouchableOpacity>
+              </View>
+            )}
+
+            {/* ── Forgot password ── */}
+            {step === "forgot" && (
+              <View style={styles.formArea}>
+                <TouchableOpacity onPress={() => { setStep("email"); setError(""); }} style={styles.backBtn} accessibilityRole="button">
+                  <Ionicons name="arrow-back" size={20} color={colors.primary} />
+                  <Text style={[styles.backText, { color: colors.primary }]}>Back</Text>
+                </TouchableOpacity>
+                <Text style={[styles.stepTitle, { color: colors.foreground }]}>Forgot password?</Text>
+                <Text style={[styles.stepSubtitle, { color: colors.mutedForeground }]}>
+                  Enter your account email and we'll send a link to set a new password.
+                </Text>
+                <View style={[styles.inputWrapper, { borderColor: colors.border, backgroundColor: colors.card }]}>
+                  <Ionicons name="mail-outline" size={20} color={colors.mutedForeground} />
+                  <TextInput
+                    style={[styles.textInput, { color: colors.foreground }]}
+                    placeholder="Email address"
+                    placeholderTextColor={colors.mutedForeground}
+                    value={email}
+                    onChangeText={(t) => { setEmail(t); setError(""); }}
+                    keyboardType="email-address"
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    autoComplete="email"
+                    textContentType="emailAddress"
+                    returnKeyType="done"
+                    onSubmitEditing={sendPasswordReset}
+                    accessibilityLabel="Email address"
+                  />
+                </View>
+                {error ? <Text style={[styles.errorText, { color: colors.destructive }]}>{error}</Text> : null}
+                <TouchableOpacity
+                  style={[styles.primaryBtn, { backgroundColor: colors.primary, opacity: isLoading ? 0.7 : 1 }]}
+                  onPress={sendPasswordReset} disabled={isLoading} activeOpacity={0.85} accessibilityRole="button"
+                >
+                  {isLoading
+                    ? <ActivityIndicator color="#fff" />
+                    : <><Text style={styles.primaryBtnText}>Send reset link</Text><Ionicons name="arrow-forward" size={20} color="#fff" /></>
+                  }
+                </TouchableOpacity>
+              </View>
+            )}
+
+            {/* ── Reset link sent (neutral wording) ── */}
+            {step === "reset_sent" && (
+              <View style={styles.formArea}>
+                <View style={[styles.successCircle, { backgroundColor: colors.accent + "20", alignSelf: "center" }]}>
+                  <Ionicons name="mail-unread-outline" size={44} color={colors.accent} />
+                </View>
+                <Text style={[styles.stepTitle, { color: colors.foreground, textAlign: "center" }]}>Check your inbox</Text>
+                <Text style={[styles.stepSubtitle, { color: colors.mutedForeground, textAlign: "center" }]}>
+                  If an account exists for {normalizeEmail(email)}, a password reset link is on its way. Open the newest email and tap the link — it brings you back here to set a new password. Check spam/junk too.
+                </Text>
+                <TouchableOpacity
+                  style={[styles.primaryBtn, { backgroundColor: colors.primary }]}
+                  onPress={() => { setEmailMode("sign_in"); setStep("email"); setError(""); }}
+                  activeOpacity={0.85} accessibilityRole="button"
+                >
+                  <Text style={styles.primaryBtnText}>Back to sign in</Text>
+                </TouchableOpacity>
+                <TouchableOpacity onPress={sendPasswordReset} style={styles.resendBtn} disabled={isLoading} accessibilityRole="button">
+                  <Text style={[styles.resendText, { color: colors.primary }]}>{isLoading ? "Sending…" : "Resend reset link"}</Text>
+                </TouchableOpacity>
+              </View>
+            )}
+
+            {/* ── Set new password (recovery deep link) ── */}
+            {step === "reset_password" && (
+              <View style={styles.formArea}>
+                <Text style={[styles.stepTitle, { color: colors.foreground }]}>Set a new password</Text>
+                <Text style={[styles.stepSubtitle, { color: colors.mutedForeground }]}>
+                  Your reset link worked. Choose a new password for your HEEDKEA account — at least 8 characters, with a letter and a number.
+                </Text>
+                <View style={[styles.inputWrapper, { borderColor: colors.border, backgroundColor: colors.card }]}>
+                  <Ionicons name="lock-closed-outline" size={20} color={colors.mutedForeground} />
+                  <TextInput
+                    style={[styles.textInput, { color: colors.foreground }]}
+                    placeholder="New password"
+                    placeholderTextColor={colors.mutedForeground}
+                    value={password}
+                    onChangeText={(t) => { setPassword(t); setError(""); }}
+                    secureTextEntry={!showPassword}
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    autoComplete="new-password"
+                    textContentType="newPassword"
+                    returnKeyType="next"
+                    accessibilityLabel="New password"
+                  />
+                  <TouchableOpacity
+                    onPress={() => setShowPassword((v) => !v)}
+                    style={styles.eyeBtn}
+                    accessibilityLabel={showPassword ? "Hide password" : "Show password"}
+                    accessibilityRole="button"
+                  >
+                    <Ionicons name={showPassword ? "eye-off-outline" : "eye-outline"} size={22} color={colors.mutedForeground} />
+                  </TouchableOpacity>
+                </View>
+                <View style={[styles.inputWrapper, { borderColor: colors.border, backgroundColor: colors.card }]}>
+                  <Ionicons name="lock-closed-outline" size={20} color={colors.mutedForeground} />
+                  <TextInput
+                    style={[styles.textInput, { color: colors.foreground }]}
+                    placeholder="Confirm new password"
+                    placeholderTextColor={colors.mutedForeground}
+                    value={confirmPassword}
+                    onChangeText={(t) => { setConfirmPassword(t); setError(""); }}
+                    secureTextEntry={!showPassword}
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    autoComplete="new-password"
+                    textContentType="newPassword"
+                    returnKeyType="done"
+                    onSubmitEditing={submitNewPassword}
+                    accessibilityLabel="Confirm new password"
+                  />
+                </View>
+                {error ? <Text style={[styles.errorText, { color: colors.destructive }]}>{error}</Text> : null}
+                <TouchableOpacity
+                  style={[styles.primaryBtn, { backgroundColor: colors.primary, opacity: isLoading ? 0.7 : 1 }]}
+                  onPress={submitNewPassword} disabled={isLoading} activeOpacity={0.85} accessibilityRole="button"
+                >
+                  {isLoading
+                    ? <ActivityIndicator color="#fff" />
+                    : <><Text style={styles.primaryBtnText}>Save new password</Text><Ionicons name="checkmark" size={20} color="#fff" /></>
+                  }
+                </TouchableOpacity>
+                <TouchableOpacity onPress={cancelPasswordReset} style={styles.resendBtn} disabled={isLoading} accessibilityRole="button">
+                  <Text style={[styles.resendText, { color: colors.mutedForeground }]}>Cancel — sign out</Text>
+                </TouchableOpacity>
+              </View>
+            )}
+
             {/* ── Success ── */}
             {step === "success" && (
               <View style={styles.successArea}>
@@ -647,18 +1142,24 @@ const styles = StyleSheet.create({
   skipText: { fontSize: 13, fontFamily: "Inter_400Regular" },
   inputWrapper: { flexDirection: "row", alignItems: "center", borderWidth: 1.5, borderRadius: 14, paddingHorizontal: 16, paddingVertical: 14, gap: 12 },
   countryCode: { fontSize: 16, fontFamily: "Inter_600SemiBold" },
-  phoneInput: { flex: 1, fontSize: 18, fontFamily: "Inter_500Medium" },
+  phoneInput: { flex: 1, minWidth: 0, fontSize: 18, fontFamily: "Inter_500Medium" },
   otpContainer: { flexDirection: "row", gap: 10, justifyContent: "center" },
   otpBox: { width: 48, height: 56, borderWidth: 1.5, borderRadius: 12, fontSize: 22, fontFamily: "Inter_700Bold" },
   errorText: { fontSize: 13, fontFamily: "Inter_400Regular" },
   primaryBtn: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 10, paddingVertical: 18, borderRadius: 14 },
   primaryBtnText: { color: "#fff", fontSize: 17, fontFamily: "Inter_600SemiBold" },
-  backBtn: { flexDirection: "row", alignItems: "center", gap: 6 },
+  backBtn: { flexDirection: "row", alignItems: "center", gap: 6, minHeight: 48, alignSelf: "flex-start", paddingRight: 12 },
   backText: { fontSize: 15, fontFamily: "Inter_500Medium" },
   loadingRow: { flexDirection: "row", alignItems: "center", gap: 10, justifyContent: "center" },
   loadingText: { fontSize: 14, fontFamily: "Inter_400Regular" },
-  resendBtn: { alignItems: "center", paddingVertical: 4 },
+  resendBtn: { alignItems: "center", justifyContent: "center", minHeight: 48 },
   resendText: { fontSize: 14, fontFamily: "Inter_500Medium" },
+  textInput: { flex: 1, minWidth: 0, fontSize: 16, fontFamily: "Inter_500Medium", minHeight: 28 },
+  eyeBtn: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },
+  noticeText: { fontSize: 13, fontFamily: "Inter_500Medium", lineHeight: 19 },
+  segment: { flexDirection: "row", borderRadius: 12, padding: 4, gap: 4 },
+  segmentBtn: { flex: 1, minHeight: 48, borderRadius: 9, alignItems: "center", justifyContent: "center" },
+  segmentText: { fontSize: 15, fontFamily: "Inter_600SemiBold" },
   successArea: { alignItems: "center", gap: 20 },
   successCircle: { width: 100, height: 100, borderRadius: 50, alignItems: "center", justifyContent: "center" },
   successText: { fontSize: 28, fontFamily: "Inter_700Bold" },

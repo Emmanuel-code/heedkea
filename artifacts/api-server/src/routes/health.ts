@@ -1,7 +1,7 @@
 import { Router, type IRouter } from "express";
 import { probeSupabase } from "../lib/supabase.js";
 import { asyncHandler } from "../lib/security.js";
-import { arkeselConfigured, twilioConfigured } from "../lib/sms.js";
+import { arkeselConfigured } from "../lib/sms.js";
 
 const router: IRouter = Router();
 
@@ -21,11 +21,10 @@ router.get(
       aiChat: process.env.GROQ_API_KEY ? "configured" : "not_configured",
       aiVision: process.env.GEMINI_API_KEY ? "configured" : "not_configured",
       email: process.env.RESEND_API_KEY ? "configured" : "not_configured",
-      sms: arkeselConfigured()
-        ? "arkesel"
-        : twilioConfigured()
-          ? "twilio_fallback"
-          : "not_configured",
+      sms: arkeselConfigured() ? "arkesel" : "not_configured_optional",
+      push: process.env.SUPABASE_SERVICE_ROLE_KEY
+        ? "configured"
+        : "not_configured_no_service_role",
       accountDeletion: process.env.SUPABASE_SERVICE_ROLE_KEY ? "complete" : "partial_no_service_role",
     } as const;
     // Honest status: "ok" only when Supabase is reachable AND every
@@ -37,7 +36,8 @@ router.get(
     if (checks.aiChat === "not_configured") degradedReasons.push("groq_not_configured");
     if (checks.aiVision === "not_configured") degradedReasons.push("gemini_not_configured");
     if (checks.email === "not_configured") degradedReasons.push("resend_not_configured");
-    if (checks.sms === "not_configured") degradedReasons.push("sms_not_configured");
+    // SMS is optional (email + push are primary): not a degraded reason.
+    if (checks.push !== "configured") degradedReasons.push("push_not_configured");
     if (checks.accountDeletion !== "complete") degradedReasons.push("supabase_service_role_not_configured");
     res.json({
       status: degradedReasons.length > 0 ? "degraded" : "ok",

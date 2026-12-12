@@ -43,7 +43,23 @@ globalThis.fetch = async (input, init = {}) => {
     return json({ id: "11111111-1111-4111-8111-111111111111", aud: "authenticated", role: "authenticated", email: "patient@example.com" });
   }
   if (url.includes("/rest/v1/user_profiles") && method === "GET") {
-    return json({ caregiver_phone: "0244000001", caregiver_email: null, caregivers });
+    return json({ caregiver_phone: "0244000001", caregiver_email: "mum@example.com", caregivers });
+  }
+  if (url.includes("exp.host")) {
+    log({ type: "push", at: Date.now() });
+    const body = JSON.parse(init.body ?? "[]");
+    return json({ data: (Array.isArray(body) ? body : [body]).map(() => ({ status: "ok", id: "stub-ticket" })) });
+  }
+  if (url.includes("/rest/v1/caregiver_links") && method === "GET") {
+    return json([]);
+  }
+  if (url.includes("/rest/v1/caregiver_links") && method === "POST") {
+    log({ type: "caregiver_link_insert", at: Date.now() });
+    return json({ id: "link-1" }, 201);
+  }
+  if (url.includes("/rest/v1/alert_deliveries") && method === "POST") {
+    log({ type: "alert_deliveries", at: Date.now() });
+    return json({}, 201);
   }
   if (url.includes("/rest/v1/shops") && method === "GET") {
     return json([{ id: "shop-1" }]);

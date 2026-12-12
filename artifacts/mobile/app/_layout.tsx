@@ -23,7 +23,7 @@ import { NotificationBanner } from "@/components/NotificationBanner";
 SplashScreen.preventAutoHideAsync();
 
 function RootLayoutNav() {
-  const { isOnboarded, isAuthenticated, condition, isLoading, isLocked, lock, profile } = useApp();
+  const { isOnboarded, isAuthenticated, condition, isLoading, isLocked, lock, profile, passwordResetPending, authLinkError } = useApp();
 
   // Must be above any conditional returns to satisfy Rules of Hooks
   const appState = useRef(RNAppState.currentState);
@@ -48,7 +48,11 @@ function RootLayoutNav() {
   // Navigation routing
   useEffect(() => {
     if (isLoading) return;
-    if (!isOnboarded) {
+    if (passwordResetPending || authLinkError) {
+      // Recovery / expired-link landing: /auth shows the reset form or
+      // the honest link error, even for an already signed-in user.
+      router.replace("/auth");
+    } else if (!isOnboarded) {
       router.replace("/onboarding");
     } else if (!isAuthenticated) {
       router.replace("/auth");
@@ -57,7 +61,7 @@ function RootLayoutNav() {
     } else {
       router.replace("/(tabs)");
     }
-  }, [isOnboarded, isAuthenticated, condition, isLoading]);
+  }, [isOnboarded, isAuthenticated, condition, isLoading, passwordResetPending, authLinkError]);
 
   // Defensive check for profile — after all hooks
   if (!profile) return null;

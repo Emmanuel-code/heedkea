@@ -5,6 +5,7 @@ import * as Speech from 'expo-speech';
 import { generateId } from '@/lib/clinical';
 import { supabase } from '@/lib/supabase';
 import { normalizePhoneForSms, normalizePhoneForWhatsApp } from '@/lib/phone';
+import { summarizeChannelStatus } from '@/lib/caregiverLinks';
 
 /** Ghana emergency number. Used everywhere in this app. */
 /** Fallback only. The user's country number (lib/emergencyNumber.ts,
@@ -265,7 +266,7 @@ async function broadcastEmergencyAlertInner(
           return finish({
             status: 'server_dispatched', contactsNotified: confirmed, composeOpened: 0,
             locationShared: !!locationAddress, serverDispatched: true, locationAddress,
-            message: `Emergency alert sent by the server to ${confirmed} contact${confirmed === 1 ? '' : 's'}.${overCapNote} If nobody responds, call ${emergencyNumber}.`,
+            message: `Emergency alert sent by the server to ${confirmed} contact${confirmed === 1 ? '' : 's'}${summarizeChannelStatus(data?.results)}.${overCapNote} Sent does not prove they saw it — if nobody responds, call ${emergencyNumber}.`,
           });
         }
         serverFailureNote = 'The server could not confirm delivery to any caregiver. ';

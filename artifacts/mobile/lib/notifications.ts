@@ -2,6 +2,7 @@ import * as Notifications from 'expo-notifications';
 import * as Device from 'expo-device';
 import { Platform } from 'react-native';
 import { parseValidTime } from './clinical';
+import Constants from 'expo-constants';
 
 Notifications.setNotificationHandler({
   handleNotification: async () => ({
@@ -28,12 +29,23 @@ export async function ensureNotificationPermission(): Promise<boolean> {
   return status === 'granted';
 }
 
-export async function registerForPushNotificationsAsync() {
+/**
+ * Register for Expo push (caregiver in-app alerts) and return the token,
+ * or null honestly: web/simulator, permission denied, or no EAS projectId
+ * configured (app.json extra.eas.projectId — set by `eas init`).
+ */
+export async function registerForPushNotificationsAsync(): Promise<string | null> {
   if (Platform.OS === 'web' || !Device.isDevice) return null;
   const granted = await ensureNotificationPermission();
   if (!granted) return null;
-  const finalStatus = 'granted';
   if (Platform.OS === 'android') {
+    await Notifications.setNotificationChannelAsync('alerts', {
+      name: 'Caregiver alerts',
+      importance: Notifications.AndroidImportance.MAX,
+      vibrationPattern: [0, 250, 250, 250],
+      lightColor: '#DC2626',
+      sound: 'default',
+    });
     await Notifications.setNotificationChannelAsync('default', {
       name: 'default',
       importance: Notifications.AndroidImportance.MAX,
@@ -41,7 +53,16 @@ export async function registerForPushNotificationsAsync() {
       lightColor: '#FF231F7C',
     });
   }
-  return finalStatus;
+  const projectId =
+    Constants.expoConfig?.extra?.eas?.projectId ??
+    (Constants as any).easConfig?.projectId;
+  if (!projectId) return null;
+  try {
+    const token = await Notifications.getExpoPushTokenAsync({ projectId });
+    return token.data ?? null;
+  } catch {
+    return null;
+  }
 }
 
 /** Deterministic identifier so reminders can be cancelled/rescheduled precisely. */

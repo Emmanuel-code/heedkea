@@ -309,3 +309,129 @@ drop policy if exists "Users can manage own health events" on public.health_even
 create policy "Users can manage own health events"
   on public.health_events for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
 create index if not exists health_events_user_timestamp on public.health_events(user_id, timestamp desc);
+
+-- ─── Caregiver links: email invite -> accept in app (2026-12-12) ───────────
+-- Direction (Emmanuel): alerts via email + in-app push for caregivers who
+-- have the app; SMS (Arkesel) optional later; no Twilio dependency.
+-- A patient invites a caregiver by email. The caregiver signs in to
+-- HEEDKEA with that same email, sees the pending invite (RLS matches the
+-- JWT email), and accepts/declines in the app. Accepted links receive
+-- Expo push alerts; email (Resend) is the fallback for everyone else.
+create table if not exists public.caregiver_links (
+  id uuid primary key default uuid_generate_v4(),
+  patient_id uuid not null references auth.users(id) on delete cascade,
+  patient_name text default '',
+  caregiver_email text not null check (caregiver_email = lower(caregiver_email)),
+  caregiver_name text default '',
+  caregiver_user_id uuid references auth.users(id) on delete set null,
+  status text not null default 'pending'
+    check (status in ('pending', 'accepted', 'declined', 'revoked')),
+  created_at timestamptz default now(),
+  updated_at timestamptz default now(),
+  responded_at timestamptz
+);
+-- One live invite/link per patient+email; declined/revoked can be re-invited.
+create unique index if not exists caregiver_links_live_unique
+  on public.caregiver_links(patient_id, caregiver_email)
+  where status in ('pending', 'accepted');
+create index if not exists caregiver_links_caregiver_email
+  on public.caregiver_links(caregiver_email, status);
+create index if not exists caregiver_links_caregiver_user
+  on public.caregiver_links(caregiver_user_id, status);
+
+alter table public.caregiver_links enable row level security;
+drop policy if exists "Patient manages own caregiver links" on public.caregiver_links;
+create policy "Patient manages own caregiver links"
+  on public.caregiver_links for all
+  using (auth.uid() = patient_id)
+  with check (auth.uid() = patient_id);
+drop policy if exists "Caregiver sees invites for their email" on public.caregiver_links;
+create policy "Caregiver sees invites for their email"
+  on public.caregiver_links for select
+  using (
+    auth.uid() = caregiver_user_id
+    or lower(coalesce(auth.jwt() ->> 'email', '')) = caregiver_email
+  );
+drop policy if exists "Caregiver responds to invite" on public.caregiver_links;
+create policy "Caregiver responds to invite"
+  on public.caregiver_links for update
+  using (
+    status = 'pending'
+    and lower(coalesce(auth.jwt() ->> 'email', '')) = caregiver_email
+  )
+  with check (
+    caregiver_user_id = auth.uid()
+    and status in ('accepted', 'declined')
+  );
+
+-- Column guard: a responding caregiver may only set status/responded_at/
+-- caregiver_user_id(=self)/updated_at — never rewrite patient or email.
+create or replace function public.guard_caregiver_link_response()
+returns trigger language plpgsql as $$
+begin
+  if auth.uid() is not null and auth.uid() <> old.patient_id then
+    if new.patient_id <> old.patient_id
+       or new.caregiver_email <> old.caregiver_email
+       or new.caregiver_name <> old.caregiver_name
+       or new.patient_name <> old.patient_name
+       or new.created_at <> old.created_at then
+      raise exception 'caregiver may only accept or decline the invite';
+    end if;
+    if new.caregiver_user_id is distinct from auth.uid() then
+      raise exception 'caregiver_user_id must be the responding user';
+    end if;
+  end if;
+  new.updated_at = now();
+  return new;
+end;
+$$;
+drop trigger if exists caregiver_links_guard on public.caregiver_links;
+create trigger caregiver_links_guard
+  before update on public.caregiver_links
+  for each row execute function public.guard_caregiver_link_response();
+
+-- ─── Expo push tokens (one row per device token) ───────────────────────────
+create table if not exists public.push_tokens (
+  token text primary key,
+  user_id uuid not null references auth.users(id) on delete cascade,
+  platform text default '',
+  created_at timestamptz default now(),
+  updated_at timestamptz default now()
+);
+create index if not exists push_tokens_user on public.push_tokens(user_id);
+alter table public.push_tokens enable row level security;
+drop policy if exists "Users manage own push tokens" on public.push_tokens;
+create policy "Users manage own push tokens"
+  on public.push_tokens for all
+  using (auth.uid() = user_id)
+  with check (auth.uid() = user_id);
+-- NOTE: the api-server reads caregiver tokens with the service-role key
+-- (server env only). Without it, push honestly reports not_configured and
+-- email remains the channel. Tokens are never readable by other users.
+
+-- ─── Alert delivery history (per channel, honest status) ───────────────────
+create table if not exists public.alert_deliveries (
+  id uuid primary key default uuid_generate_v4(),
+  patient_id uuid not null references auth.users(id) on delete cascade,
+  caregiver_link_id uuid references public.caregiver_links(id) on delete set null,
+  caregiver_user_id uuid references auth.users(id) on delete set null,
+  caregiver_email text default '',
+  caregiver_name text default '',
+  channel text not null check (channel in ('push', 'email', 'sms')),
+  status text not null check (status in ('sent', 'failed', 'no_app', 'not_configured', 'skipped')),
+  detail text default '',
+  level text default 'alert',
+  created_at timestamptz default now()
+);
+create index if not exists alert_deliveries_patient_time
+  on public.alert_deliveries(patient_id, created_at desc);
+alter table public.alert_deliveries enable row level security;
+drop policy if exists "Patient sees own alert deliveries" on public.alert_deliveries;
+create policy "Patient sees own alert deliveries"
+  on public.alert_deliveries for select using (auth.uid() = patient_id);
+drop policy if exists "Caregiver sees deliveries to them" on public.alert_deliveries;
+create policy "Caregiver sees deliveries to them"
+  on public.alert_deliveries for select using (auth.uid() = caregiver_user_id);
+drop policy if exists "Patient records own alert deliveries" on public.alert_deliveries;
+create policy "Patient records own alert deliveries"
+  on public.alert_deliveries for insert with check (auth.uid() = patient_id);

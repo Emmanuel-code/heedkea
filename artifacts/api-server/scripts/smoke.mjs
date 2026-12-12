@@ -89,7 +89,7 @@ try {
     check(`OTP route deleted: POST ${p} -> 404`, r.status === 404, `got ${r.status}`);
   }
 
-  for (const p of ["/api/notify/caregiver", "/api/notify/emergency"]) {
+  for (const p of ["/api/notify/caregiver", "/api/notify/emergency", "/api/caregivers/invite"]) {
     const r = await call("POST", p, { headers: { "Content-Type": "application/json" }, body: {} });
     check(`unauthenticated ${p} -> 401`, r.status === 401, `got ${r.status}`);
   }
@@ -104,9 +104,9 @@ try {
   check("CORS evil origin -> 403", evil.status === 403, `got ${evil.status}`);
 
   const privacy = await call("GET", "/privacy");
-  check("privacy names Arkesel primary + RevenueCat + WhatsApp, no stale at-rest claim",
-    privacy.text.includes("Arkesel") && privacy.text.includes("RevenueCat")
-    && privacy.text.includes("WhatsApp") && privacy.text.includes("Twilio")
+  check("privacy names Expo push + Resend + RevenueCat + WhatsApp, no Twilio, no stale at-rest claim",
+    privacy.text.includes("Expo") && privacy.text.includes("Resend") && privacy.text.includes("RevenueCat")
+    && privacy.text.includes("WhatsApp") && !privacy.text.includes("Twilio")
     && !privacy.text.includes("encrypted at rest"));
 
   // HEIC passes mime validation (503 = only the missing Gemini key stops it);
@@ -177,6 +177,7 @@ try {
     capped.status === 200 && capped.body?.contactsNotified === 3
     && capped.body?.failures?.includes("account_hourly_cap"),
     `notified=${capped.body?.contactsNotified} failures=${JSON.stringify(capped.body?.failures)}`);
+
 
   // Account deletion without service role: honest partial, shops included.
   const del = await call("DELETE", "/api/auth/account", { headers: auth });
@@ -253,6 +254,28 @@ try {
     } catch { await new Promise((r) => setTimeout(r, 200)); }
   }
   check("healthz ok when everything configured", health2?.status === "ok", JSON.stringify(health2));
+
+  // Email caregiver (fully configured): email sends, push honestly
+  // no_app because no accepted caregiver link exists in the stub.
+  const emailCg = await fetch(`http://127.0.0.1:${port2}/api/notify/caregiver`, {
+    method: "POST", headers: auth,
+    body: JSON.stringify({ caregiverName: "Mum", caregiverEmail: "mum@example.com", patientName: "P", message: "hi", level: "critical" }),
+  });
+  const emailCgBody = await emailCg.json().catch(() => null);
+  check("email caregiver -> email sent + push no_app channelStatus",
+    emailCg.status === 200 && emailCgBody?.results?.[0]?.channelStatus?.email === "sent"
+    && emailCgBody?.results?.[0]?.channelStatus?.push === "no_app",
+    `got ${emailCg.status} ${JSON.stringify(emailCgBody?.results?.[0]?.channelStatus)}`);
+
+  // Caregiver invite by email: creates pending link + sends invite email.
+  const invite = await fetch(`http://127.0.0.1:${port2}/api/caregivers/invite`, {
+    method: "POST", headers: auth,
+    body: JSON.stringify({ email: "auntie@example.com", name: "Auntie", patientName: "P" }),
+  });
+  const inviteBody = await invite.json().catch(() => null);
+  check("caregiver invite -> pending + emailSent",
+    invite.status === 200 && inviteBody?.ok === true && inviteBody?.status === "pending" && inviteBody?.emailSent === true,
+    `got ${invite.status} ${JSON.stringify(inviteBody)}`);
   const del2 = await fetch(`http://127.0.0.1:${port2}/api/auth/account`, { method: "DELETE", headers: auth });
   const del2Body = await del2.json().catch(() => null);
   check("deletion with service role -> complete (auth user removed)",

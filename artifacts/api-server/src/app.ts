@@ -103,8 +103,8 @@ app.use(
 app.get("/privacy", (_req, res) => {
   res.setHeader("Content-Type", "text/html; charset=utf-8");
   // Keep in sync with docs/privacy.html (the canonical policy). Processors
-  // named here must match reality: Arkesel is the PRIMARY SMS provider,
-  // Twilio only a fallback when configured.
+  // named here must match reality: email (Resend) + in-app push (Expo)
+  // are the alert channels; SMS is optional Arkesel later, no Twilio.
   res.send(`<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -124,7 +124,7 @@ app.get("/privacy", (_req, res) => {
   <h2>1. Information We Collect</h2>
   <p>HEEDKEA stores health data you enter or scan: glucose and blood pressure readings, medication schedules, symptoms, lab documents and photos you upload, voice recordings you make for voice logging, and profile details such as your name, age, condition, and caregiver contact details. If you use SOS, HEEDKEA accesses your device location at that moment to include it in the emergency message. HEEDKEA is for adults aged 18 and over.</p>
   <h2>2. Where Your Data Goes (Third Parties)</h2>
-  <p>Core tracking works on your device with no account. When you use connected features, data is shared with the service providers that power them, only for that feature: <strong>Supabase</strong> (account sign-in, including phone sign-in codes, and optional cloud sync of your health records); <strong>Arkesel</strong> (primary provider for caregiver/emergency SMS alerts); <strong>Twilio</strong> (fallback SMS provider, only if the primary send fails and it is configured); <strong>Resend</strong> (alert and account emails); <strong>Groq</strong> (AI companion chat text, and voice-logging audio for transcription); <strong>Google Gemini</strong> (meal, glucometer, and lab-document images you submit for AI analysis); <strong>RevenueCat</strong> and the Apple App Store / Google Play (subscription purchases and entitlement checks); and <strong>WhatsApp</strong> or your SMS app (emergency messages you choose to send to caregivers \u2014 these open in that app for you to send). We do not sell your health data, and we do not share it with advertisers or data brokers.</p>
+  <p>Core tracking works on your device with no account. When you use connected features, data is shared with the service providers that power them, only for that feature: <strong>Supabase</strong> (account sign-in, including phone sign-in codes, and optional cloud sync of your health records); <strong>Expo</strong> push notifications (in-app caregiver alerts to caregivers who accepted an invite); <strong>Resend</strong> (caregiver invite, alert and account emails); <strong>Arkesel</strong> (only if SMS alerts are enabled later); <strong>Groq</strong> (AI companion chat text, and voice-logging audio for transcription); <strong>Google Gemini</strong> (meal, glucometer, and lab-document images you submit for AI analysis); <strong>RevenueCat</strong> and the Apple App Store / Google Play (subscription purchases and entitlement checks); and <strong>WhatsApp</strong> or your SMS app (emergency messages you choose to send to caregivers \u2014 these open in that app for you to send). We do not sell your health data, and we do not share it with advertisers or data brokers.</p>
   <h2>3. Caregiver Alerts</h2>
   <p>If you add a caregiver, HEEDKEA may send them alert messages (by SMS, email, or a WhatsApp/SMS compose screen you confirm) that can include your name, the reading that triggered the alert, and \u2014 during SOS \u2014 your location. Only add caregivers who have agreed to receive these alerts. You can remove caregivers or change the contact method at any time in Settings.</p>
   <h2>4. Photos, Audio, and Location</h2>

@@ -2,8 +2,9 @@ import { logger } from "./logger.js";
 import { fetchWithTimeout } from "./security.js";
 
 /**
- * SMS provider (Emmanuel's call, 12 Dec: Arkesel primary — Ghana pricing,
- * MoMo top-up; Twilio only as an optional fallback if its env is set).
+ * SMS provider (Emmanuel's call, 12 Dec: alerts go by email + in-app push
+ * for now; SMS is OPTIONAL Arkesel later — Ghana pricing, MoMo top-up.
+ * No Twilio dependency anywhere.)
  *
  * Arkesel v2 send shape verified against Arkesel's public docs
  * (developers.arkesel.com + arkesel.com developer guides, Dec 2026):
@@ -16,13 +17,13 @@ import { fetchWithTimeout } from "./security.js";
  * callers, unauthenticated SMS-bomb surface) — phone sign-in codes are
  * Supabase Auth's, delivered by Supabase's own provider config.
  *
- * Without ARKESEL_API_KEY + ARKESEL_SENDER_ID (and no Twilio fallback env)
- * sends return an honest sms_not_configured error — never fake success.
+ * Without ARKESEL_API_KEY + ARKESEL_SENDER_ID sends return an honest
+ * sms_not_configured error — never fake success. Email/push still work.
  */
 
 export interface SmsResult {
   ok: boolean;
-  provider?: "arkesel" | "twilio";
+  provider?: "arkesel";
   id?: string;
   error?: string;
 }
@@ -31,14 +32,9 @@ export function arkeselConfigured(): boolean {
   return Boolean(process.env.ARKESEL_API_KEY && process.env.ARKESEL_SENDER_ID);
 }
 
-export function twilioConfigured(): boolean {
-  return Boolean(
-    process.env.TWILIO_ACCOUNT_SID && process.env.TWILIO_AUTH_TOKEN && process.env.TWILIO_FROM_NUMBER,
-  );
-}
 
 export function smsConfigured(): boolean {
-  return arkeselConfigured() || twilioConfigured();
+  return arkeselConfigured();
 }
 
 /** Arkesel expects international format; accept +233…, 233…, or local 0…. */
@@ -95,47 +91,11 @@ async function sendViaArkesel(to: string, body: string): Promise<SmsResult> {
   }
 }
 
-async function sendViaTwilio(to: string, body: string): Promise<SmsResult> {
-  const sid = process.env.TWILIO_ACCOUNT_SID!;
-  const auth = Buffer.from(`${sid}:${process.env.TWILIO_AUTH_TOKEN}`).toString("base64");
-  try {
-    const resp = await fetchWithTimeout(
-      `https://api.twilio.com/2010-04-01/Accounts/${sid}/Messages.json`,
-      {
-        method: "POST",
-        headers: { Authorization: `Basic ${auth}`, "Content-Type": "application/x-www-form-urlencoded" },
-        body: new URLSearchParams({
-          To: to.startsWith("+") ? to : `+${normalizePhone(to)}`,
-          From: process.env.TWILIO_FROM_NUMBER!,
-          Body: body.slice(0, 1000),
-        }).toString(),
-      },
-      6_000,
-    );
-    const data: unknown = await resp.json().catch(() => ({}));
-    if (!resp.ok) {
-      logger.warn({ status: resp.status }, "Twilio SMS rejected");
-      return { ok: false, provider: "twilio", error: `sms_http_${resp.status}` };
-    }
-    return { ok: true, provider: "twilio", id: (data as { sid?: string })?.sid };
-  } catch (err) {
-    logger.warn({ err }, "Twilio SMS request failed");
-    return { ok: false, provider: "twilio", error: "sms_network_error" };
-  }
-}
-
 /**
- * Send one SMS: Arkesel first; Twilio only if Arkesel is unconfigured or
- * the Arkesel send fails AND Twilio env is present.
+ * Send one SMS via Arkesel when configured; honest sms_not_configured
+ * otherwise (email + in-app push are the primary alert channels).
  */
 export async function sendSms(to: string, body: string): Promise<SmsResult> {
-  if (arkeselConfigured()) {
-    const result = await sendViaArkesel(to, body);
-    if (result.ok) return result;
-    if (!twilioConfigured()) return result;
-    logger.warn("Arkesel send failed; trying Twilio fallback");
-    return sendViaTwilio(to, body);
-  }
-  if (twilioConfigured()) return sendViaTwilio(to, body);
-  return { ok: false, error: "sms_not_configured" };
+  if (!arkeselConfigured()) return { ok: false, error: "sms_not_configured" };
+  return sendViaArkesel(to, body);
 }

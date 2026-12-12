@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import {
   ScrollView,
   StyleSheet,
@@ -21,16 +21,80 @@ import { useApp } from "@/context/AppContext";
 import { GradientCard } from "@/components/GradientCard";
 import * as Haptics from "expo-haptics";
 import { canAddCaregiver, distinctCaregiverCount, MAX_AUTOMATIC_ALERT_CONTACTS } from "@/lib/proGates";
+import {
+  CaregiverLink, AlertDelivery, fetchMyCaregiverLinks, fetchPendingInvitesForMe,
+  respondToInvite, revokeCaregiverLink, inviteCaregiverByEmail, fetchAlertDeliveries,
+  linkStatusLabel, deliveryStatusLabel,
+} from "@/lib/caregiverLinks";
 
 export default function CaregiversScreen() {
   const colors = useColors();
   const insets = useSafeAreaInsets();
-  const { profile, updateProfile, isPro, glucoseReadings, bpReadings, authMode } = useApp();
+  const { profile, updateProfile, isPro, glucoseReadings, bpReadings, authMode, cloudUserId } = useApp();
 
   const [isAdding, setIsAdding] = useState(false);
   const [newName, setNewName] = useState("");
   const [newPhone, setNewPhone] = useState("");
   const [newEmail, setNewEmail] = useState("");
+  const [links, setLinks] = useState<CaregiverLink[]>([]);
+  const [pendingForMe, setPendingForMe] = useState<CaregiverLink[]>([]);
+  const [deliveries, setDeliveries] = useState<AlertDelivery[]>([]);
+  const [inviteEmail, setInviteEmail] = useState("");
+  const [inviteName, setInviteName] = useState("");
+  const [inviteBusy, setInviteBusy] = useState(false);
+  const [linksError, setLinksError] = useState("");
+
+  const refreshLinks = useCallback(async () => {
+    if (authMode !== "account" || !cloudUserId) return;
+    try {
+      const [mine, forMe, hist] = await Promise.all([
+        fetchMyCaregiverLinks(cloudUserId),
+        fetchPendingInvitesForMe(),
+        fetchAlertDeliveries(cloudUserId).catch(() => [] as AlertDelivery[]),
+      ]);
+      setLinks(mine); setPendingForMe(forMe); setDeliveries(hist); setLinksError("");
+    } catch {
+      setLinksError("Caregiver invites could not be loaded. Check your connection — if this keeps happening, the database update may not be applied yet.");
+    }
+  }, [authMode, cloudUserId]);
+
+  useEffect(() => { refreshLinks(); }, [refreshLinks]);
+
+  const handleInvite = async () => {
+    const email = inviteEmail.trim().toLowerCase();
+    if (!email) { Alert.alert("Missing email", "Enter your caregiver's email address."); return; }
+    // Free-plan gate: inviting an already-saved caregiver is the same
+    // person (allowed); a brand-new caregiver beyond 1 needs PRO.
+    const alreadySaved =
+      profile.caregiverEmail?.trim().toLowerCase() === email ||
+      profile.caregivers.some((c) => c.email?.trim().toLowerCase() === email) ||
+      links.some((l) => l.caregiver_email === email);
+    if (!alreadySaved && !canAddCaregiver(isPro, profile)) { showProGate(); return; }
+    setInviteBusy(true);
+    const result = await inviteCaregiverByEmail({
+      email, name: inviteName, patientName: profile.name || "A HEEDKEA user",
+    });
+    setInviteBusy(false);
+    Alert.alert(result.ok ? "Caregiver invite" : "Invite not sent", result.message);
+    if (result.ok) { setInviteEmail(""); setInviteName(""); refreshLinks(); }
+  };
+
+  const handleRespond = async (link: CaregiverLink, accept: boolean) => {
+    const result = await respondToInvite(link.id, accept);
+    Alert.alert(accept ? "Caregiver invite" : "Invite declined", result.message);
+    refreshLinks();
+  };
+
+  const handleRevoke = (link: CaregiverLink) => {
+    Alert.alert("Remove caregiver link?", `${link.caregiver_name || link.caregiver_email} will stop receiving in-app alerts. Email alerts to saved contacts are separate.`, [
+      { text: "Cancel", style: "cancel" },
+      { text: "Remove", style: "destructive", onPress: async () => {
+        const result = await revokeCaregiverLink(link.id);
+        Alert.alert("Caregiver link", result.message);
+        refreshLinks();
+      } },
+    ]);
+  };
 
   const caregiverCount = distinctCaregiverCount(profile);
   const hasPrimaryCaregiver = !!(profile.caregiverPhone?.trim() || profile.caregiverEmail?.trim());
@@ -198,7 +262,7 @@ export default function CaregiversScreen() {
                 You are in local mode — automatic alerts are off
               </Text>
               <Text style={{ fontSize: 13, fontFamily: "Inter_400Regular", color: colors.foreground, lineHeight: 19, marginTop: 4 }}>
-                Automatic SMS/email caregiver alerts need a cloud account, because they are sent by HEEDKEA's server. In local mode HEEDKEA cannot send them for you: SOS and summaries open a WhatsApp/SMS/email message for you to send yourself, and a critical reading logged here will not automatically message your caregiver. Create a cloud account in Settings if you want automatic alerts.
+                Automatic in-app/email caregiver alerts need a cloud account, because they are sent by HEEDKEA's server. In local mode HEEDKEA cannot send them for you: SOS and summaries open a WhatsApp/SMS/email message for you to send yourself, and a critical reading logged here will not automatically message your caregiver. Create a cloud account in Settings if you want automatic alerts.
               </Text>
             </View>
           )}
@@ -219,6 +283,106 @@ export default function CaregiversScreen() {
           <View style={{ marginBottom: 16, padding: 12, borderRadius: 12, backgroundColor: colors.warning + "22", borderWidth: 1, borderColor: colors.warning }}>
             <Text style={{ fontSize: 13, fontFamily: "Inter_400Regular", color: colors.foreground, lineHeight: 19 }}>
               You have {caregiverCount} caregivers saved. Automatic alerts go to the first {MAX_AUTOMATIC_ALERT_CONTACTS} contacts only (primary caregiver first, then this list in order) — the rest will not receive automatic alerts.
+            </Text>
+          </View>
+        )}
+
+        {authMode === "account" && pendingForMe.length > 0 && (
+          <View style={{ marginBottom: 16, padding: 16, borderRadius: 16, backgroundColor: colors.accent + "14", borderWidth: 1, borderColor: colors.accent }}>
+            <Text style={{ fontSize: 16, fontFamily: "Inter_700Bold", color: colors.foreground, marginBottom: 6 }}>
+              Caregiver invite{pendingForMe.length > 1 ? "s" : ""} for you
+            </Text>
+            {pendingForMe.map((link) => (
+              <View key={link.id} style={{ marginTop: 10 }}>
+                <Text style={{ fontSize: 14, fontFamily: "Inter_400Regular", color: colors.foreground, lineHeight: 20 }}>
+                  {link.patient_name || "A HEEDKEA user"} invited you as their caregiver. If you accept, critical and SOS alerts reach you in this app and by email — they can include the reading and, during SOS, their location.
+                </Text>
+                <View style={{ flexDirection: "row", gap: 10, marginTop: 10 }}>
+                  <TouchableOpacity
+                    style={{ flex: 1, minHeight: 52, borderRadius: 12, alignItems: "center", justifyContent: "center", backgroundColor: "#0369A1" }}
+                    onPress={() => handleRespond(link, true)} accessibilityRole="button"
+                    accessibilityLabel={`Accept caregiver invite from ${link.patient_name || "HEEDKEA user"}`}
+                  >
+                    <Text style={{ color: "#fff", fontSize: 15, fontFamily: "Inter_600SemiBold" }}>Accept</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    style={{ flex: 1, minHeight: 52, borderRadius: 12, alignItems: "center", justifyContent: "center", backgroundColor: colors.muted }}
+                    onPress={() => handleRespond(link, false)} accessibilityRole="button"
+                    accessibilityLabel={`Decline caregiver invite from ${link.patient_name || "HEEDKEA user"}`}
+                  >
+                    <Text style={{ color: colors.foreground, fontSize: 15, fontFamily: "Inter_600SemiBold" }}>Decline</Text>
+                  </TouchableOpacity>
+                </View>
+              </View>
+            ))}
+          </View>
+        )}
+
+        {authMode === "account" && (
+          <View style={{ marginBottom: 16, padding: 16, borderRadius: 16, backgroundColor: colors.card, borderWidth: 1, borderColor: colors.border }}>
+            <Text style={{ fontSize: 16, fontFamily: "Inter_700Bold", color: colors.foreground }}>Invite caregiver by email</Text>
+            <Text style={{ fontSize: 13, fontFamily: "Inter_400Regular", color: colors.mutedForeground, lineHeight: 19, marginTop: 4, marginBottom: 12 }}>
+              They install HEEDKEA, sign in with that email, and accept here in Circle of Care. Then alerts reach them in-app and by email. Alerting is free — PRO only lifts the 1-caregiver limit.
+            </Text>
+            <TextInput
+              style={[styles.input, { backgroundColor: colors.muted, color: colors.foreground, borderColor: colors.border, marginBottom: 10 }]}
+              placeholder="Caregiver name (optional)"
+              placeholderTextColor={colors.mutedForeground}
+              value={inviteName} onChangeText={setInviteName}
+              accessibilityLabel="Caregiver name for invite"
+            />
+            <TextInput
+              style={[styles.input, { backgroundColor: colors.muted, color: colors.foreground, borderColor: colors.border, marginBottom: 12 }]}
+              placeholder="caregiver@example.com"
+              placeholderTextColor={colors.mutedForeground}
+              value={inviteEmail} onChangeText={setInviteEmail}
+              keyboardType="email-address" autoCapitalize="none" autoCorrect={false}
+              accessibilityLabel="Caregiver email for invite"
+            />
+            <TouchableOpacity
+              style={{ minHeight: 52, borderRadius: 12, alignItems: "center", justifyContent: "center", backgroundColor: "#0369A1", opacity: inviteBusy ? 0.7 : 1 }}
+              onPress={handleInvite} disabled={inviteBusy} accessibilityRole="button"
+              accessibilityLabel="Send caregiver email invite"
+            >
+              <Text style={{ color: "#fff", fontSize: 15, fontFamily: "Inter_600SemiBold" }}>{inviteBusy ? "Sending invite…" : "Send invite"}</Text>
+            </TouchableOpacity>
+            {linksError ? (
+              <Text style={{ fontSize: 13, fontFamily: "Inter_400Regular", color: colors.destructive, marginTop: 10, lineHeight: 19 }}>{linksError}</Text>
+            ) : null}
+            {links.map((link) => (
+              <View key={link.id} style={{ flexDirection: "row", alignItems: "center", gap: 10, marginTop: 14, paddingTop: 12, borderTopWidth: 1, borderTopColor: colors.border }}>
+                <Ionicons name={link.status === "accepted" ? "notifications" : "mail-outline"} size={20} color={link.status === "accepted" ? colors.success : colors.mutedForeground} />
+                <View style={{ flex: 1 }}>
+                  <Text style={{ fontSize: 14, fontFamily: "Inter_600SemiBold", color: colors.foreground }}>
+                    {link.caregiver_name || link.caregiver_email}
+                  </Text>
+                  <Text style={{ fontSize: 12, fontFamily: "Inter_400Regular", color: colors.mutedForeground }}>
+                    {link.caregiver_email} · {linkStatusLabel(link.status)}
+                  </Text>
+                </View>
+                <TouchableOpacity onPress={() => handleRevoke(link)} style={styles.iconBtn} accessibilityRole="button" accessibilityLabel={`Remove caregiver link for ${link.caregiver_email}`}>
+                  <Ionicons name="trash-outline" size={20} color={colors.destructive} />
+                </TouchableOpacity>
+              </View>
+            ))}
+          </View>
+        )}
+
+        {authMode === "account" && deliveries.length > 0 && (
+          <View style={{ marginBottom: 16, padding: 16, borderRadius: 16, backgroundColor: colors.card, borderWidth: 1, borderColor: colors.border }}>
+            <Text style={{ fontSize: 16, fontFamily: "Inter_700Bold", color: colors.foreground, marginBottom: 8 }}>Recent alert deliveries</Text>
+            {deliveries.slice(0, 10).map((d) => (
+              <View key={d.id} style={{ paddingVertical: 6, borderTopWidth: 1, borderTopColor: colors.border }}>
+                <Text style={{ fontSize: 13, fontFamily: "Inter_600SemiBold", color: colors.foreground }}>
+                  {deliveryStatusLabel(d.channel, d.status)} — {d.caregiver_name || d.caregiver_email || "caregiver"}
+                </Text>
+                <Text style={{ fontSize: 12, fontFamily: "Inter_400Regular", color: colors.mutedForeground }}>
+                  {new Date(d.created_at).toLocaleString()} · {d.level}
+                </Text>
+              </View>
+            ))}
+            <Text style={{ fontSize: 12, fontFamily: "Inter_400Regular", color: colors.mutedForeground, marginTop: 8, lineHeight: 17 }}>
+              “Sent” means the channel accepted the alert — it does not prove your caregiver saw it.
             </Text>
           </View>
         )}

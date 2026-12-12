@@ -1,7 +1,8 @@
 import { Router } from "express";
 import { logger } from "../lib/logger.js";
 import { normalizeValidPhone, sendSms } from "../lib/sms.js";
-import { createAuthedSupabaseClient } from "../lib/supabase.js";
+import { createAuthedSupabaseClient, createServiceSupabaseClient } from "../lib/supabase.js";
+import { sendExpoPush } from "../lib/push.js";
 import {
   asyncHandler,
   boundedString,
@@ -30,8 +31,11 @@ const router = Router();
  *   partial result — never a 400 that kills the whole dispatch. Invalid or
  *   unbound contacts fail individually; the rest still send. Per-contact
  *   sent/failed is reported honestly. Provider timeouts are 6s, so worst
- *   case (Arkesel timeout + Twilio fallback timeout) is ~12s, well under
- *   the client timeout.
+ *   case (provider timeouts) is well under the client timeout.
+ * - Channels (12 Dec direction): in-app Expo push to ACCEPTED caregiver
+ *   links + email (Resend) fallback; SMS is optional Arkesel only.
+ *   Per-channel status (sent/failed/no_app/not_configured) is returned
+ *   and recorded in alert_deliveries — never a blended fake "sent".
  * - Recipients are normalized (Ghana local 0… -> 233…) and, when the
  *   account has caregivers stored in user_profiles, BOUND to them: a
  *   recipient that is not a stored caregiver is refused. When no stored
@@ -244,6 +248,17 @@ async function loadBoundRecipients(req: { headers: { authorization?: string } })
         if (cg && typeof cg === "object") add(cg.phone, cg.email);
       }
     }
+    // Invited/linked caregivers are bound recipients too, even before the
+    // profile caregivers list syncs.
+    try {
+      const { data: links } = await client
+        .from("caregiver_links")
+        .select("caregiver_email")
+        .in("status", ["pending", "accepted"]);
+      for (const l of links ?? []) {
+        if (typeof l.caregiver_email === "string") emails.add(l.caregiver_email.toLowerCase());
+      }
+    } catch { /* table may not exist until schema re-run */ }
     if (phones.size === 0 && emails.size === 0) return { phones: null, emails: null };
     return { phones, emails };
   } catch (err) {
@@ -252,11 +267,15 @@ async function loadBoundRecipients(req: { headers: { authorization?: string } })
   }
 }
 
+type ChannelStatus = "sent" | "failed" | "no_app" | "not_configured" | "skipped";
+
 interface ContactResult {
   name: string;
   status: "sent" | "failed" | "skipped";
   channels: string[];
   failures: string[];
+  /** Honest per-channel outcome, e.g. { push: "no_app", email: "sent" }. */
+  channelStatus: Partial<Record<"push" | "email" | "sms", ChannelStatus>>;
 }
 
 interface DispatchContact {
@@ -272,16 +291,20 @@ interface DispatchContact {
  */
 async function dispatchContacts(args: {
   userId: string;
+  authToken?: string;
   contacts: DispatchContact[];
   bound: BoundRecipients;
   subject: string;
   smsText: string;
+  pushTitle: string;
+  pushBody: string;
+  level: string;
   emailHtmlFor: (contact: DispatchContact) => string;
   emailFrom?: string;
 }): Promise<ContactResult[]> {
   const settled = await Promise.allSettled(
     args.contacts.map(async (contact): Promise<ContactResult> => {
-      const result: ContactResult = { name: contact.name, status: "failed", channels: [], failures: [] };
+      const result: ContactResult = { name: contact.name, status: "failed", channels: [], failures: [], channelStatus: {} };
       if (contact.invalid) {
         result.failures.push(contact.invalid);
         return result;
@@ -292,6 +315,7 @@ async function dispatchContacts(args: {
         jobs.push(
           (async () => {
             if (args.bound.emails && !args.bound.emails.has(email.toLowerCase())) {
+              result.channelStatus.email = "skipped";
               result.failures.push("recipient_not_a_stored_caregiver");
               return;
             }
@@ -306,8 +330,14 @@ async function dispatchContacts(args: {
               html: args.emailHtmlFor(contact),
               from: args.emailFrom,
             });
-            if (sent.ok) result.channels.push("email");
-            else result.failures.push(sent.error ?? "email_failed");
+            if (sent.ok) {
+              result.channels.push("email");
+              result.channelStatus.email = "sent";
+            } else {
+              result.channelStatus.email =
+                sent.error === "email_not_configured" ? "not_configured" : "failed";
+              result.failures.push(sent.error ?? "email_failed");
+            }
           })(),
         );
       }
@@ -325,8 +355,81 @@ async function dispatchContacts(args: {
               return;
             }
             const sent = await sendSms(phone, args.smsText);
-            if (sent.ok) result.channels.push("sms");
-            else result.failures.push(sent.error ?? "sms_failed");
+            if (sent.ok) {
+              result.channels.push("sms");
+              result.channelStatus.sms = "sent";
+            } else {
+              result.channelStatus.sms =
+                sent.error === "sms_not_configured" ? "not_configured" : "failed";
+              result.failures.push(sent.error ?? "sms_failed");
+            }
+          })(),
+        );
+      }
+      if (contact.email) {
+        const email = contact.email.toLowerCase();
+        jobs.push(
+          (async () => {
+            // Push needs the service-role client to read the caregiver's
+            // tokens (RLS keeps tokens private to their owner). Without
+            // it, say so — email remains the working channel.
+            const service = createServiceSupabaseClient();
+            if (!service) {
+              result.channelStatus.push = "not_configured";
+              result.failures.push("push_not_configured");
+              return;
+            }
+            try {
+              const { data: link } = await service
+                .from("caregiver_links")
+                .select("id, caregiver_user_id")
+                .eq("patient_id", args.userId)
+                .eq("caregiver_email", email)
+                .eq("status", "accepted")
+                .maybeSingle();
+              if (!link?.caregiver_user_id) {
+                result.channelStatus.push = "no_app";
+                result.failures.push("push_no_app");
+                return;
+              }
+              const { data: tokenRows } = await service
+                .from("push_tokens")
+                .select("token")
+                .eq("user_id", link.caregiver_user_id);
+              const tokens = (tokenRows ?? []).map((r) => r.token).filter(Boolean);
+              if (tokens.length === 0) {
+                result.channelStatus.push = "no_app";
+                result.failures.push("push_no_app");
+                return;
+              }
+              const cap = reserveMessage(args.userId, `push:${email}`);
+              if (cap) {
+                result.channelStatus.push = "skipped";
+                result.failures.push(cap);
+                return;
+              }
+              const sent = await sendExpoPush({
+                tokens,
+                title: args.pushTitle,
+                body: args.pushBody,
+                data: { type: "caregiver_alert", level: args.level },
+              });
+              if (sent.deadTokens.length > 0) {
+                await service.from("push_tokens").delete().in("token", sent.deadTokens)
+                  .then(() => {}, () => {});
+              }
+              if (sent.ok) {
+                result.channels.push("push");
+                result.channelStatus.push = "sent";
+              } else {
+                result.channelStatus.push = "failed";
+                result.failures.push(sent.error ?? "push_failed");
+              }
+            } catch (err) {
+              logger.warn({ err }, "Caregiver push lookup/send failed");
+              result.channelStatus.push = "failed";
+              result.failures.push("push_failed");
+            }
           })(),
         );
       }
@@ -335,11 +438,38 @@ async function dispatchContacts(args: {
       return result;
     }),
   );
-  return settled.map((s, i) =>
+  const results = settled.map((s, i) =>
     s.status === "fulfilled"
       ? s.value
-      : { name: args.contacts[i].name, status: "failed" as const, channels: [], failures: ["dispatch_error"] },
+      : { name: args.contacts[i].name, status: "failed" as const, channels: [], failures: ["dispatch_error"], channelStatus: {} },
   );
+  // Alert history: one row per attempted channel, honest status.
+  // Best-effort — history must never break the alert itself.
+  try {
+    const rows = results.flatMap((r, i) =>
+      (Object.entries(r.channelStatus) as Array<[string, ChannelStatus]>).map(([channel, status]) => ({
+        patient_id: args.userId,
+        caregiver_email: (args.contacts[i].email ?? "").toLowerCase(),
+        caregiver_name: r.name,
+        channel,
+        status,
+        detail: r.failures.join(",").slice(0, 300),
+        level: args.level,
+      })),
+    );
+    if (rows.length > 0) {
+      const client =
+        createServiceSupabaseClient() ??
+        (args.authToken ? createAuthedSupabaseClient(args.authToken) : null);
+      if (client) {
+        const { error } = await client.from("alert_deliveries").insert(rows);
+        if (error) logger.warn({ err: error.message }, "alert_deliveries insert failed (schema re-run needed?)");
+      }
+    }
+  } catch (err) {
+    logger.warn({ err }, "alert_deliveries recording failed");
+  }
+  return results;
 }
 
 /**
@@ -384,10 +514,14 @@ router.post(
     const bound = await loadBoundRecipients(req);
     const [result] = await dispatchContacts({
       userId: req.authUserId!,
+      authToken: (req.headers.authorization ?? "").replace(/^Bearer\s+/i, ""),
       contacts: [{ name: caregiverName, phone: caregiverPhone, email: caregiverEmail }],
       bound,
       subject,
       smsText: `[HEEDKEA] ${subject}: ${message}`,
+      pushTitle: level === "critical" ? "🚨 HEEDKEA critical alert" : "HEEDKEA health alert",
+      pushBody: `${patientName}: ${message}`,
+      level,
       emailHtmlFor: () =>
         alertEmailHtml({ caregiverName, patientName, message, emergency: level === "critical" }),
     });
@@ -406,7 +540,7 @@ router.post(
               ? "recipient_not_a_stored_caregiver"
               : "delivery_failed",
         message: notConfigured
-          ? "Notification channels are not configured on the server (RESEND_API_KEY and/or ARKESEL_API_KEY + ARKESEL_SENDER_ID)."
+          ? "Notification channels are not configured on the server (RESEND_API_KEY for email, SUPABASE_SERVICE_ROLE_KEY for in-app push; SMS is optional Arkesel)."
           : capped
             ? "Alert message limit reached for this account or recipient. Please wait before sending more, or contact your caregiver directly."
             : unbound
@@ -478,6 +612,7 @@ router.post(
       status: "skipped" as const,
       channels: [],
       failures: [`over_${MAX_CONTACTS}_contact_limit`],
+      channelStatus: {},
     }));
 
     const incidentId = `inc_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
@@ -490,9 +625,13 @@ router.post(
     const bound = await loadBoundRecipients(req);
     const results = await dispatchContacts({
       userId: req.authUserId!,
+      authToken: (req.headers.authorization ?? "").replace(/^Bearer\s+/i, ""),
       contacts: toDispatch,
       bound,
       subject: `CRITICAL EMERGENCY ALERT: ${patientName}`,
+      pushTitle: "🚨 HEEDKEA EMERGENCY",
+      pushBody: `${patientName} needs immediate attention. ${readingValue || message}`,
+      level: "critical",
       smsText:
         `HEEDKEA EMERGENCY: ${patientName} — ${readingValue || "critical reading"}. ${message}` +
         (locationAddress ? ` Location: ${locationAddress}` : ""),
@@ -531,6 +670,120 @@ router.post(
       contactsTotal: allResults.length,
       deliveryChannels: channels,
       serverDispatched: dispatched,
+    });
+  }),
+);
+
+
+/**
+ * POST /api/caregivers/invite — invite a caregiver by email.
+ * Creates/refreshes a pending caregiver_links row (RLS: patient-owned)
+ * and emails them (Resend) how to accept in the app: install HEEDKEA,
+ * sign in with THIS email, Circle of Care → accept. Email failure is
+ * reported honestly; the pending invite still exists in-app.
+ */
+router.post(
+  "/caregivers/invite",
+  requireAuth("Inviting a caregiver needs an account. Sign in first."),
+  caregiverLimit,
+  asyncHandler(async (req, res) => {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const emailRaw = boundedString(body.email, 254) ?? "";
+    const email = emailRaw.trim().toLowerCase();
+    const caregiverName = boundedString(body.name, 120) ?? "";
+    const patientName = boundedString(body.patientName, 120) ?? "A HEEDKEA user";
+    if (!isValidEmail(email)) {
+      return res.status(400).json({ ok: false, error: "invalid_payload", message: "Enter a valid caregiver email address." });
+    }
+    const token = (req.headers.authorization ?? "").replace(/^Bearer\s+/i, "");
+    let client;
+    try {
+      client = createAuthedSupabaseClient(token);
+    } catch {
+      return res.status(503).json({ ok: false, error: "not_configured", message: "Server is not configured for caregiver invites yet." });
+    }
+    // Self-invite is meaningless and would double-alert the patient.
+    const { data: me } = await client.auth.getUser().catch(() => ({ data: { user: null } }));
+    if (me.user?.email && me.user.email.toLowerCase() === email) {
+      return res.status(400).json({ ok: false, error: "self_invite", message: "That is your own email. Invite your caregiver's email instead." });
+    }
+    const { data: existing, error: lookupError } = await client
+      .from("caregiver_links")
+      .select("id, status")
+      .eq("patient_id", req.authUserId!)
+      .eq("caregiver_email", email)
+      .in("status", ["pending", "accepted"])
+      .maybeSingle();
+    if (lookupError) {
+      return res.status(503).json({
+        ok: false, error: "schema_missing",
+        message: "Caregiver invites are not set up on the database yet (re-run supabase_schema.sql).",
+      });
+    }
+    if (existing?.status === "accepted") {
+      return res.json({ ok: true, status: "accepted", emailSent: false, message: "This caregiver already accepted and receives in-app alerts." });
+    }
+    let linkId = existing?.id as string | undefined;
+    if (!linkId) {
+      const { data: inserted, error: insertError } = await client
+        .from("caregiver_links")
+        .insert({
+          patient_id: req.authUserId!,
+          patient_name: patientName,
+          caregiver_email: email,
+          caregiver_name: caregiverName,
+          status: "pending",
+        })
+        .select("id")
+        .single();
+      if (insertError || !inserted) {
+        return res.status(502).json({ ok: false, error: "invite_failed", message: "The invite could not be created. Please try again." });
+      }
+      linkId = inserted.id;
+    } else {
+      await client.from("caregiver_links")
+        .update({ caregiver_name: caregiverName, patient_name: patientName })
+        .eq("id", linkId).then(() => {}, () => {});
+    }
+    const cap = reserveMessage(req.authUserId!, `email:${email}`);
+    let emailSent = false;
+    let emailError: string | undefined;
+    if (cap) {
+      emailError = cap;
+    } else {
+      const sent = await sendResendEmail({
+        to: email,
+        subject: `${patientName} invited you as their HEEDKEA caregiver`,
+        html: `
+          <div style="font-family: sans-serif; max-width: 600px; margin: auto; padding: 24px;">
+            <h2>${escapeHtml(patientName)} invited you as their caregiver on HEEDKEA</h2>
+            <p>Hi ${escapeHtml(caregiverName || "there")},</p>
+            <p>If you accept, HEEDKEA will alert you in the app (and by email) when
+            ${escapeHtml(patientName)} logs a critical glucose or blood-pressure reading, or presses SOS.
+            Alerts can include the reading and, during SOS, their location.</p>
+            <p><strong>To accept:</strong></p>
+            <ol>
+              <li>Install HEEDKEA on your phone.</li>
+              <li>Sign in with this exact email address: <strong>${escapeHtml(email)}</strong></li>
+              <li>Open <strong>Circle of Care</strong> and tap <strong>Accept</strong> on the invite.</li>
+            </ol>
+            <p>Only accept if you know ${escapeHtml(patientName)} and agree to receive these alerts.
+            You can decline in the app, and ${escapeHtml(patientName)} can remove you at any time.</p>
+            <p style="color:#6B7280;font-size:12px;">Sent by HEEDKEA. Do not reply to this email.</p>
+          </div>`,
+      });
+      emailSent = sent.ok;
+      if (!sent.ok) emailError = sent.error ?? "email_failed";
+    }
+    return res.json({
+      ok: true,
+      status: "pending",
+      linkId,
+      emailSent,
+      ...(emailError ? { emailError } : {}),
+      message: emailSent
+        ? `Invite sent to ${email}. They accept in the app after signing in with that email.`
+        : `Invite created for ${email}, but the invite email could not be sent (${emailError}). Tell them to install HEEDKEA, sign in with that email, and accept in Circle of Care.`,
     });
   }),
 );

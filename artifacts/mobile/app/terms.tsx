@@ -46,7 +46,7 @@ export default function TermsOfServiceScreen() {
     },
     {
       title: "9. AI Features and Third-Party Services",
-      body: "AI features send the text, audio, or images you submit to third-party AI providers (Groq and Google Gemini, relayed through our API server hosted with a cloud hosting provider) to generate a response. AI output can be inaccurate and must be checked before you act on it. Cloud sync and sign-in use Supabase; alert SMS uses Arkesel as the primary provider with Twilio as fallback; alert email uses Resend; subscriptions use RevenueCat and the app stores; Apple HealthKit import (iOS, only with your permission) reads glucose and blood pressure samples; marketplace ordering messages a listed pharmacy on WhatsApp, and that pharmacy receives whatever you send it. See the Privacy Policy for the full list.",
+      body: "AI features send the text, audio, or images you submit to third-party AI providers (Groq and Google Gemini, relayed through our API server hosted with a cloud hosting provider) to generate a response. AI output can be inaccurate and must be checked before you act on it. See the Privacy Policy for the full list.",
     },
     {
       title: "10. Emergency Features",

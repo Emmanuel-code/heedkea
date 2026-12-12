@@ -16,10 +16,9 @@ const missing: string[] = [];
 if (!supabaseConfigured) missing.push("SUPABASE_URL/SUPABASE_ANON_KEY (server alerts disabled)");
 if (!process.env.GROQ_API_KEY) missing.push("GROQ_API_KEY (AI chat/voice disabled)");
 if (!process.env.GEMINI_API_KEY) missing.push("GEMINI_API_KEY (meal/lab scans disabled)");
-if (!process.env.RESEND_API_KEY) missing.push("RESEND_API_KEY (alert email disabled)");
-if (!(process.env.ARKESEL_API_KEY && process.env.ARKESEL_SENDER_ID)) {
-  missing.push("ARKESEL_API_KEY/ARKESEL_SENDER_ID (alert SMS disabled; Twilio env is only an optional fallback)");
-}
+if (!process.env.RESEND_API_KEY) missing.push("RESEND_API_KEY (caregiver invite/alert email disabled)");
+if (!process.env.SUPABASE_SERVICE_ROLE_KEY) missing.push("SUPABASE_SERVICE_ROLE_KEY (in-app caregiver push disabled; email still works)");
+// SMS is optional (Arkesel later): absence is not incomplete config.
 if (missing.length > 0) {
   logger.warn({ missing }, "Server starting with incomplete configuration");
 }
