@@ -23,9 +23,12 @@ import {
   speakEmergencyScript,
   stopSpeaking,
   getEmergencyCallScript,
+  EMERGENCY_NUMBER,
+  SOSResult,
 } from "@/services/emergencyService";
+import { formatGlucose } from "@/lib/units";
 
-type SOSPhase = "ready" | "locating" | "broadcasting" | "speaking" | "complete";
+type SOSPhase = "ready" | "confirming" | "locating" | "broadcasting" | "speaking" | "complete";
 
 export default function SOSScreen() {
   const colors = useColors();
@@ -34,10 +37,9 @@ export default function SOSScreen() {
 
   const [phase, setPhase] = useState<SOSPhase>("ready");
   const [locationAddress, setLocationAddress] = useState<string | null>(null);
-  const [contactsNotified, setContactsNotified] = useState(0);
+  const [result, setResult] = useState<SOSResult | null>(null);
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [countdown, setCountdown] = useState(5);
-  const [autoTriggered, setAutoTriggered] = useState(false);
 
   const pulseAnim = useRef(new Animated.Value(1)).current;
   const countdownRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -47,63 +49,103 @@ export default function SOSScreen() {
 
   const readingValue =
     latestGlucose
-      ? `Glucose: ${latestGlucose.value} mg/dL`
+      ? `Glucose: ${formatGlucose(latestGlucose.value, profile.glucoseUnit || "mmol/L")}`
       : latestBP
       ? `BP: ${latestBP.systolic}/${latestBP.diastolic} mmHg`
-      : "Critical vital detected";
+      : "SOS pressed by patient (no recent reading)";
 
-  const caregivers = profile.caregivers ?? [];
-  const hasCaregivers = caregivers.length > 0 || !!profile.caregiverPhone;
-  const contacts = caregivers.length > 0
-    ? caregivers.map((c) => ({ name: c.name, phone: c.phone }))
-    : profile.caregiverPhone
-    ? [{ name: profile.caregiverName || "Caregiver", phone: profile.caregiverPhone }]
-    : [];
+  // Primary caregiver is always included, plus the whole circle (not PRO-gated).
+  const contacts = (() => {
+    const list: { name: string; phone: string; email?: string }[] = [];
+    const seen = new Set<string>();
+    const push = (name: string, phone?: string, email?: string) => {
+      const key = `${phone ?? ""}|${email ?? ""}`;
+      if ((!phone && !email) || seen.has(key)) return;
+      seen.add(key);
+      list.push({ name, phone: phone ?? "", email });
+    };
+    push(profile.caregiverName || "Primary Caregiver", profile.caregiverPhone, profile.caregiverEmail);
+    (profile.caregivers ?? []).forEach((cg) => push(cg.name, cg.phone, cg.email));
+    return list;
+  })();
+  const hasCaregivers = contacts.length > 0;
 
-  // Pulsing animation
+  // Pulsing animation (stopped on phase change/unmount — no stacked loops)
   useEffect(() => {
-    if (phase === "ready") {
-      Animated.loop(
-        Animated.sequence([
-          Animated.timing(pulseAnim, { toValue: 1.08, duration: 1000, useNativeDriver: true }),
-          Animated.timing(pulseAnim, { toValue: 1, duration: 1000, useNativeDriver: true }),
-        ])
-      ).start();
-    } else {
+    if (phase !== "ready") {
       pulseAnim.setValue(1);
+      return;
     }
-    return () => stopSpeaking();
+    const loop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(pulseAnim, { toValue: 1.08, duration: 1000, useNativeDriver: true }),
+        Animated.timing(pulseAnim, { toValue: 1, duration: 1000, useNativeDriver: true }),
+      ])
+    );
+    loop.start();
+    return () => loop.stop();
   }, [phase]);
 
-  const handleSOS = async () => {
+  useEffect(() => () => {
+    stopSpeaking();
+    if (countdownRef.current) clearInterval(countdownRef.current);
+  }, []);
+
+  // Accidental-tap guard: 5s countdown with cancel before anything is sent.
+  const startSOSConfirm = () => {
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
-    setPhase("locating");
+    setPhase("confirming");
+    setCountdown(5);
+    if (countdownRef.current) clearInterval(countdownRef.current);
+    countdownRef.current = setInterval(() => {
+      setCountdown((prev) => {
+        if (prev <= 1) {
+          if (countdownRef.current) clearInterval(countdownRef.current);
+          countdownRef.current = null;
+          handleSOS();
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+  };
 
-    // Step 1: Get GPS
-    const { address } = await getCurrentLocationAddress();
-    setLocationAddress(address);
+  const cancelSOSConfirm = () => {
+    if (countdownRef.current) clearInterval(countdownRef.current);
+    countdownRef.current = null;
+    setPhase("ready");
+    setCountdown(5);
+  };
 
-    // Step 2: Broadcast
-    setPhase("broadcasting");
-    const message = `Critical health reading detected. ${condition ? `Patient condition: ${condition.replace("_", " ")}.` : ""} Immediate attention required.`;
+  const handleSOS = async () => {
+    try {
+      setPhase("locating");
+      const { address } = await getCurrentLocationAddress();
+      setLocationAddress(address);
 
-    const result = await broadcastEmergencyAlert(
-      profile.name || "Patient",
-      contacts,
-      message,
-      readingValue,
-      address
-    );
-    setContactsNotified(result.contactsNotified);
+      setPhase("broadcasting");
+      const message = `SOS pressed by patient. ${condition ? `Patient condition: ${condition.replace(/_/g, " ")}.` : ""} Immediate attention required.`;
+      const broadcastResult = await broadcastEmergencyAlert(
+        profile.name || "Patient",
+        contacts,
+        message,
+        readingValue,
+        address,
+        { force: true } // manual SOS after confirm countdown always attempts
+      );
+      setResult(broadcastResult);
 
-    // Step 3: TTS
-    setPhase("speaking");
-    const script = getEmergencyCallScript(profile.name || "the patient", readingValue, condition ?? undefined);
-    setIsSpeaking(true);
-    speakEmergencyScript(script);
-    setTimeout(() => setIsSpeaking(false), 8000);
-
-    setPhase("complete");
+      setPhase("speaking");
+      const script = getEmergencyCallScript(profile.name || "the patient", readingValue, condition ?? undefined);
+      setIsSpeaking(true);
+      speakEmergencyScript(script);
+      setTimeout(() => setIsSpeaking(false), 8000);
+      setPhase("complete");
+    } catch {
+      setResult(null);
+      setPhase("complete");
+      Alert.alert("SOS problem", `Something went wrong and no alert was confirmed. Call ${EMERGENCY_NUMBER} now.`);
+    }
   };
 
   const handleRepeatScript = () => {
@@ -137,7 +179,7 @@ export default function SOSScreen() {
         <View style={styles.disclaimerBanner}>
           <Ionicons name="warning" size={18} color="#F59E0B" />
           <Text style={styles.disclaimerText}>
-            <Text style={{ fontFamily: "Inter_700Bold", color: "#F59E0B" }}>NOT A 911 REPLACEMENT: </Text>
+            <Text style={{ fontFamily: "Inter_700Bold", color: "#F59E0B" }}>NOT A 112 REPLACEMENT: </Text>
             HEEDKEA SOS notifies your personal Care Circle contacts only. For life-threatening emergencies, tap below to contact official emergency dispatch directly.
           </Text>
         </View>
@@ -147,13 +189,13 @@ export default function SOSScreen() {
           style={styles.directEmergencyBtn}
           onPress={() => {
             Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
-            Linking.openURL("tel:911");
+            Linking.openURL(`tel:${EMERGENCY_NUMBER}`);
           }}
           accessibilityRole="button"
-          accessibilityLabel="Call 911 Emergency Services"
+          accessibilityLabel="Call 112 Emergency Services"
         >
           <Ionicons name="call" size={18} color="#fff" />
-          <Text style={styles.directEmergencyText}>Call Emergency Services (911)</Text>
+          <Text style={styles.directEmergencyText}>Call Emergency Services (112)</Text>
         </TouchableOpacity>
 
         {/* Main SOS Button */}
@@ -164,14 +206,14 @@ export default function SOSScreen() {
               <Animated.View style={[styles.pulseRing1, { transform: [{ scale: pulseAnim }] }]} />
               <TouchableOpacity
                 style={styles.sosBtn}
-                onPress={handleSOS}
+                onPress={startSOSConfirm}
                 accessibilityLabel="Activate SOS Emergency Mode"
                 accessibilityRole="button"
               >
                 <LinearGradient colors={["#EF4444", "#DC2626"]} style={styles.sosBtnInner} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }}>
                   <Ionicons name="alert-circle" size={48} color="#fff" />
                   <Text style={styles.sosBtnText}>SOS</Text>
-                  <Text style={styles.sosBtnSub}>Tap to Activate</Text>
+                  <Text style={styles.sosBtnSub}>{hasCaregivers ? "Tap, then confirm" : "No contacts set — tap for options"}</Text>
                 </LinearGradient>
               </TouchableOpacity>
             </>
@@ -182,11 +224,26 @@ export default function SOSScreen() {
               {phase === "speaking" && <Ionicons name="volume-high" size={48} color="#6366F1" />}
               {phase === "complete" && <Ionicons name="checkmark-circle" size={48} color="#10B981" />}
               <Text style={styles.phaseText}>
+                {phase === "confirming" && `Sending SOS in ${countdown}s — tap Cancel if this was a mistake`}
                 {phase === "locating" && "Getting your location..."}
                 {phase === "broadcasting" && "Alerting caregivers..."}
                 {phase === "speaking" && "Playing emergency script..."}
-                {phase === "complete" && "Emergency broadcast sent"}
+                {phase === "complete" && (result?.status === "server_dispatched"
+                  ? "Emergency alert sent"
+                  : result?.status === "compose_opened"
+                    ? "Message prepared — press Send"
+                    : "Nobody was alerted")}
               </Text>
+              {phase === "confirming" && (
+                <TouchableOpacity
+                  style={styles.cancelBtn}
+                  onPress={cancelSOSConfirm}
+                  accessibilityLabel="Cancel SOS"
+                  accessibilityRole="button"
+                >
+                  <Text style={styles.cancelBtnText}>Cancel SOS</Text>
+                </TouchableOpacity>
+              )}
             </View>
           )}
         </View>
@@ -228,11 +285,11 @@ export default function SOSScreen() {
         </View>
 
         {/* Status Result */}
-        {phase === "complete" && (
-          <View style={[styles.resultCard, { backgroundColor: "#10B981" + "10", borderColor: "#10B981" + "30" }]}>
+        {phase === "complete" && result && (
+          <View style={[styles.resultCard, { backgroundColor: (result.status === "server_dispatched" ? "#10B981" : "#F59E0B") + "10", borderColor: (result.status === "server_dispatched" ? "#10B981" : "#F59E0B") + "30" }]}>
             <View style={styles.resultRow}>
-              <Ionicons name="checkmark-circle" size={20} color="#10B981" />
-              <Text style={styles.resultText}>{contactsNotified} caregiver(s) notified</Text>
+              <Ionicons name={result.status === "server_dispatched" ? "checkmark-circle" : "warning"} size={20} color={result.status === "server_dispatched" ? "#10B981" : "#F59E0B"} />
+              <Text style={styles.resultText}>{result.message}</Text>
             </View>
             {locationAddress && (
               <View style={styles.resultRow}>
@@ -248,6 +305,8 @@ export default function SOSScreen() {
           <TouchableOpacity
             style={[styles.ttsBtn, { backgroundColor: isSpeaking ? "#6366F1" + "20" : "#6366F1", borderColor: "#6366F1" }]}
             onPress={isSpeaking ? stopSpeaking : handleRepeatScript}
+            accessibilityLabel={isSpeaking ? "Stop emergency script" : "Repeat emergency script"}
+            accessibilityRole="button"
           >
             <Ionicons name={isSpeaking ? "stop" : "volume-high"} size={20} color={isSpeaking ? "#6366F1" : "#fff"} />
             <Text style={[styles.ttsBtnText, { color: isSpeaking ? "#6366F1" : "#fff" }]}>
@@ -260,7 +319,7 @@ export default function SOSScreen() {
         <View style={[styles.infoBox, { backgroundColor: "#1A1A1A", borderColor: "#333" }]}>
           <Ionicons name="information-circle" size={16} color="#888" />
           <Text style={styles.infoText}>
-            This screen sends your GPS location and a medical emergency message to your caregivers. The emergency script can be played aloud so nearby bystanders can help.
+            After you confirm, this screen tries to alert your caregivers with your location. If the server cannot send it, a message is prepared for you to press Send yourself — it is not sent automatically. For life-threatening emergencies call 112.
           </Text>
         </View>
 
@@ -268,6 +327,8 @@ export default function SOSScreen() {
           <TouchableOpacity
             style={[styles.addCaregiverBtn, { borderColor: "#F59E0B" }]}
             onPress={() => router.push("/caregivers" as any)}
+            accessibilityLabel="Add a caregiver to receive alerts"
+            accessibilityRole="button"
           >
             <Ionicons name="people" size={18} color="#F59E0B" />
             <Text style={[styles.addCaregiverText, { color: "#F59E0B" }]}>
@@ -314,4 +375,6 @@ const styles = StyleSheet.create({
   infoText: { flex: 1, color: "#888", fontSize: 12, fontFamily: "Inter_400Regular", lineHeight: 18 },
   addCaregiverBtn: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 10, padding: 14, borderRadius: 14, borderWidth: 1.5 },
   addCaregiverText: { fontSize: 14, fontFamily: "Inter_600SemiBold" },
+  cancelBtn: { marginTop: 16, paddingVertical: 14, paddingHorizontal: 28, borderRadius: 14, backgroundColor: "#fff" },
+  cancelBtnText: { color: "#B91C1C", fontSize: 16, fontFamily: "Inter_700Bold" },
 });

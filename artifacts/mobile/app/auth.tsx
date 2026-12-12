@@ -1,4 +1,4 @@
-﻿import { Ionicons } from "@expo/vector-icons";
+import { Ionicons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
 import { LinearGradient } from "expo-linear-gradient";
 import React, { useRef, useState } from "react";
@@ -161,6 +161,15 @@ export default function AuthScreen() {
     } else {
       setPinState(next);
       if (next.length === 6) {
+        const weak =
+          /^(\d)\1{5}$/.test(next) || next === "123456" || next === "654321" || next === "012345";
+        if (weak) {
+          Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
+          setError("That PIN is too easy to guess. Choose a less obvious 6-digit PIN.");
+          setPinState("");
+          return;
+        }
+        setError("");
         Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
         setTimeout(() => setStep("pin_confirm"), 200);
       }
@@ -218,10 +227,15 @@ export default function AuthScreen() {
       const { error: authError } = await supabase.auth.signInWithOtp({ phone: intlPhone });
       if (authError) {
         // Supabase phone auth requires carrier config — fall back gracefully
-        if (authError.message.includes("not enabled") || authError.message.includes("provider")) {
-          setError("SMS auth not enabled in your Supabase project — enable Phone provider in Authentication → Providers.");
+        const msg = authError.message.toLowerCase();
+        if (msg.includes("not enabled") || msg.includes("provider") || msg.includes("unsupported")) {
+          setError("Phone sign-in isn't available right now. You can go back and use HEEDKEA on this device without an account, or try again later.");
+        } else if (msg.includes("rate") || msg.includes("too many")) {
+          setError("Too many attempts. Please wait a few minutes and try again.");
+        } else if (msg.includes("invalid") && msg.includes("phone")) {
+          setError("That phone number doesn't look right. Check the country code and number, then try again.");
         } else {
-          setError(authError.message);
+          setError("We couldn't send the code. Check your connection and number, then try again.");
         }
         setIsLoading(false);
         return;
@@ -236,12 +250,21 @@ export default function AuthScreen() {
   };
 
   const handleOTPChange = (text: string, index: number) => {
-    const digit = text.replace(/\D/g, "").slice(-1);
+    // Support paste and SMS autofill: distribute all pasted digits across
+    // the boxes starting at the focused one.
+    const digits = text.replace(/\D/g, "");
     const newOtp = [...otp];
-    newOtp[index] = digit;
+    if (digits.length === 0) {
+      newOtp[index] = "";
+    } else {
+      for (let i = 0; i < digits.length && index + i < 6; i++) {
+        newOtp[index + i] = digits[i];
+      }
+    }
     setOtp(newOtp);
     setError("");
-    if (digit && index < 5) otpRefs.current[index + 1]?.focus();
+    const nextIndex = Math.min(index + Math.max(digits.length, 0), 5);
+    if (digits && nextIndex > index) otpRefs.current[nextIndex]?.focus();
     if (newOtp.every((d) => d !== "")) {
       Keyboard.dismiss();
       setTimeout(() => verifyOTP(newOtp.join("")), 300);
@@ -301,7 +324,7 @@ export default function AuthScreen() {
                 <Ionicons name="shield-checkmark" size={36} color="#fff" />
               </LinearGradient>
               <Text style={[styles.appName, { color: colors.foreground }]}>HEEDKEA</Text>
-              <Text style={[styles.tagline, { color: colors.mutedForeground }]}>Predict. Prevent. Protect.</Text>
+              <Text style={[styles.tagline, { color: colors.mutedForeground }]}>Track. Notice. Stay Prepared.</Text>
             </View>
 
             {/* ── Choose mode ── */}
@@ -323,10 +346,10 @@ export default function AuthScreen() {
                     <View style={{ flex: 1 }}>
                       <Text style={[styles.modeTitle, { color: colors.foreground }]}>Keep it private</Text>
                       <Text style={[styles.modeSubtitle, { color: colors.mutedForeground }]}>
-                        No account needed. Data stays only on this device. Protected by PIN or Face ID.
+                        No account needed. Your readings stay on this device. AI and caregiver-alert features send data only when you use them, and the app tells you first.
                       </Text>
                       <View style={styles.modeBullets}>
-                        {["No sign-up required", "Works fully offline", "PIN / Face ID lock", "Upgrade to sync later"].map((b) => (
+                        {["No sign-up required", "Core tracking works offline", "Optional PIN lock", "Add cloud sync later"].map((b) => (
                           <View key={b} style={styles.modeBulletRow}>
                             <Ionicons name="checkmark-circle" size={14} color={colors.primary} />
                             <Text style={[styles.modeBulletText, { color: colors.mutedForeground }]}>{b}</Text>
@@ -348,10 +371,10 @@ export default function AuthScreen() {
                     <View style={{ flex: 1 }}>
                       <Text style={[styles.modeTitle, { color: colors.foreground }]}>Sync across devices</Text>
                       <Text style={[styles.modeSubtitle, { color: colors.mutedForeground }]}>
-                        Phone verification creates a secure account. Access your data anywhere.
+                        Phone verification creates an account (via Supabase) and syncs your health records to the cloud so you can sign in on another device.
                       </Text>
                       <View style={styles.modeBullets}>
-                        {["Multi-device access", "Automatic cloud backup", "Caregiver portal access", "Doctor data sharing"].map((b) => (
+                        {["Sign in on another device", "Cloud backup of your records", "Sync when you are online"].map((b) => (
                           <View key={b} style={styles.modeBulletRow}>
                             <Ionicons name="checkmark-circle" size={14} color={colors.accent} />
                             <Text style={[styles.modeBulletText, { color: colors.mutedForeground }]}>{b}</Text>
@@ -453,6 +476,8 @@ export default function AuthScreen() {
                     value={phone}
                     onChangeText={handlePhoneChange}
                     keyboardType="phone-pad"
+                    autoComplete="tel"
+                    textContentType="telephoneNumber"
                     autoFocus
                     maxLength={18}
                   />
@@ -495,7 +520,10 @@ export default function AuthScreen() {
                       onChangeText={(t) => handleOTPChange(t, i)}
                       onKeyPress={({ nativeEvent }) => handleOTPKeyPress(nativeEvent.key, i)}
                       keyboardType="number-pad"
-                      maxLength={1}
+                      maxLength={6}
+                      autoComplete="sms-otp"
+                      textContentType="oneTimeCode"
+                      importantForAutofill="yes"
                       textAlign="center"
                       autoFocus={i === 0}
                       accessibilityLabel={`One-time password code digit ${i + 1}`}
@@ -526,8 +554,8 @@ export default function AuthScreen() {
                 </Text>
                 <Text style={[styles.successSub, { color: colors.mutedForeground }]}>
                   {chosenMode === "local"
-                    ? "Your data stays private on this device."
-                    : "Cloud sync is enabled. Your data is backed up securely."}
+                    ? "Your readings stay on this device. AI and caregiver features will ask before sending anything."
+                    : "Cloud sync is on. Your records will sync to your account when you are online."}
                 </Text>
               </View>
             )}
@@ -537,7 +565,7 @@ export default function AuthScreen() {
       </LinearGradient>
     </TouchableWithoutFeedback>
 
-      <Modal visible={showCountryPicker} transparent animationType="slide" presentationStyle="overFullScreen">
+      <Modal visible={showCountryPicker} transparent animationType="slide" presentationStyle="overFullScreen" onRequestClose={() => setShowCountryPicker(false)}>
         <View style={{ flex: 1, backgroundColor: "rgba(0,0,0,0.5)", justifyContent: "flex-end" }}>
           <View style={{ backgroundColor: colors.card, borderTopLeftRadius: 20, borderTopRightRadius: 20, padding: 20, paddingBottom: insets.bottom + 20, maxHeight: "75%" }}>
             <Text style={{ fontSize: 18, fontFamily: "Inter_700Bold", color: colors.foreground, marginBottom: 12 }}>Select Country Code</Text>

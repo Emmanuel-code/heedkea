@@ -1,62 +1,109 @@
 ﻿import React from 'react';
-import { StyleSheet, Text, View, Modal, TouchableOpacity, ScrollView, Platform } from 'react-native';
+import { StyleSheet, Text, View, Modal, TouchableOpacity, ScrollView, Platform, Alert } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { BlurView } from 'expo-blur';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useColors } from '@/hooks/useColors';
 import { useApp } from '@/context/AppContext';
 import { router } from 'expo-router';
+import {
+  getPurchasesUnavailableReason,
+  PRO_FEATURES,
+  PRO_PRICE_ANNUAL,
+  PRO_PRICE_ANNUAL_PER_MONTH,
+  PRO_PRICE_MONTHLY,
+} from '@/lib/purchases';
 
 export function PremiumModal({ visible, onClose }: { visible: boolean; onClose: () => void }) {
   const colors = useColors();
-  const { isPro, setIsPro, purchasePro, restorePro } = useApp();
+  const { isPro, purchasePro, restorePro } = useApp();
   const [selectedPlan, setSelectedPlan] = React.useState<"monthly" | "annual">("annual");
   const [offerings, setOfferings] = React.useState<any>(null);
   const [loading, setLoading] = React.useState(false);
+  const [unavailable, setUnavailable] = React.useState<string | null>(null);
+  const fetchedRef = React.useRef(false);
+
+  const loadOfferings = React.useCallback(async () => {
+    const m = await import("@/lib/purchases");
+    const o = await m.getOfferings();
+    setOfferings(o);
+    setUnavailable(o ? null : getPurchasesUnavailableReason() ?? "Subscription plans could not be loaded. Check your connection and try again.");
+    fetchedRef.current = !!o;
+  }, []);
 
   React.useEffect(() => {
-    if (visible) {
-      import("@/lib/purchases").then(m => m.getOfferings()).then(o => setOfferings(o));
+    // Fetch once per successful load, not on every open.
+    if (visible && !fetchedRef.current) {
+      loadOfferings();
     }
-  }, [visible]);
+  }, [visible, loadOfferings]);
 
   const handleSubscribe = async () => {
-    if (!offerings) return;
+    if (!offerings) {
+      Alert.alert("Plans unavailable", unavailable ?? "Subscription plans could not be loaded. Check your connection and try again.");
+      return;
+    }
     const pack = selectedPlan === "monthly" ? offerings.monthly : offerings.annual;
-    if (!pack) return;
-    
+    if (!pack) {
+      Alert.alert("Plan unavailable", "That plan is not available right now. Please try the other plan or try again later.");
+      return;
+    }
     setLoading(true);
-    const success = await purchasePro(pack);
-    setLoading(false);
-    if (success) onClose();
+    try {
+      const success = await purchasePro(pack);
+      if (success) {
+        Alert.alert("Success", "Welcome to HEEDKEA PRO! Your subscription is active.");
+        onClose();
+      } else {
+        Alert.alert(
+          "Purchase not completed",
+          "HEEDKEA PRO was not activated. You may have cancelled, or the store could not complete it. If you were charged, tap Restore Purchases before paying again."
+        );
+      }
+    } finally {
+      setLoading(false);
+    }
   };
 
-  const features = [
-    { icon: 'camera', title: 'AI Meal Scanner', desc: 'Scan any meal to estimate carbs & sodium.', comingSoon: true },
-    { icon: 'document-text', title: 'Doctor PDF Reports', desc: 'Export professional 30-day trend reports.', comingSoon: true },
-    { icon: 'people', title: 'Family Sync', desc: 'Real-time monitoring for your loved ones.', comingSoon: true },
-    { icon: 'flash', title: 'Risk Forecasts', desc: 'Get warned of spikes 60 minutes in advance.', comingSoon: false },
-    { icon: 'cloud-upload', title: 'Unlimited Cloud Sync', desc: 'Access your data on any device, anytime.', comingSoon: false },
-  ];
+  const handleRestore = async () => {
+    setLoading(true);
+    try {
+      const success = await restorePro();
+      if (success) {
+        Alert.alert("Restored", "Your HEEDKEA PRO subscription is active again.");
+        onClose();
+      } else {
+        Alert.alert(
+          "Nothing to restore",
+          "No active HEEDKEA PRO subscription was found for this store account. Make sure you are signed in with the account you subscribed with."
+        );
+      }
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  // Same truthful list as app/paywall.tsx (single source in lib/purchases).
+  const features = PRO_FEATURES;
 
   return (
-    <Modal visible={visible} transparent animationType="slide">
+    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
       <View style={styles.overlay}>
         <BlurView intensity={30} style={StyleSheet.absoluteFill} tint="dark" />
         
         <View style={[styles.content, { backgroundColor: colors.background }]}>
           <LinearGradient
-            colors={['#8B5CF6', '#3B82F6']}
+            colors={['#6D28D9', '#1D4ED8']}
             start={{ x: 0, y: 0 }}
             end={{ x: 1, y: 1 }}
             style={styles.header}
           >
-            <TouchableOpacity style={styles.closeBtn} onPress={onClose}>
+            <TouchableOpacity style={styles.closeBtn} onPress={onClose} accessibilityRole="button" accessibilityLabel="Close HEEDKEA PRO offer">
               <Ionicons name="close" size={24} color="#fff" />
             </TouchableOpacity>
             <Ionicons name="sparkles" size={48} color="#fff" style={styles.headerIcon} />
             <Text style={styles.headerTitle}>HEEDKEA PRO</Text>
-            <Text style={styles.headerSub}>Unlock your full health intelligence</Text>
+            <Text style={styles.headerSub}>These features are included with PRO. The rest of HEEDKEA stays free.</Text>
           </LinearGradient>
 
           <ScrollView style={styles.featureList} showsVerticalScrollIndicator={false}>
@@ -68,11 +115,6 @@ export function PremiumModal({ visible, onClose }: { visible: boolean; onClose: 
                 <View style={styles.featureText}>
                   <View style={styles.featureHeaderRow}>
                     <Text style={[styles.featureTitle, { color: colors.foreground }]}>{f.title}</Text>
-                    {f.comingSoon && (
-                      <View style={[styles.comingSoonBadge, { backgroundColor: colors.primary + '20' }]}>
-                        <Text style={[styles.comingSoonText, { color: colors.primary }]}>SOON</Text>
-                      </View>
-                    )}
                   </View>
                   <Text style={[styles.featureDesc, { color: colors.mutedForeground }]}>{f.desc}</Text>
                 </View>
@@ -81,33 +123,50 @@ export function PremiumModal({ visible, onClose }: { visible: boolean; onClose: 
           </ScrollView>
 
           <View style={styles.footer}>
-            <TouchableOpacity 
+            <TouchableOpacity
               style={[styles.planBtn, { borderColor: selectedPlan === "monthly" ? colors.accent : colors.border, backgroundColor: selectedPlan === "monthly" ? colors.accent + '05' : 'transparent' }]}
               onPress={() => setSelectedPlan("monthly")}
+              accessibilityRole="radio"
+              accessibilityState={{ selected: selectedPlan === "monthly" }}
+              accessibilityLabel={`Monthly plan, ${offerings?.monthly?.product?.priceString || PRO_PRICE_MONTHLY} per month`}
             >
               <View>
                 <Text style={[styles.planTitle, { color: colors.foreground }]}>Monthly Plan</Text>
-                <Text style={[styles.planPrice, { color: colors.mutedForeground }]}>$8.99 / month</Text>
+                <Text style={[styles.planPrice, { color: colors.mutedForeground }]}>{offerings?.monthly?.product?.priceString || PRO_PRICE_MONTHLY} / month</Text>
               </View>
               <Ionicons name={selectedPlan === "monthly" ? "radio-button-on" : "radio-button-off"} size={24} color={selectedPlan === "monthly" ? colors.accent : colors.border} />
             </TouchableOpacity>
 
-            <TouchableOpacity 
+            <TouchableOpacity
               style={[styles.planBtn, { borderColor: selectedPlan === "annual" ? colors.accent : colors.border, backgroundColor: selectedPlan === "annual" ? colors.accent + '05' : 'transparent' }]}
               onPress={() => setSelectedPlan("annual")}
+              accessibilityRole="radio"
+              accessibilityState={{ selected: selectedPlan === "annual" }}
+              accessibilityLabel={`Annual plan, ${offerings?.annual?.product?.priceString || PRO_PRICE_ANNUAL} per year`}
             >
               <View>
                 <View style={styles.bestValueRow}>
                   <Text style={[styles.planTitle, { color: colors.foreground }]}>Annual Plan</Text>
                   <View style={styles.bestValueBadge}><Text style={styles.bestValueText}>BEST VALUE</Text></View>
                 </View>
-                <Text style={[styles.planPrice, { color: colors.mutedForeground }]}>$49.99 / year ($4.17/mo)</Text>
+                <Text style={[styles.planPrice, { color: colors.mutedForeground }]}>{offerings?.annual?.product?.priceString || PRO_PRICE_ANNUAL} / year ({PRO_PRICE_ANNUAL_PER_MONTH}/month, billed yearly)</Text>
               </View>
               <Ionicons name={selectedPlan === "annual" ? "radio-button-on" : "radio-button-off"} size={24} color={selectedPlan === "annual" ? colors.accent : colors.border} />
             </TouchableOpacity>
 
-            <TouchableOpacity 
-              style={[styles.subscribeBtn, { backgroundColor: isPro ? colors.success : colors.accent, opacity: (loading || !offerings) ? 0.6 : 1 }]}
+            {!isPro && unavailable && (
+              <View style={[styles.unavailableBox, { borderColor: colors.border }]} accessibilityRole="alert">
+                <Text style={[styles.unavailableText, { color: colors.foreground }]}>Plans unavailable. {unavailable}</Text>
+                <TouchableOpacity onPress={loadOfferings} accessibilityRole="button" accessibilityLabel="Retry loading subscription plans" style={styles.retryBtn}>
+                  <Text style={[styles.retryText, { color: colors.accent }]}>Try again</Text>
+                </TouchableOpacity>
+              </View>
+            )}
+
+            <TouchableOpacity
+              style={[styles.subscribeBtn, { backgroundColor: isPro ? '#047857' : '#0F766E', opacity: loading ? 0.6 : 1 }]}
+              accessibilityRole="button"
+              accessibilityLabel={isPro ? "You are a HEEDKEA PRO member" : `Subscribe to HEEDKEA PRO, ${selectedPlan} plan`}
               onPress={() => {
                 if (!isPro) {
                   handleSubscribe();
@@ -115,15 +174,15 @@ export function PremiumModal({ visible, onClose }: { visible: boolean; onClose: 
                   onClose();
                 }
               }}
-              disabled={loading || (!isPro && !offerings)}
+              disabled={loading}
             >
               <Text style={styles.subscribeText}>
-                {loading ? "Processing..." : isPro ? "You are PRO" : "Start 7-Day Free Trial"}
+                {loading ? "Processing..." : isPro ? "You are PRO" : unavailable ? "Plans Unavailable" : "Subscribe to HEEDKEA PRO"}
               </Text>
             </TouchableOpacity>
 
             {!isPro && (
-              <TouchableOpacity onPress={restorePro} style={styles.restoreBtn}>
+              <TouchableOpacity onPress={handleRestore} disabled={loading} style={styles.restoreBtn} accessibilityRole="button" accessibilityLabel="Restore previous purchases">
                 <Text style={[styles.restoreText, { color: colors.mutedForeground }]}>Restore Purchases</Text>
               </TouchableOpacity>
             )}
@@ -134,11 +193,11 @@ export function PremiumModal({ visible, onClose }: { visible: boolean; onClose: 
             </Text>
             
             <View style={styles.legalLinksRow}>
-              <TouchableOpacity onPress={() => { onClose(); router.push("/terms" as any); }}>
+              <TouchableOpacity onPress={() => { onClose(); router.push("/terms" as any); }} accessibilityRole="link" accessibilityLabel="Terms of Use" style={styles.legalLinkBtn}>
                 <Text style={styles.legalLink}>Terms of Use</Text>
               </TouchableOpacity>
               <Text style={styles.legalDivider}>•</Text>
-              <TouchableOpacity onPress={() => { onClose(); router.push("/privacy" as any); }}>
+              <TouchableOpacity onPress={() => { onClose(); router.push("/privacy" as any); }} accessibilityRole="link" accessibilityLabel="Privacy Policy" style={styles.legalLinkBtn}>
                 <Text style={styles.legalLink}>Privacy Policy</Text>
               </TouchableOpacity>
             </View>
@@ -166,9 +225,14 @@ const styles = StyleSheet.create({
   },
   closeBtn: {
     position: 'absolute',
-    top: 20,
-    right: 20,
+    top: 12,
+    right: 12,
     padding: 8,
+    minWidth: 48,
+    minHeight: 48,
+    alignItems: 'center',
+    justifyContent: 'center',
+    zIndex: 1,
   },
   headerIcon: {
     marginBottom: 12,
@@ -181,8 +245,10 @@ const styles = StyleSheet.create({
   },
   headerSub: {
     fontSize: 16,
-    color: 'rgba(255,255,255,0.8)',
+    color: 'rgba(255,255,255,0.95)',
     marginTop: 4,
+    textAlign: 'center',
+    paddingHorizontal: 12,
   },
   featureList: {
     padding: 24,
@@ -212,15 +278,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
   },
-  comingSoonBadge: {
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-    borderRadius: 4,
-  },
-  comingSoonText: {
-    fontSize: 9,
-    fontWeight: '800',
-  },
   featureDesc: {
     fontSize: 14,
     marginTop: 2,
@@ -246,7 +303,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   bestValueBadge: {
-    backgroundColor: '#10B981',
+    backgroundColor: '#047857',
     paddingHorizontal: 6,
     paddingVertical: 2,
     borderRadius: 4,
@@ -254,7 +311,7 @@ const styles = StyleSheet.create({
   },
   bestValueText: {
     color: '#fff',
-    fontSize: 9,
+    fontSize: 11,
     fontWeight: '800',
   },
   planTitle: {
@@ -284,16 +341,24 @@ const styles = StyleSheet.create({
   },
   disclaimer: {
     textAlign: 'center',
-    fontSize: 11,
-    color: 'rgba(0,0,0,0.4)',
+    fontSize: 13,
+    lineHeight: 18,
     marginTop: 12,
   },
+  unavailableBox: { borderWidth: 1, borderRadius: 12, padding: 12, marginTop: 4, gap: 4 },
+  unavailableText: { fontSize: 13, lineHeight: 18 },
+  retryBtn: { minHeight: 48, justifyContent: 'center', alignSelf: 'flex-start', paddingHorizontal: 8 },
+  retryText: { fontSize: 14, fontWeight: '700', textDecorationLine: 'underline' },
+  legalLinkBtn: { minHeight: 48, justifyContent: 'center', paddingHorizontal: 8 },
   restoreBtn: {
-    marginTop: 16,
+    marginTop: 8,
     alignItems: 'center',
+    minHeight: 48,
+    justifyContent: 'center',
+    paddingHorizontal: 16,
   },
   restoreText: {
-    fontSize: 12,
+    fontSize: 14,
     fontFamily: 'Inter_500Medium',
     textDecorationLine: 'underline',
   },
@@ -305,13 +370,13 @@ const styles = StyleSheet.create({
     marginTop: 10,
   },
   legalLink: {
-    fontSize: 11,
+    fontSize: 14,
     fontFamily: 'Inter_500Medium',
-    color: '#6366F1',
+    color: '#4338CA',
     textDecorationLine: 'underline',
   },
   legalDivider: {
-    fontSize: 11,
-    color: 'rgba(0,0,0,0.3)',
+    fontSize: 14,
+    color: '#64748B',
   },
 });

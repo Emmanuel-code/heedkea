@@ -1,4 +1,5 @@
 import { GlucoseReading, BPReading } from "@/context/AppContext";
+import { validGlucoseReadings, validBPReadings } from "@/lib/clinical";
 
 export interface VelocityAnalysis {
   type: "glucose" | "bp";
@@ -22,9 +23,8 @@ export function analyzeGlucoseVelocity(
   lowThreshold: number = 70,
   highThreshold: number = 180
 ): VelocityAnalysis | null {
+  readings = validGlucoseReadings(readings);
   if (readings.length < 2) return null;
-
-  // Sort descending by timestamp
   const sorted = [...readings].sort((a, b) => b.timestamp - a.timestamp);
   const latest = sorted[0];
   const prev = sorted[1];
@@ -57,9 +57,9 @@ export function analyzeGlucoseVelocity(
       predictedCrashTimeMinutes: minutesToLow,
       projectedValue: Math.max(projected30Min, 40),
       urgency: "critical",
-      title: "Rapid Downward Trend: Approaching Target Low",
-      recommendation: `Glucose is dropping at ${Math.abs(ratePerMinute).toFixed(1)} mg/dL/min. Follow your personalized hypoglycemia protocol: confirm with a fresh blood glucose test, keep rapid-acting carbohydrates nearby, and contact your clinician if symptoms arise.`,
-      disclaimer: "Non-diagnostic clinical decision support. Always confirm with an approved meter before administering treatment.",
+      title: "Rapid Downward Trend (estimate): Approaching Target Low",
+      recommendation: `Based on your last two readings, glucose appears to be dropping at about ${Math.abs(ratePerMinute).toFixed(1)} mg/dL/min (estimate). Follow your personalized hypoglycemia protocol: confirm with a fresh blood glucose test, keep rapid-acting carbohydrates nearby, and contact your clinician if symptoms arise.`,
+      disclaimer: "Estimate from two logged readings — it can be wrong and is not a prediction. Always confirm with an approved meter before administering treatment.",
     };
   }
 
@@ -73,7 +73,7 @@ export function analyzeGlucoseVelocity(
       urgency: "caution",
       title: "Rapid Upward Trend Detected",
       recommendation: `Glucose is rising quickly (+${ratePerMinute.toFixed(1)} mg/dL/min). Review recent carbohydrate intake, hydrate well with water, and consider a gentle 15-minute walk if approved by your doctor.`,
-      disclaimer: "Non-diagnostic clinical decision support. Informational tracking only.",
+      disclaimer: "Estimate from logged readings only — not a prediction or medical advice. Confirm with a real measurement.",
     };
   }
 
@@ -86,7 +86,7 @@ export function analyzeGlucoseVelocity(
       urgency: "caution",
       title: "Downward Trend Alert",
       recommendation: "Glucose is dropping faster than your typical baseline. Keep rapid carbohydrates accessible and re-check in 20 minutes.",
-      disclaimer: "Non-diagnostic clinical decision support. Informational tracking only.",
+      disclaimer: "Estimate from logged readings only — not a prediction or medical advice. Confirm with a real measurement.",
     };
   }
 
@@ -100,8 +100,8 @@ export function analyzeBPVelocity(
   readings: BPReading[],
   systolicTarget: number = 130
 ): VelocityAnalysis | null {
+  readings = validBPReadings(readings);
   if (readings.length < 2) return null;
-
   const sorted = [...readings].sort((a, b) => b.timestamp - a.timestamp);
   const latest = sorted[0];
   const prev = sorted[1];
@@ -121,7 +121,7 @@ export function analyzeBPVelocity(
       urgency: "critical",
       title: "Acute Blood Pressure Spike Detected",
       recommendation: `Systolic jumped +${systolicDelta} mmHg. Rest quietly in a seated position for 5 minutes, avoid caffeine, and re-test. If headache or chest pain occurs, seek immediate care.`,
-      disclaimer: "Non-diagnostic decision support. Confirm with a calibrated blood pressure cuff.",
+      disclaimer: "Estimate from logged readings only — not a prediction or medical advice. Confirm with a calibrated blood pressure cuff.",
     };
   }
 

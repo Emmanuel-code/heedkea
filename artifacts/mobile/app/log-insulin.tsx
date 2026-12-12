@@ -16,11 +16,12 @@ import { Ionicons } from "@expo/vector-icons";
 import { useColors } from "@/hooks/useColors";
 import { useApp } from "@/context/AppContext";
 import * as Haptics from "expo-haptics";
+import { isPlausibleInsulinDose } from "@/lib/clinical";
 
 export default function LogInsulinScreen() {
   const colors = useColors();
   const insets = useSafeAreaInsets();
-  const { addGlucoseReading } = useApp();
+  const { addHealthEvent } = useApp();
   
   const [dose, setDose] = useState("");
   const [type, setType] = useState<"rapid" | "basal" | "mixed">("rapid");
@@ -29,16 +30,24 @@ export default function LogInsulinScreen() {
 
   const handleSave = async () => {
     const doseNum = parseFloat(dose);
-    if (!doseNum || isNaN(doseNum)) {
-      Alert.alert("Error", "Please enter a valid insulin dose.");
+    if (!isPlausibleInsulinDose(doseNum)) {
+      Alert.alert("Check the dose", "Please enter an insulin dose between 0.1 and 100 units. If your dose is outside this, check the number and log it in notes with your clinician's guidance.");
       return;
     }
-
     setSubmitting(true);
+    // Insulin is its own event — never a 0 mg/dL glucose reading.
+    const saved = addHealthEvent({
+      kind: "insulin",
+      insulinDose: doseNum,
+      insulinType: type,
+      notes: notes || undefined,
+    });
+    if (!saved) {
+      setSubmitting(false);
+      Alert.alert("Not saved", "That dose did not look plausible, so nothing was logged.");
+      return;
+    }
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-
-    // In this unified architecture, insulin is logged as a special entry
-    addGlucoseReading(0, undefined, `Insulin: ${doseNum} units (${type})${notes ? ` - ${notes}` : ""}`);
 
     setTimeout(() => {
       router.back();
@@ -57,14 +66,14 @@ export default function LogInsulinScreen() {
       style={[styles.container, { backgroundColor: colors.background }]}
     >
       <View style={[styles.header, { paddingTop: insets.top + 8 }]}>
-        <TouchableOpacity onPress={() => router.back()} style={styles.backBtn}>
+        <TouchableOpacity onPress={() => router.back()} style={styles.backBtn} accessibilityLabel="Go back" accessibilityRole="button">
           <Ionicons name="arrow-back" size={24} color={colors.foreground} />
         </TouchableOpacity>
         <Text style={[styles.headerTitle, { color: colors.foreground }]}>Log Insulin</Text>
         <View style={{ width: 40 }} />
       </View>
 
-      <ScrollView contentContainerStyle={styles.scroll}>
+      <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
         <View style={styles.inputSection}>
           <Text style={[styles.label, { color: colors.mutedForeground }]}>UNITS OF INSULIN</Text>
           <View style={styles.valueRow}>
@@ -74,7 +83,8 @@ export default function LogInsulinScreen() {
               onChangeText={setDose}
               keyboardType="decimal-pad"
               placeholder="0.0"
-              placeholderTextColor={colors.muted}
+              placeholderTextColor={colors.mutedForeground}
+              accessibilityLabel="Insulin dose in units"
               autoFocus
             />
             <Text style={[styles.unitText, { color: colors.primary }]}>Units</Text>
@@ -98,6 +108,9 @@ export default function LogInsulinScreen() {
                   Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
                   setType(t.id as any);
                 }}
+                accessibilityLabel={`Insulin type: ${t.label}`}
+                accessibilityRole="radio"
+                accessibilityState={{ checked: type === t.id }}
               >
                 <View style={[styles.typeIcon, { backgroundColor: type === t.id ? colors.primary : colors.muted }]}>
                   <Ionicons name={t.icon as any} size={20} color="#fff" />
@@ -118,7 +131,8 @@ export default function LogInsulinScreen() {
             value={notes}
             onChangeText={setNotes}
             placeholder="e.g. Injection site: abdomen"
-            placeholderTextColor={colors.muted}
+            placeholderTextColor={colors.mutedForeground}
+            accessibilityLabel="Insulin notes"
           />
         </View>
       </ScrollView>
@@ -128,6 +142,8 @@ export default function LogInsulinScreen() {
           style={[styles.saveBtn, { backgroundColor: colors.primary, opacity: submitting ? 0.7 : 1 }]}
           onPress={handleSave}
           disabled={submitting}
+          accessibilityLabel="Save insulin dose"
+          accessibilityRole="button"
         >
           <Text style={styles.saveBtnText}>{submitting ? "Saving..." : "Log Insulin Dose"}</Text>
         </TouchableOpacity>

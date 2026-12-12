@@ -18,20 +18,20 @@ const TREND_CONFIG: Record<TrendDirection, { icon: string; label: string; colorK
   falling_fast: { icon: "arrow-bottom-right", label: "Falling Fast", colorKey: "critical" },
 };
 
-export function TrendArrow({ trend, size = 24, showLabel = false }: TrendArrowProps) {
+export const TrendArrow = React.memo(function TrendArrow({ trend, size = 24, showLabel = false }: TrendArrowProps) {
   const colors = useColors();
   const config = TREND_CONFIG[trend];
   const color = colors[config.colorKey];
 
   return (
-    <View style={styles.container}>
+    <View style={styles.container} accessible accessibilityLabel={`Trend: ${config.label}`}>
       <MaterialCommunityIcons name={config.icon as any} size={size} color={color} />
       {showLabel && (
         <Text style={[styles.label, { color }]}>{config.label}</Text>
       )}
     </View>
   );
-}
+});
 
 const styles = StyleSheet.create({
   container: {

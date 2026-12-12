@@ -64,7 +64,7 @@ function buildLocalPrediction(
     if (h === 4) val += stressEffect * 0.5 + exerciseEffect * 0.3;
     if (h >= 5) val = current + (val - current) * (1 - (h - 4) * 0.15);
     val = Math.max(50, Math.min(400, Math.round(val)));
-    pts.push({ hourOffset: h, predictedValue: val, confidence: h < 3 ? 0.75 : 0.55 });
+    pts.push({ hourOffset: h, predictedValue: val, confidence: h < 3 ? 0.4 : 0.25 }); // rough estimate, not a forecast
   }
 
   const values = pts.map((p) => p.predictedValue);
@@ -89,10 +89,10 @@ function buildLocalPrediction(
     disclaimer: DIGITAL_TWIN_DISCLAIMER,
     narrative:
       overallRisk === "safe"
-        ? "Your scenario looks safe based on your recent patterns. Keep it up!"
+        ? "This rough estimate does not show a large swing, but estimates can be wrong — keep measuring as usual."
         : overallRisk === "caution"
-        ? `Watch out — your glucose may ${peak > 180 ? "spike above 180" : "dip below 80"} around hour ${peak > 180 ? peakHour : troughHour}.`
-        : `High risk scenario. Your glucose is predicted to ${peak > 250 ? "spike critically high" : "drop dangerously low"}. Consider adjusting your plan.`,
+        ? `This estimate suggests your glucose might ${peak > 180 ? "rise above 180" : "dip below 80"} around hour ${peak > 180 ? peakHour : troughHour}. It is not a prediction; confirm with real measurements.`
+        : `This estimate suggests a possible ${peak > 250 ? "large rise" : "large drop"}. It is not a prediction — measure for real and follow your clinician's plan.`,
     actionTips:
       overallRisk === "safe"
         ? ["Continue with your plan.", "Stay hydrated."]
@@ -107,9 +107,16 @@ export async function runWhatIfSimulation(
   condition: string,
   baselineValue: number,
   recentReadings: { value: number; timestamp: number }[],
-  apiKey: string
+  _legacyApiKeyIgnored?: string
 ): Promise<DigitalTwinResult> {
-  const readingValues = recentReadings.slice(0, 10).map((r) => r.value);
+  scenario = {
+    ...scenario,
+    carbsGrams: Math.min(500, Math.max(0, scenario.carbsGrams || 0)),
+    exerciseMinutes: Math.min(600, Math.max(0, scenario.exerciseMinutes || 0)),
+    sleepHours: Math.min(24, Math.max(0, scenario.sleepHours || 0)),
+    stressLevel: Math.min(5, Math.max(1, scenario.stressLevel || 1)),
+  };
+  const readingValues = recentReadings.filter((r) => r && r.value >= 20 && r.value <= 600).slice(0, 10).map((r) => r.value);
 
   // ── Step 1: Query backend Digital Twin Proxy ──────────────────────────
   const serverUrl = process.env.EXPO_PUBLIC_API_URL;
@@ -125,7 +132,6 @@ export async function runWhatIfSimulation(
           condition,
           baselineValue,
           recentReadings: readingValues,
-          clientApiKey: apiKey,
         }),
         signal: controller.signal,
       });
@@ -133,78 +139,13 @@ export async function runWhatIfSimulation(
 
       if (res.ok) {
         const data = await res.json();
-        return data;
+        return { ...data, disclaimer: DIGITAL_TWIN_DISCLAIMER };
       }
     } catch (e) {
       console.warn("[DigitalTwin] Backend proxy failed, falling back:", e);
     }
   }
 
-  if (!apiKey) {
-    return buildLocalPrediction(scenario, condition, baselineValue, readingValues);
-  }
-
-  try {
-    const prompt = `You are a clinical diabetes/hypertension AI model acting as a Digital Twin health simulator.
-
-Patient context:
-- Condition: ${condition.replace("_", " ")}
-- Current baseline reading: ${baselineValue} ${condition.includes("hypertension") || condition.includes("hypotension") ? "mmHg (systolic)" : "mg/dL"}
-- Recent readings (most recent first): ${readingValues.join(", ")} 
-
-Hypothetical scenario to simulate:
-- Meal carbohydrates: ${scenario.carbsGrams}g
-- Exercise planned: ${scenario.exerciseMinutes} minutes
-- Sleep hours: ${scenario.sleepHours} hours
-- Medication taken: ${scenario.medicationTaken}
-- Stress level: ${scenario.stressLevel}/5
-- Meal size: ${scenario.mealType}
-- Time of day: ${scenario.timeOfDay}
-
-Predict the patient's ${condition.includes("hypertension") || condition.includes("hypotension") ? "blood pressure" : "glucose"} trajectory for the next 8 hours.
-
-Return ONLY valid JSON:
-{
-  "predictions": [
-    {"hourOffset": 0, "predictedValue": <number>, "confidence": <0-1>, "note": "<optional short note>"},
-    ... (one entry per hour, 0 through 8)
-  ],
-  "peakValue": <number>,
-  "peakHour": <0-8>,
-  "troughValue": <number>,
-  "troughHour": <0-8>,
-  "overallRisk": "safe" | "caution" | "danger",
-  "narrative": "<2-3 sentence plain-English explanation>",
-  "actionTips": ["<tip 1>", "<tip 2>", "<tip 3>"]
-}`;
-
-    const response = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${apiKey}`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          contents: [{ parts: [{ text: prompt }] }],
-          generationConfig: { temperature: 0.2, maxOutputTokens: 1024 },
-        }),
-      }
-    );
-
-    const data = await response.json();
-    const text = data?.candidates?.[0]?.content?.parts?.[0]?.text ?? "";
-    const cleanJson = text.replace(/```json|```/g, "").trim();
-    const parsed = JSON.parse(cleanJson);
-
-    return {
-      success: true,
-      scenario,
-      condition,
-      baselineValue,
-      disclaimer: DIGITAL_TWIN_DISCLAIMER,
-      ...parsed,
-    };
-  } catch (err) {
-    console.error("DigitalTwin Error — falling back to local model:", err);
-    return buildLocalPrediction(scenario, condition, baselineValue, readingValues);
-  }
+  // No client AI key (audit #6): server heuristic above, else local heuristic.
+  return buildLocalPrediction(scenario, condition, baselineValue, readingValues);
 }

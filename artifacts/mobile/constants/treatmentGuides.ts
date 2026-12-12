@@ -30,7 +30,7 @@ export interface LifestyleTip {
 export interface TreatmentGuide {
   conditionId: ConditionType;
   overview: string;
-  whenToCall911: string[];
+  whenToCallEmergency: string[];
   medications: MedicationInfo[];
   diet: DietGuide;
   exercise: ExerciseGuide;
@@ -43,7 +43,7 @@ export const TREATMENT_GUIDES: Record<ConditionType, TreatmentGuide> = {
     conditionId: "type1_diabetes",
     overview:
       "Type 1 diabetes requires lifelong insulin therapy. Tight glucose control reduces long-term complications. Pair every carbohydrate-containing meal with the appropriate bolus.",
-    whenToCall911: [
+    whenToCallEmergency: [
       "Glucose under 54 mg/dL with confusion or unconsciousness",
       "Vomiting with high glucose and ketones (possible DKA)",
       "Glucose stays above 300 mg/dL after a correction dose",
@@ -86,7 +86,7 @@ export const TREATMENT_GUIDES: Record<ConditionType, TreatmentGuide> = {
     conditionId: "type2_diabetes",
     overview:
       "Type 2 diabetes is managed through diet, exercise, and often medication. Most people can significantly improve A1c with consistent lifestyle changes plus their prescribed therapy.",
-    whenToCall911: [
+    whenToCallEmergency: [
       "Glucose above 300 mg/dL with vomiting or extreme thirst",
       "Severe headache, blurred vision, or confusion",
       "Chest pain or shortness of breath",
@@ -130,7 +130,7 @@ export const TREATMENT_GUIDES: Record<ConditionType, TreatmentGuide> = {
     conditionId: "hypertension",
     overview:
       "Hypertension is the silent killer — most people feel nothing until damage occurs. Daily monitoring, medication adherence, and DASH-style nutrition reduce stroke and heart attack risk.",
-    whenToCall911: [
+    whenToCallEmergency: [
       "BP above 180/120 with chest pain, shortness of breath, or vision changes",
       "Sudden weakness, numbness, or trouble speaking (stroke signs)",
       "Severe headache that comes on suddenly",
@@ -176,7 +176,7 @@ export const TREATMENT_GUIDES: Record<ConditionType, TreatmentGuide> = {
     conditionId: "hypotension",
     overview:
       "Hypotension can cause dizziness, fainting, and falls — especially when standing quickly. Hydration, salt intake (when approved), and slow position changes are key.",
-    whenToCall911: [
+    whenToCallEmergency: [
       "Loss of consciousness or seizure",
       "Confusion combined with cold, clammy skin",
       "Chest pain or rapid heart rate",
@@ -220,7 +220,7 @@ export const TREATMENT_GUIDES: Record<ConditionType, TreatmentGuide> = {
     conditionId: "other",
     overview:
       "General wellness tracking helps you understand baseline patterns. Whether monitoring weight, energy, or vitals, consistency is the key to spotting meaningful changes.",
-    whenToCall911: [
+    whenToCallEmergency: [
       "Chest pain, shortness of breath, or stroke symptoms",
       "Severe allergic reaction",
       "Sudden severe pain or injury",

@@ -1,4 +1,4 @@
-﻿import { Ionicons } from "@expo/vector-icons";
+import { Ionicons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
 import { LinearGradient } from "expo-linear-gradient";
 import { router } from "expo-router";
@@ -66,32 +66,35 @@ export default function ConditionSelectScreen() {
   const [selected, setSelected] = useState<ConditionType | null>(null);
   const [confirming, setConfirming] = useState(false);
   const [expandedGroup, setExpandedGroup] = useState<string | null>(null);
+  // Track the exact option tapped: two options can share a condition id
+  // (e.g. "I don't know which type"), so id alone highlights both.
+  const [selectedLabel, setSelectedLabel] = useState<string | null>(null);
 
   const handleGroupTap = (groupId: string, optionsCount: number) => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     if (optionsCount === 1) {
       setSelected("other");
+      setSelectedLabel("General Wellness & Self-Care");
       setExpandedGroup(null);
     } else {
       const nextExpanded = expandedGroup === groupId ? null : groupId;
       setExpandedGroup(nextExpanded);
       if (nextExpanded) {
-        // Pre-select fallback option automatically
-        if (groupId === "diabetes") {
-          setSelected("type2_diabetes");
-        } else if (groupId === "bp") {
-          setSelected("hypertension");
-        }
+        // No silent pre-selection: the user picks the exact option.
+        setSelected(null);
+        setSelectedLabel(null);
       } else {
         // If collapsed and the selected option belonged to this group, clear selection
         setSelected(null);
+        setSelectedLabel(null);
       }
     }
   };
 
-  const handleSelectOption = (optionId: ConditionType) => {
+  const handleSelectOption = (optionId: ConditionType, label: string) => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
     setSelected(optionId);
+    setSelectedLabel(label);
   };
 
   const handleContinue = () => {
@@ -117,13 +120,13 @@ export default function ConditionSelectScreen() {
 
       <View style={[styles.header, { paddingTop: insets.top + 20 }]}>
         <View style={[styles.stepPill, { backgroundColor: colors.primary + "20" }]}>
-          <Text style={[styles.stepText, { color: colors.primary }]}>Step 1 of 3</Text>
+          <Text style={[styles.stepText, { color: colors.primary }]}>A few quick questions next</Text>
         </View>
         <Text style={[styles.title, { color: colors.foreground }]}>
           What are you{"\n"}managing?
         </Text>
         <Text style={[styles.subtitle, { color: colors.mutedForeground }]}>
-          HEEDKEA tailors every feature to your specific condition
+          This sets which readings and cards HEEDKEA shows you. You can change it later.
         </Text>
       </View>
 
@@ -206,7 +209,7 @@ export default function ConditionSelectScreen() {
               {isExpanded && group.options.length > 1 && (
                 <View style={[styles.subOptionsContainer, { borderTopColor: colors.border, borderTopWidth: 1, backgroundColor: colors.muted + "20" }]}>
                   {group.options.map((opt, optIndex) => {
-                    const isOptionSelected = selected === opt.id;
+                    const isOptionSelected = selectedLabel === opt.label;
                     return (
                       <TouchableOpacity
                         key={optIndex}
@@ -217,7 +220,7 @@ export default function ConditionSelectScreen() {
                             borderColor: isOptionSelected ? group.accentColor : colors.border
                           }
                         ]}
-                        onPress={() => handleSelectOption(opt.id as any)}
+                        onPress={() => handleSelectOption(opt.id as any, opt.label)}
                         activeOpacity={0.7}
                       >
                         <View style={{ flex: 1 }}>
@@ -258,7 +261,7 @@ export default function ConditionSelectScreen() {
               ]}
             />
             <Text style={[styles.selectionText, { color: colors.mutedForeground }]}>
-              {selectedConfig?.label} selected
+              {selectedLabel ?? selectedConfig?.label} selected
             </Text>
           </View>
         )}

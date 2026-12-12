@@ -12,7 +12,7 @@ export default function TermsOfServiceScreen() {
   const sections = [
     {
       title: "1. Acceptance of Terms",
-      body: "By downloading, accessing, or using the HEEDKEA mobile application, you agree to be bound by these Terms of Service. If you do not agree to these terms, do not use the application.",
+      body: "By downloading, accessing, or using the HEEDKEA mobile application, you agree to be bound by these Terms of Service. HEEDKEA is for adults aged 18 and over; by using it you confirm you are at least 18. If you do not agree to these terms, do not use the application.",
     },
     {
       title: "2. Medical Disclaimer (CRITICAL)",
@@ -28,7 +28,7 @@ export default function TermsOfServiceScreen() {
     },
     {
       title: "5. Governing Law",
-      body: "These Terms shall be governed by and construed in accordance with applicable law. Any disputes arising under these Terms shall be resolved through binding arbitration or a court of competent jurisdiction.",
+      body: "These Terms are governed by the laws of the Republic of Ghana. Any disputes arising under these Terms shall be resolved by the courts of Ghana, unless the consumer-protection law of your country of residence gives you the right to bring a claim there.",
     },
     {
       title: "6. Limitation of Liability",
@@ -43,7 +43,15 @@ export default function TermsOfServiceScreen() {
       body: "We reserve the right to terminate or suspend your access to HEEDKEA at our sole discretion, without notice, for conduct that we believe violates these Terms or is harmful to other users or our business interests.",
     },
     {
-      title: "9. Changes to Terms",
+      title: "9. AI Features and Third-Party Services",
+      body: "AI features send the text, audio, or images you submit to third-party AI providers (Groq and Google Gemini) to generate a response. AI output can be inaccurate and must be checked before you act on it. Cloud sync, messaging, and subscriptions are provided through Supabase, Twilio, Resend, RevenueCat, WhatsApp, and the app stores, as described in the Privacy Policy.",
+    },
+    {
+      title: "10. Emergency Features",
+      body: "Caregiver alerts and SOS depend on your device, network, and the messaging services involved, and HEEDKEA cannot guarantee that any alert is delivered or received. Some emergency flows open WhatsApp or SMS for you to confirm sending. HEEDKEA is not an emergency service: in an emergency in Ghana, call 112.",
+    },
+    {
+      title: "11. Changes to Terms",
       body: "We may update these Terms from time to time. Your continued use of the application following the posting of changes constitutes your acceptance of the new Terms.",
     },
   ];
@@ -52,7 +60,7 @@ export default function TermsOfServiceScreen() {
     <View style={[styles.container, { backgroundColor: colors.background }]}>
       {/* Header */}
       <View style={[styles.header, { paddingTop: insets.top + 8, backgroundColor: colors.card, borderBottomColor: colors.border }]}>
-        <TouchableOpacity onPress={() => router.back()} style={styles.backBtn}>
+        <TouchableOpacity onPress={() => router.back()} style={styles.backBtn} accessibilityRole="button" accessibilityLabel="Go back">
           <Ionicons name="arrow-back" size={22} color={colors.foreground} />
         </TouchableOpacity>
         <Text style={[styles.headerTitle, { color: colors.foreground }]}>Terms of Service</Text>
@@ -66,7 +74,7 @@ export default function TermsOfServiceScreen() {
           <Text style={[styles.topSub, { color: colors.mutedForeground }]}>
             Please read these terms carefully before using HEEDKEA.
           </Text>
-          <Text style={[styles.lastUpdated, { color: colors.mutedForeground }]}>Last updated: September 2026</Text>
+          <Text style={[styles.lastUpdated, { color: colors.mutedForeground }]}>Last updated: December 2026</Text>
         </View>
 
         {sections.map((section, i) => (
@@ -94,7 +102,7 @@ const styles = StyleSheet.create({
     flexDirection: "row", alignItems: "center", justifyContent: "space-between",
     paddingHorizontal: 16, paddingBottom: 12, borderBottomWidth: 1,
   },
-  backBtn: { width: 40, height: 40, justifyContent: "center", alignItems: "center" },
+  backBtn: { width: 48, height: 48, justifyContent: "center", alignItems: "center" },
   headerTitle: { fontSize: 17, fontWeight: "700" },
   scroll: { padding: 20 },
   topCard: {

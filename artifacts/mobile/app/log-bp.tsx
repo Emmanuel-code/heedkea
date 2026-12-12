@@ -19,11 +19,13 @@ import { useApp } from "@/context/AppContext";
 import { GradientCard } from "@/components/GradientCard";
 import * as Haptics from "expo-haptics";
 import * as Linking from "expo-linking";
+import { bpAlertLevel, isPlausibleBP, localDateKey } from "@/lib/clinical";
 
 export default function LogBPScreen() {
   const colors = useColors();
   const insets = useSafeAreaInsets();
-  const { profile, addBPReading, isPro, broadcastEmergency, medications, toggleMedicationTaken } = useApp();
+  const { profile, addBPReading, broadcastEmergency, medications, toggleMedicationTaken } = useApp();
+  const [emergencyStatus, setEmergencyStatus] = useState<string | null>(null);
   
   const [systolic, setSystolic] = useState("");
   const [diastolic, setDiastolic] = useState("");
@@ -40,42 +42,36 @@ export default function LogBPScreen() {
   const handleSave = async () => {
     const sys = parseInt(systolic);
     const dia = parseInt(diastolic);
-    const pls = parseInt(pulse);
+    const pls = pulse.trim() === "" ? undefined : parseInt(pulse);
 
-    if (!sys || !dia || isNaN(sys) || isNaN(dia)) {
-      Alert.alert("Invalid Value", "Please enter valid systolic and diastolic numbers.");
+    if (!isPlausibleBP(sys, dia, pls)) {
+      Alert.alert(
+        "Check the values",
+        "Please enter a plausible blood pressure (systolic 50–300, diastolic 30–200, systolic higher than diastolic, pulse 30–220 if entered)."
+      );
       return;
     }
-
     setSubmitting(true);
+    const saved = addBPReading(sys, dia, pls, notes, position);
+    if (!saved) {
+      setSubmitting(false);
+      Alert.alert("Not saved", "That reading did not look plausible, so nothing was logged.");
+      return;
+    }
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
 
-    addBPReading(sys, dia, pls || undefined, notes, position);
-
-    if (isPro) {
-      if (sys >= 180 || dia >= 120) {
-        await broadcastEmergency(
-          `Hypertensive Crisis Alert (${sys}/${dia} mmHg)`,
-          `${sys}/${dia} mmHg`
-        );
-      } else if (sys < 90 || dia < 60) {
-        await broadcastEmergency(
-          `Hypotension Warning detected (${sys}/${dia} mmHg)`,
-          `${sys}/${dia} mmHg`
-        );
-      }
-    }
-
-    if (sys >= 180 || dia >= 120) {
-      setCriticalType("high");
+    // Both extremes are critical regardless of condition; alerts are free
+    // for everyone and the real dispatch status is shown.
+    if (bpAlertLevel(sys, dia, profile) === "critical") {
+      setCriticalType(sys < 90 || dia < 60 ? "low" : "high");
       setShowCriticalModal(true);
-    } else if (sys < 90 || dia < 60) {
-      setCriticalType("low");
-      setShowCriticalModal(true);
+      const result = await broadcastEmergency(
+        `Critical blood pressure detected (${sys}/${dia} mmHg)`,
+        `${sys}/${dia} mmHg`
+      );
+      setEmergencyStatus(result.message);
     } else {
-      setTimeout(() => {
-        router.back();
-      }, 500);
+      setTimeout(() => router.back(), 500);
     }
   };
 
@@ -85,23 +81,25 @@ export default function LogBPScreen() {
       style={[styles.container, { backgroundColor: colors.background }]}
     >
       <View style={[styles.header, { paddingTop: insets.top + 8 }]}>
-        <TouchableOpacity onPress={() => router.back()} style={styles.backBtn}>
+        <TouchableOpacity onPress={() => router.back()} style={styles.backBtn} accessibilityLabel="Go back" accessibilityRole="button">
           <Ionicons name="arrow-back" size={24} color={colors.foreground} />
         </TouchableOpacity>
         {/* ISSUE-030: Prevent title font scaling to avoid header overflow */}
-        <Text style={[styles.headerTitle, { color: colors.foreground }]} allowFontScaling={false}>Log Blood Pressure</Text>
+        <Text style={[styles.headerTitle, { color: colors.foreground }]}>Log Blood Pressure</Text>
         <View style={{ width: 40 }} />
       </View>
 
-      <ScrollView contentContainerStyle={styles.scroll}>
+      <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
         <View style={styles.inputGrid}>
           <TouchableOpacity 
             style={styles.inputGroup} 
             onPress={() => setActiveField("sys")}
             activeOpacity={0.7}
+            accessibilityLabel={`Systolic field, ${systolic || "empty"}`}
+            accessibilityRole="button"
           >
-            <Text style={[styles.label, { color: activeField === "sys" ? colors.primary : colors.mutedForeground }]} allowFontScaling={false}>SYSTOLIC</Text>
-            <Text style={[styles.mainInput, { color: systolic ? colors.foreground : colors.muted, borderBottomWidth: 2, borderBottomColor: activeField === "sys" ? colors.primary : "transparent" }]} allowFontScaling={false}>
+            <Text style={[styles.label, { color: activeField === "sys" ? colors.primary : colors.mutedForeground }]}>SYSTOLIC</Text>
+            <Text style={[styles.mainInput, { color: systolic ? colors.foreground : colors.mutedForeground, borderBottomWidth: 2, borderBottomColor: activeField === "sys" ? colors.primary : "transparent" }]}>
               {systolic || "120"}
             </Text>
           </TouchableOpacity>
@@ -110,9 +108,11 @@ export default function LogBPScreen() {
             style={styles.inputGroup} 
             onPress={() => setActiveField("dia")}
             activeOpacity={0.7}
+            accessibilityLabel={`Diastolic field, ${diastolic || "empty"}`}
+            accessibilityRole="button"
           >
-            <Text style={[styles.label, { color: activeField === "dia" ? colors.primary : colors.mutedForeground }]} allowFontScaling={false}>DIASTOLIC</Text>
-            <Text style={[styles.mainInput, { color: diastolic ? colors.foreground : colors.muted, borderBottomWidth: 2, borderBottomColor: activeField === "dia" ? colors.primary : "transparent" }]} allowFontScaling={false}>
+            <Text style={[styles.label, { color: activeField === "dia" ? colors.primary : colors.mutedForeground }]}>DIASTOLIC</Text>
+            <Text style={[styles.mainInput, { color: diastolic ? colors.foreground : colors.mutedForeground, borderBottomWidth: 2, borderBottomColor: activeField === "dia" ? colors.primary : "transparent" }]}>
               {diastolic || "80"}
             </Text>
           </TouchableOpacity>
@@ -129,6 +129,8 @@ export default function LogBPScreen() {
               {row.map((key) => (
                 <TouchableOpacity
                   key={key}
+                  accessibilityLabel={key === 'del' ? 'Delete digit' : key === 'next' ? 'Next field' : `Digit ${key}`}
+                  accessibilityRole="button"
                   style={[styles.numpadKey, { backgroundColor: colors.card, borderColor: colors.border }]}
                   onPress={() => {
                     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
@@ -167,7 +169,7 @@ export default function LogBPScreen() {
 
         {/* ISSUE-012: Posture/Position Selector */}
         <View style={styles.section}>
-          <Text style={[styles.label, { color: colors.mutedForeground }]} allowFontScaling={false}>MEASUREMENT POSTURE</Text>
+          <Text style={[styles.label, { color: colors.mutedForeground }]}>MEASUREMENT POSTURE</Text>
           <View style={{ flexDirection: "row", gap: 8, marginTop: 6 }}>
             {(["sitting", "standing", "lying"] as const).map((pos) => {
               const active = position === pos;
@@ -199,15 +201,15 @@ export default function LogBPScreen() {
         </View>
 
         <View style={styles.section}>
-          <Text style={[styles.label, { color: colors.mutedForeground }]} allowFontScaling={false}>PULSE (BPM)</Text>
+          <Text style={[styles.label, { color: colors.mutedForeground }]}>PULSE (BPM)</Text>
           <TextInput
             style={[styles.pulseInput, { backgroundColor: colors.card, borderColor: colors.border, color: colors.foreground }]}
             value={pulse}
             onChangeText={setPulse}
             keyboardType="number-pad"
             placeholder="72"
-            placeholderTextColor={colors.muted}
-            allowFontScaling={false}
+            placeholderTextColor={colors.mutedForeground}
+           
           />
         </View>
 
@@ -218,23 +220,21 @@ export default function LogBPScreen() {
             value={notes}
             onChangeText={setNotes}
             placeholder="Feeling stressed? Just finished exercise?"
-            placeholderTextColor={colors.muted}
+            placeholderTextColor={colors.mutedForeground}
             multiline
             numberOfLines={3}
           />
         </View>
 
-        {isPro && (
-          <GradientCard padding={16} style={styles.proCard}>
-            <View style={styles.proHeader}>
-              <Ionicons name="shield-checkmark" size={20} color="#fff" />
-              <Text style={styles.proTitle}>PRO Safety Enabled</Text>
-            </View>
-            <Text style={styles.proDesc}>
-              Hypertensive crisis readings (180/120+) will instantly alert your emergency contacts.
-            </Text>
-          </GradientCard>
-        )}
+        <GradientCard padding={16} style={{ ...styles.proCard, backgroundColor: colors.primary }}>
+          <View style={styles.proHeader}>
+            <Ionicons name="shield-checkmark" size={20} color="#fff" />
+            <Text style={styles.proTitle}>Critical-reading alerts are free</Text>
+          </View>
+          <Text style={styles.proDesc}>
+            For critical readings, seek emergency care first (call 112). The app will also try to alert your emergency contacts and will tell you honestly whether the alert was sent or only prepared for you to send.
+          </Text>
+        </GradientCard>
       </ScrollView>
 
       <View style={[styles.footer, { paddingBottom: insets.bottom + 16 }]}>
@@ -242,6 +242,8 @@ export default function LogBPScreen() {
           style={[styles.saveBtn, { backgroundColor: colors.primary, opacity: submitting ? 0.7 : 1 }]}
           onPress={handleSave}
           disabled={submitting}
+          accessibilityLabel="Save blood pressure reading"
+          accessibilityRole="button"
         >
           <Text style={styles.saveBtnText}>{submitting ? "Saving..." : "Save Reading"}</Text>
         </TouchableOpacity>
@@ -269,8 +271,17 @@ export default function LogBPScreen() {
                     Critical {criticalType === "low" ? "Low" : "High"} Blood Pressure!
                   </Text>
                   <Text style={{ fontSize: 14, fontFamily: "Inter_400Regular", color: colors.mutedForeground, textAlign: "center" }}>
-                    You logged {systolic}/{diastolic} mmHg. Please take immediate action.
+                    You logged {systolic}/{diastolic} mmHg. Please take immediate action. Call 112 if you feel unsafe.
                   </Text>
+                  {emergencyStatus ? (
+                    <Text style={{ fontSize: 13, fontFamily: "Inter_600SemiBold", color: colors.foreground, textAlign: "center" }}>
+                      {emergencyStatus}
+                    </Text>
+                  ) : (
+                    <Text style={{ fontSize: 13, fontFamily: "Inter_400Regular", color: colors.mutedForeground, textAlign: "center" }}>
+                      Alerting your emergency contacts…
+                    </Text>
+                  )}
                 </View>
 
                 <View style={{ backgroundColor: colors.card, padding: 16, borderRadius: 16, borderWidth: 1, borderColor: colors.border, gap: 8 }}>
@@ -280,7 +291,7 @@ export default function LogBPScreen() {
                   <Text style={{ fontSize: 13, fontFamily: "Inter_400Regular", color: colors.foreground, lineHeight: 18 }}>
                     {criticalType === "low"
                       ? "Sit or lie down immediately with your legs elevated to improve blood flow. Drink a large glass of water. If you feel dizzy, fainting, or confused, trigger SOS."
-                      : "Hypertensive Crisis: Sit quietly for 5 minutes and rest. If you experience chest pain, shortness of breath, back pain, numbness, or difficulty speaking, call 911 immediately."}
+                      : "Hypertensive Crisis: Sit quietly for 5 minutes and rest. If you experience chest pain, shortness of breath, back pain, numbness, or difficulty speaking, call 112 immediately."}
                   </Text>
                 </View>
 
@@ -295,7 +306,7 @@ export default function LogBPScreen() {
                   ) : (
                     <ScrollView style={{ maxHeight: 150 }} contentContainerStyle={{ gap: 8 }}>
                       {medications.map((med) => {
-                        const todayDate = new Date().toISOString().split("T")[0];
+                        const todayDate = localDateKey();
                         const takenArray = med.taken[todayDate] ?? [];
                         const isTaken = takenArray[0] === true;
                         return (
@@ -323,11 +334,12 @@ export default function LogBPScreen() {
                   <TouchableOpacity
                     onPress={async () => {
                       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy);
-                      await broadcastEmergency(
+                      const result = await broadcastEmergency(
                         `Blood pressure level critical at ${systolic}/${diastolic} mmHg! Need immediate assistance.`,
                         `${systolic}/${diastolic} mmHg`
                       );
-                      Alert.alert("SOS Triggered", "Emergency alert message dispatched to your emergency contacts.");
+                      setEmergencyStatus(result.message);
+                      Alert.alert("Emergency alert status", result.message);
                     }}
                     style={{ flex: 1, height: 48, borderRadius: 12, backgroundColor: colors.critical, alignItems: "center", justifyContent: "center", flexDirection: "row", gap: 6 }}
                   >
@@ -428,17 +440,19 @@ export default function LogBPScreen() {
                     if (isFailed) {
                       Alert.alert(
                         "⚠️ High Risk Detected!",
-                        "Your symptoms indicate high risk. We are triggering the SOS emergency alert automatically.",
+                        "Your symptoms indicate high risk. We will attempt to alert your emergency contacts and tell you whether it was sent. Call 112 if you feel unsafe.",
                         [
                           {
                             text: "OK",
                             onPress: async () => {
-                              await broadcastEmergency(
+                              const result = await broadcastEmergency(
                                 `EMERGENCY: User flagged high-risk symptoms during critical ${criticalType} blood pressure check-in (${systolic}/${diastolic} mmHg).`,
-                                `${systolic}/${diastolic} mmHg`
+                                `${systolic}/${diastolic} mmHg`,
+                                { force: true }
                               );
-                              setShowCriticalModal(false);
-                              router.back();
+                              Alert.alert("Emergency alert status", result.message, [
+                                { text: "OK", onPress: () => { setShowCriticalModal(false); router.back(); } },
+                              ]);
                             }
                           }
                         ]

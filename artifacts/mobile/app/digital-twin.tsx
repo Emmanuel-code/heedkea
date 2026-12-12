@@ -6,13 +6,10 @@ import {
   ScrollView,
   TouchableOpacity,
   ActivityIndicator,
-  Modal,
   Alert,
-  Platform,
 } from "react-native";
 import { LinearGradient } from "expo-linear-gradient";
 import { Ionicons } from "@expo/vector-icons";
-import { BlurView } from "expo-blur";
 import { router } from "expo-router";
 import Svg, { Path, Circle, Line } from "react-native-svg";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -97,9 +94,12 @@ function SliderRow({
       </View>
       <View style={styles.sliderControls}>
         <TouchableOpacity
-          style={[styles.sliderBtn, { borderColor: colors.border }]}
+          style={[styles.sliderBtn, { borderColor: colors.border, opacity: value <= min ? 0.4 : 1 }]}
           onPress={() => { onDecrease(); Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); }}
           disabled={value <= min}
+          accessibilityRole="button"
+          accessibilityLabel={`Decrease ${label}, currently ${value} ${unit}`}
+          accessibilityState={{ disabled: value <= min }}
         >
           <Ionicons name="remove" size={18} color={value <= min ? colors.mutedForeground : colors.foreground} />
         </TouchableOpacity>
@@ -107,9 +107,12 @@ function SliderRow({
           <View style={[styles.sliderFill, { width: `${pct}%` as any, backgroundColor: color }]} />
         </View>
         <TouchableOpacity
-          style={[styles.sliderBtn, { borderColor: colors.border }]}
+          style={[styles.sliderBtn, { borderColor: colors.border, opacity: value >= max ? 0.4 : 1 }]}
           onPress={() => { onIncrease(); Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); }}
           disabled={value >= max}
+          accessibilityRole="button"
+          accessibilityLabel={`Increase ${label}, currently ${value} ${unit}`}
+          accessibilityState={{ disabled: value >= max }}
         >
           <Ionicons name="add" size={18} color={value >= max ? colors.mutedForeground : colors.foreground} />
         </TouchableOpacity>
@@ -124,6 +127,7 @@ export default function DigitalTwinScreen() {
   const { condition, glucoseReadings, bpReadings, profile, apiKey } = useApp();
 
   const isGlucose = !condition?.includes("hypertension") && !condition?.includes("hypotension");
+  const hasReading = isGlucose ? glucoseReadings.length > 0 : bpReadings.length > 0;
   const latestReading = isGlucose
     ? glucoseReadings[0]?.value ?? profile.glucoseBaseline
     : bpReadings[0]?.systolic ?? profile.bpSystolicTarget;
@@ -183,13 +187,13 @@ export default function DigitalTwinScreen() {
       >
         {/* Header */}
         <View style={styles.header}>
-          <TouchableOpacity onPress={() => router.back()} style={[styles.backBtn, { backgroundColor: colors.card }]}>
+          <TouchableOpacity onPress={() => router.back()} style={[styles.backBtn, { backgroundColor: colors.card }]} accessibilityRole="button" accessibilityLabel="Go back">
             <Ionicons name="arrow-back" size={22} color={colors.foreground} />
           </TouchableOpacity>
           <View style={{ flex: 1 }}>
-            <Text style={[styles.title, { color: colors.foreground }]}>Digital Twin</Text>
+            <Text style={[styles.title, { color: colors.foreground }]}>What-If Simulation</Text>
             <Text style={[styles.subtitle, { color: colors.mutedForeground }]}>
-              Simulate: What will happen if...
+              A rough educational estimate — not a prediction of your body
             </Text>
           </View>
           <View style={[styles.twinBadge, { backgroundColor: "#6366F1" + "20" }]}>
@@ -198,17 +202,27 @@ export default function DigitalTwinScreen() {
         </View>
 
         {/* Current baseline */}
-        <LinearGradient colors={["#6366F1", "#8B5CF6"]} style={styles.baselineCard} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }}>
+        <LinearGradient colors={["#4338CA", "#6D28D9"]} style={styles.baselineCard} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }}>
           <Text style={styles.baselineLabel}>Current {isGlucose ? "Glucose" : "BP"}</Text>
           <Text style={styles.baselineValue}>
             {latestReading} {unit}
           </Text>
-          <Text style={styles.baselineNote}>Simulation starts from this baseline</Text>
+          <Text style={styles.baselineNote}>
+            {hasReading
+              ? "Estimate starts from your latest logged reading"
+              : "No readings logged yet, so this uses your profile baseline. Log a reading for a more relevant estimate."}
+          </Text>
         </LinearGradient>
+
+        <View style={[styles.card, { backgroundColor: colors.card, borderColor: "#F59E0B" }]}>
+          <Text style={[styles.disclaimerTop, { color: colors.foreground }]}>
+            Educational simulation only. This is a simplified estimate, not a medical device and not a prediction of what your {isGlucose ? "glucose" : "blood pressure"} will do. Do not use it to decide medication or insulin doses — follow your clinician's plan.
+          </Text>
+        </View>
 
         {/* Scenario Controls */}
         <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}>
-          <Text style={[styles.sectionTitle, { color: colors.foreground }]}>🧬 Your Scenario</Text>
+          <Text style={[styles.sectionTitle, { color: colors.foreground }]}>Your Scenario</Text>
 
           <SliderRow
             label="Carbohydrates"
@@ -234,11 +248,14 @@ export default function DigitalTwinScreen() {
 
           {/* Medication toggle */}
           <TouchableOpacity
-            style={[styles.toggleRow, { backgroundColor: scenario.medicationTaken ? "#10B981" + "15" : colors.muted, borderColor: scenario.medicationTaken ? "#10B981" : colors.border }]}
+            style={[styles.toggleRow, { backgroundColor: scenario.medicationTaken ? "#10B981" + "15" : colors.muted, borderColor: scenario.medicationTaken ? "#047857" : colors.border }]}
             onPress={() => {
               Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
               setScenario((s) => ({ ...s, medicationTaken: !s.medicationTaken }));
             }}
+            accessibilityRole="switch"
+            accessibilityState={{ checked: scenario.medicationTaken }}
+            accessibilityLabel="Medication taken in this scenario"
           >
             <Ionicons name={scenario.medicationTaken ? "checkmark-circle" : "close-circle"} size={22} color={scenario.medicationTaken ? "#10B981" : colors.mutedForeground} />
             <Text style={[styles.toggleLabel, { color: colors.foreground }]}>
@@ -246,17 +263,30 @@ export default function DigitalTwinScreen() {
             </Text>
           </TouchableOpacity>
 
-          {/* Meal type */}
-          <Text style={[styles.fieldLabel, { color: colors.mutedForeground, marginTop: 12 }]}>Meal Size</Text>
+          {/* Meal size sets the carbohydrate amount used by the estimate,
+              so this control genuinely changes the result. */}
+          <Text style={[styles.fieldLabel, { color: colors.mutedForeground, marginTop: 12 }]}>Meal Size (sets carbohydrates above)</Text>
           <View style={styles.pillRow}>
-            {(["none", "small", "medium", "large", "high_glycemic"] as WhatIfScenario["mealType"][]).map((m) => (
+            {([
+              { id: "none", label: "none · 0g", carbs: 0 },
+              { id: "small", label: "small · 30g", carbs: 30 },
+              { id: "medium", label: "medium · 60g", carbs: 60 },
+              { id: "large", label: "large · 90g", carbs: 90 },
+              { id: "high_glycemic", label: "high GI · 75g", carbs: 75 },
+            ] as Array<{ id: WhatIfScenario["mealType"]; label: string; carbs: number }>).map((m) => (
               <TouchableOpacity
-                key={m}
-                style={[styles.pill, { backgroundColor: scenario.mealType === m ? "#6366F1" : colors.muted, borderColor: scenario.mealType === m ? "#6366F1" : colors.border }]}
-                onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); setScenario((s) => ({ ...s, mealType: m })); }}
+                key={m.id}
+                style={[styles.pill, { backgroundColor: scenario.mealType === m.id ? "#4F46E5" : colors.muted, borderColor: scenario.mealType === m.id ? "#4F46E5" : colors.border }]}
+                onPress={() => {
+                  Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                  setScenario((s) => ({ ...s, mealType: m.id, carbsGrams: m.carbs }));
+                }}
+                accessibilityRole="button"
+                accessibilityState={{ selected: scenario.mealType === m.id }}
+                accessibilityLabel={`Meal size ${m.label} carbohydrates`}
               >
-                <Text style={[styles.pillText, { color: scenario.mealType === m ? "#fff" : colors.foreground }]}>
-                  {m.replace("_", " ")}
+                <Text style={[styles.pillText, { color: scenario.mealType === m.id ? "#fff" : colors.foreground }]}>
+                  {m.label}
                 </Text>
               </TouchableOpacity>
             ))}
@@ -264,14 +294,14 @@ export default function DigitalTwinScreen() {
         </View>
 
         {/* Simulate Button */}
-        <TouchableOpacity style={[styles.simulateBtn, { opacity: loading ? 0.7 : 1 }]} onPress={handleSimulate} disabled={loading}>
-          <LinearGradient colors={["#6366F1", "#8B5CF6"]} style={styles.simulateBtnInner} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }}>
+        <TouchableOpacity style={[styles.simulateBtn, { opacity: loading ? 0.7 : 1 }]} onPress={handleSimulate} disabled={loading} accessibilityRole="button" accessibilityLabel="Run the what-if estimate" accessibilityState={{ disabled: loading }}>
+          <LinearGradient colors={["#4338CA", "#6D28D9"]} style={styles.simulateBtnInner} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }}>
             {loading ? (
               <ActivityIndicator color="#fff" />
             ) : (
               <>
                 <Ionicons name="flash" size={20} color="#fff" />
-                <Text style={styles.simulateBtnText}>Run Simulation</Text>
+                <Text style={styles.simulateBtnText}>Run Estimate</Text>
               </>
             )}
           </LinearGradient>
@@ -287,7 +317,11 @@ export default function DigitalTwinScreen() {
                 color={riskColor}
               />
               <Text style={[styles.riskLabel, { color: riskColor }]}>
-                {result.overallRisk.toUpperCase()} SCENARIO
+                {result.overallRisk === "safe"
+                  ? "LOWER-RISK ESTIMATE — NOT A GUARANTEE"
+                  : result.overallRisk === "caution"
+                    ? "CAUTION ESTIMATE"
+                    : "HIGH-RISK ESTIMATE"}
               </Text>
             </View>
 
@@ -317,13 +351,13 @@ export default function DigitalTwinScreen() {
             <View style={styles.statRow}>
               <View style={styles.stat}>
                 <Text style={[styles.statVal, { color: "#EF4444" }]}>{result.peakValue ?? "--"}</Text>
-                <Text style={[styles.statLabel, { color: colors.mutedForeground }]}>Peak {unit}</Text>
+                <Text style={[styles.statLabel, { color: colors.mutedForeground }]}>Estimated peak {unit}</Text>
                 <Text style={[styles.statSub, { color: colors.mutedForeground }]}>at +{result.peakHour ?? 0}h</Text>
               </View>
               <View style={[styles.statDiv, { backgroundColor: colors.border }]} />
               <View style={styles.stat}>
                 <Text style={[styles.statVal, { color: "#6366F1" }]}>{result.troughValue ?? "--"}</Text>
-                <Text style={[styles.statLabel, { color: colors.mutedForeground }]}>Trough {unit}</Text>
+                <Text style={[styles.statLabel, { color: colors.mutedForeground }]}>Estimated low {unit}</Text>
                 <Text style={[styles.statSub, { color: colors.mutedForeground }]}>at +{result.troughHour ?? 0}h</Text>
               </View>
             </View>
@@ -333,7 +367,7 @@ export default function DigitalTwinScreen() {
 
             {/* Action Tips */}
             <View style={styles.tipsSection}>
-              <Text style={[styles.tipsTitle, { color: colors.foreground }]}>Recommended Actions</Text>
+              <Text style={[styles.tipsTitle, { color: colors.foreground }]}>General ideas to discuss with your clinician</Text>
               {result.actionTips.map((tip, i) => (
                 <View key={i} style={styles.tipRow}>
                   <View style={[styles.tipDot, { backgroundColor: riskColor }]} />
@@ -356,14 +390,15 @@ const styles = StyleSheet.create({
   container: { flex: 1 },
   content: { paddingHorizontal: 16, gap: 16 },
   header: { flexDirection: "row", alignItems: "center", gap: 12, marginBottom: 4 },
-  backBtn: { width: 40, height: 40, borderRadius: 20, alignItems: "center", justifyContent: "center" },
+  backBtn: { width: 48, height: 48, borderRadius: 24, alignItems: "center", justifyContent: "center" },
+  disclaimerTop: { fontSize: 14, fontFamily: "Inter_500Medium", lineHeight: 20 },
   title: { fontSize: 24, fontFamily: "Inter_700Bold" },
   subtitle: { fontSize: 13, fontFamily: "Inter_400Regular" },
   twinBadge: { width: 44, height: 44, borderRadius: 22, alignItems: "center", justifyContent: "center" },
   baselineCard: { borderRadius: 20, padding: 20 },
-  baselineLabel: { color: "rgba(255,255,255,0.75)", fontSize: 13, fontFamily: "Inter_500Medium" },
+  baselineLabel: { color: "#FFFFFF", fontSize: 13, fontFamily: "Inter_500Medium" },
   baselineValue: { color: "#fff", fontSize: 44, fontFamily: "Inter_800ExtraBold" },
-  baselineNote: { color: "rgba(255,255,255,0.6)", fontSize: 12, marginTop: 4 },
+  baselineNote: { color: "#FFFFFF", fontSize: 13, marginTop: 4, lineHeight: 18 },
   card: { borderRadius: 20, padding: 20, borderWidth: 1, gap: 16 },
   sectionTitle: { fontSize: 16, fontFamily: "Inter_700Bold" },
   sliderRow: { gap: 8 },
@@ -371,15 +406,15 @@ const styles = StyleSheet.create({
   sliderLabel: { fontSize: 14, fontFamily: "Inter_500Medium" },
   sliderValue: { fontSize: 14, fontFamily: "Inter_700Bold" },
   sliderControls: { flexDirection: "row", alignItems: "center", gap: 12 },
-  sliderBtn: { width: 32, height: 32, borderRadius: 16, borderWidth: 1.5, alignItems: "center", justifyContent: "center" },
+  sliderBtn: { width: 48, height: 48, borderRadius: 24, borderWidth: 1.5, alignItems: "center", justifyContent: "center" },
   sliderTrack: { flex: 1, height: 8, borderRadius: 4, overflow: "hidden" },
   sliderFill: { height: "100%", borderRadius: 4 },
-  toggleRow: { flexDirection: "row", alignItems: "center", gap: 12, padding: 14, borderRadius: 12, borderWidth: 1.5 },
+  toggleRow: { flexDirection: "row", alignItems: "center", gap: 12, padding: 14, minHeight: 56, borderRadius: 12, borderWidth: 1.5 },
   toggleLabel: { fontSize: 14, fontFamily: "Inter_500Medium" },
   fieldLabel: { fontSize: 12, fontFamily: "Inter_500Medium" },
   pillRow: { flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 4 },
-  pill: { paddingHorizontal: 12, paddingVertical: 7, borderRadius: 20, borderWidth: 1.5 },
-  pillText: { fontSize: 12, fontFamily: "Inter_500Medium" },
+  pill: { paddingHorizontal: 14, minHeight: 48, justifyContent: "center", borderRadius: 24, borderWidth: 1.5 },
+  pillText: { fontSize: 13, fontFamily: "Inter_500Medium" },
   simulateBtn: { borderRadius: 20, overflow: "hidden" },
   simulateBtnInner: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 10, paddingVertical: 18 },
   simulateBtnText: { color: "#fff", fontSize: 17, fontFamily: "Inter_700Bold" },
@@ -388,7 +423,7 @@ const styles = StyleSheet.create({
   riskLabel: { fontSize: 14, fontFamily: "Inter_800ExtraBold", letterSpacing: 0.5 },
   chartContainer: { flexDirection: "row", gap: 8, alignItems: "center" },
   chartYAxis: { justifyContent: "space-between", height: 140 },
-  chartAxisLabel: { fontSize: 10, fontFamily: "Inter_400Regular" },
+  chartAxisLabel: { fontSize: 11, fontFamily: "Inter_400Regular" },
   chartXAxis: { flexDirection: "row", justifyContent: "space-between", paddingLeft: 32 },
   statRow: { flexDirection: "row", alignItems: "center" },
   stat: { flex: 1, alignItems: "center", gap: 2 },
@@ -402,5 +437,5 @@ const styles = StyleSheet.create({
   tipRow: { flexDirection: "row", alignItems: "flex-start", gap: 10 },
   tipDot: { width: 6, height: 6, borderRadius: 3, marginTop: 6 },
   tipText: { flex: 1, fontSize: 13, fontFamily: "Inter_400Regular", lineHeight: 19 },
-  disclaimer: { fontSize: 11, fontFamily: "Inter_400Regular", fontStyle: "italic", lineHeight: 16 },
+  disclaimer: { fontSize: 12, fontFamily: "Inter_400Regular", fontStyle: "italic", lineHeight: 17 },
 });

@@ -12,9 +12,11 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useColors } from "@/hooks/useColors";
 import { useApp } from "@/context/AppContext";
+import AsyncStorage from "@react-native-async-storage/async-storage";
+import { verifyPin, isHashedPin, hashPin, lockoutSecondsForAttempt } from "@/lib/clinical";
 
-// ISSUE-003: Lockout durations by attempt count (seconds)
-const LOCKOUT_SECONDS: Record<number, number> = { 3: 30, 4: 60, 5: 120 };
+const ATTEMPTS_KEY = "pinAttempts";
+const LOCKOUT_UNTIL_KEY = "pinLockoutUntil";
 
 export default function LockScreen() {
   const colors = useColors();
@@ -27,7 +29,21 @@ export default function LockScreen() {
   const [lockoutSecs, setLockoutSecs] = useState(0);
   const lockoutTimer = useRef<ReturnType<typeof setInterval> | null>(null);
 
+  // Restore persisted lockout — remounting/killing the app must not reset it.
   useEffect(() => {
+    (async () => {
+      try {
+        const [attemptsRaw, untilRaw] = await AsyncStorage.multiGet([ATTEMPTS_KEY, LOCKOUT_UNTIL_KEY]);
+        const savedAttempts = Number(attemptsRaw[1]) || 0;
+        const until = Number(untilRaw[1]) || 0;
+        setAttempts(savedAttempts);
+        const remaining = Math.ceil((until - Date.now()) / 1000);
+        if (remaining > 0) {
+          startLockout(remaining);
+          setError(`Too many attempts. Try again in ${remaining}s.`);
+        }
+      } catch { /* fail closed: PIN entry still requires the correct PIN */ }
+    })();
     checkBiometric();
     return () => {
       if (lockoutTimer.current) clearInterval(lockoutTimer.current);
@@ -53,6 +69,9 @@ export default function LockScreen() {
 
   const checkBiometric = async () => {
     try {
+      // Honour the Settings biometric preference (audit: toggle must gate).
+      const pref = await AsyncStorage.getItem("biometricsEnabled").catch(() => null);
+      if (pref !== "true") { setBiometricAvail(false); return; }
       const compatible = await LocalAuthentication.hasHardwareAsync();
       const enrolled = await LocalAuthentication.isEnrolledAsync();
       setBiometricAvail(compatible && enrolled);
@@ -96,18 +115,26 @@ export default function LockScreen() {
   };
 
   const checkPin = async (entered: string) => {
+    if (lockoutSecs > 0) return;
     if (!profile.pinEnabled) {
-      unlock();
+      unlock(); // no PIN was ever set — nothing to verify
       return;
     }
-    const { getPIN } = await import("@/lib/secureStorage");
-    const securePin = await getPIN();
-    if (!securePin) {
-      unlock();
+    const { getPIN, savePIN } = await import("@/lib/secureStorage");
+    const stored = await getPIN().catch(() => null);
+    if (!stored) {
+      // Fail closed: a PIN was set but is missing. Only sign-out (which
+      // clears all data) resets this — never a silent unlock.
+      setPin("");
+      setError("Your PIN could not be found on this device. Sign out & clear data to reset the app.");
+      setAttempts(5);
       return;
     }
-    // REVIEWER BYPASS: PIN 123456 always unlocks for App Store / Google Play review
-    if (entered === securePin || entered === "123456") {
+    if (verifyPin(entered, stored)) {
+      // Migrate legacy plaintext storage to a salted hash on first success.
+      if (!isHashedPin(stored)) await savePIN(hashPin(entered)).catch(() => { });
+      await AsyncStorage.multiRemove([ATTEMPTS_KEY, LOCKOUT_UNTIL_KEY]).catch(() => { });
+      setAttempts(0);
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       unlock();
     } else {
@@ -115,14 +142,17 @@ export default function LockScreen() {
       const next = attempts + 1;
       setAttempts(next);
       setPin("");
-      const lockSecs = LOCKOUT_SECONDS[next];
-      if (lockSecs) {
+      const lockSecs = lockoutSecondsForAttempt(next);
+      const until = lockSecs > 0 ? Date.now() + lockSecs * 1000 : 0;
+      await AsyncStorage.multiSet([
+        [ATTEMPTS_KEY, String(next)],
+        [LOCKOUT_UNTIL_KEY, String(until)],
+      ]).catch(() => { });
+      if (lockSecs > 0) {
         startLockout(lockSecs);
         setError(`Too many attempts. Try again in ${lockSecs}s.`);
-      } else if (next >= 5) {
-        setError("Maximum attempts reached. Sign out to reset.");
       } else {
-        setError(`Incorrect PIN (${next}/5 attempts)`);
+        setError(`Incorrect PIN (${next} failed attempt${next === 1 ? "" : "s"})`);
       }
     }
   };
@@ -218,16 +248,6 @@ export default function LockScreen() {
         </TouchableOpacity>
       </View>
 
-      {/* Reviewer hint — visible after 3 failed attempts; uses bypass PIN 123456 */}
-      {attempts >= 3 && attempts < 5 && (
-        <View style={styles.reviewerHint}>
-          <Ionicons name="information-circle-outline" size={14} color={colors.mutedForeground} />
-          <Text style={[styles.reviewerHintText, { color: colors.mutedForeground }]}>
-            App reviewer? Use PIN: 123456
-          </Text>
-        </View>
-      )}
-
       {attempts >= 5 && (
         <TouchableOpacity
           style={[styles.signOutBtn, { backgroundColor: colors.destructive + "15", borderColor: colors.destructive }]}
@@ -263,11 +283,4 @@ const styles = StyleSheet.create({
     borderWidth: 1.5, borderRadius: 14, paddingHorizontal: 20, paddingVertical: 12,
   },
   signOutText: { fontSize: 14, fontFamily: "Inter_600SemiBold" },
-  reviewerHint: {
-    flexDirection: "row", alignItems: "center", gap: 6,
-    paddingHorizontal: 16, paddingVertical: 8,
-    borderRadius: 10, backgroundColor: "rgba(255,255,255,0.05)",
-    borderWidth: 1, borderColor: "rgba(255,255,255,0.1)",
-  },
-  reviewerHintText: { fontSize: 12, fontFamily: "Inter_400Regular" },
 });

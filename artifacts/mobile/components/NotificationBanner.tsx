@@ -19,7 +19,12 @@ export function NotificationBanner() {
     } else if (!unread && currentAlert) {
       hide();
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [alerts]);
+
+  useEffect(() => {
+    return () => slideAnim.stopAnimation();
+  }, [slideAnim]);
 
   const show = () => {
     Animated.spring(slideAnim, {
@@ -58,11 +63,22 @@ export function NotificationBanner() {
 
   const getBgColor = () => {
     switch (currentAlert.level) {
-      case 'critical': return '#EF4444';
-      case 'medium': return '#F59E0B';
+      case 'critical': return '#B91C1C';
+      case 'medium': return '#FBBF24';
+      // Low/normal sit on the theme card — text must be the theme
+      // foreground, not white (white-on-white was invisible in light mode).
       default: return colors.card;
     }
   };
+
+  const getTextColor = () => {
+    switch (currentAlert.level) {
+      case 'critical': return '#FFFFFF';
+      case 'medium': return '#451A03';
+      default: return colors.foreground;
+    }
+  };
+  const textColor = getTextColor();
 
   return (
     <Animated.View 
@@ -76,13 +92,18 @@ export function NotificationBanner() {
       ]}
     >
       <View style={styles.content}>
-        <Ionicons name={getIcon()} size={24} color="#fff" />
+        <Ionicons name={getIcon()} size={24} color={textColor} />
         <View style={styles.textContainer}>
-          <Text style={styles.title}>{currentAlert.level.toUpperCase()} ALERT</Text>
-          <Text style={styles.message}>{currentAlert.message}</Text>
+          <Text style={[styles.title, { color: textColor }]}>{currentAlert.level.toUpperCase()} ALERT</Text>
+          <Text style={[styles.message, { color: textColor }]}>{currentAlert.message}</Text>
         </View>
-        <TouchableOpacity onPress={onDismiss} style={styles.closeBtn}>
-          <Ionicons name="close" size={20} color="#fff" />
+        <TouchableOpacity
+          onPress={onDismiss}
+          style={styles.closeBtn}
+          accessibilityRole="button"
+          accessibilityLabel="Dismiss alert"
+        >
+          <Ionicons name="close" size={20} color={textColor} />
         </TouchableOpacity>
       </View>
     </Animated.View>
@@ -112,18 +133,20 @@ const styles = StyleSheet.create({
     marginLeft: 12,
   },
   title: {
-    fontSize: 10,
+    fontSize: 12,
     fontWeight: '700',
-    color: 'rgba(255,255,255,0.8)',
     marginBottom: 2,
     letterSpacing: 1,
   },
   message: {
-    fontSize: 14,
+    fontSize: 15,
     fontWeight: '600',
-    color: '#fff',
+    lineHeight: 20,
   },
   closeBtn: {
-    padding: 4,
+    minWidth: 48,
+    minHeight: 48,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
 });

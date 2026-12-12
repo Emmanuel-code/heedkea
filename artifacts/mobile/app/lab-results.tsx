@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   StyleSheet,
   Text,
@@ -6,7 +6,6 @@ import {
   TouchableOpacity,
   ScrollView,
   Alert,
-  Image,
   ActivityIndicator,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -18,6 +17,9 @@ import { GradientCard } from "@/components/GradientCard";
 import * as Haptics from "expo-haptics";
 import * as DocumentPicker from "expo-document-picker";
 import * as FileSystem from "expo-file-system";
+import AsyncStorage from "@react-native-async-storage/async-storage";
+
+const LAB_RESULTS_KEY = "labResultsHistory";
 
 export default function LabResultsScreen() {
   const colors = useColors();
@@ -25,60 +27,115 @@ export default function LabResultsScreen() {
   const { isPro, analyzeDocument } = useApp();
   
   const [analyzing, setAnalyzing] = useState(false);
+  const [phase, setPhase] = useState("");
   const [results, setResults] = useState<any>(null);
+  const [lastAsset, setLastAsset] = useState<any>(null);
+  const [failed, setFailed] = useState(false);
+  const runToken = useRef(0);
+
+  // Show the most recently saved analysis instead of losing it on exit.
+  useEffect(() => {
+    AsyncStorage.getItem(LAB_RESULTS_KEY)
+      .then((raw) => {
+        if (!raw) return;
+        const list = JSON.parse(raw);
+        if (Array.isArray(list) && list[0]) setResults(list[0]);
+      })
+      .catch(() => {});
+  }, []);
+
+  const analyzeAsset = async (asset: any) => {
+    const token = ++runToken.current;
+    setAnalyzing(true);
+    setFailed(false);
+    setPhase("Reading your document…");
+    try {
+      const base64 = await FileSystem.readAsStringAsync(asset.uri, {
+        encoding: FileSystem.EncodingType.Base64,
+      });
+      if (runToken.current !== token) return; // cancelled
+      setPhase("Sending to the AI provider (Google Gemini) for analysis…");
+      const analysis = await analyzeDocument(base64, asset.mimeType || "image/jpeg");
+      if (runToken.current !== token) return; // cancelled while waiting
+      if (!analysis?.success) {
+        setFailed(true);
+        return;
+      }
+      const markers = Array.isArray(analysis.markers) ? analysis.markers : [];
+      const marker = (name: string) =>
+        markers.find((m: any) => String(m.name).toLowerCase().includes(name));
+      const hba1c = marker("a1c");
+      const glucose = marker("glucose");
+      const result = {
+        date: new Date().toLocaleDateString([], { month: "long", day: "numeric", year: "numeric" }),
+        savedAt: Date.now(),
+        hba1c: hba1c ? `${hba1c.value}${hba1c.unit ? " " + hba1c.unit : ""}` : "—",
+        glucose_fasting: glucose ? `${glucose.value}${glucose.unit ? " " + glucose.unit : ""}` : "—",
+        markers: markers.map((m: any) => ({
+          name: String(m.name ?? "Marker"),
+          value: String(m.value ?? "—"),
+          unit: m.unit ? String(m.unit) : "",
+          status: m.status ? String(m.status) : "",
+        })),
+        summary: analysis.summary,
+        recommendations: [analysis.recommendation, analysis.physicianNote].filter(Boolean),
+      };
+      setResults(result);
+      // Persist (newest first, capped) so results survive leaving the screen.
+      try {
+        const raw = await AsyncStorage.getItem(LAB_RESULTS_KEY);
+        const list = raw ? JSON.parse(raw) : [];
+        const next = [result, ...(Array.isArray(list) ? list : [])].slice(0, 20);
+        await AsyncStorage.setItem(LAB_RESULTS_KEY, JSON.stringify(next));
+      } catch {
+        // Saving is best-effort; the result is still shown.
+      }
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+    } catch {
+      if (runToken.current === token) setFailed(true);
+    } finally {
+      if (runToken.current === token) {
+        setAnalyzing(false);
+        setPhase("");
+      }
+    }
+  };
 
   const handleUpload = async () => {
     if (!isPro) {
       Alert.alert("PRO Feature", "Lab Result AI analysis is a PRO feature. Would you like to upgrade?", [
         { text: "Later", style: "cancel" },
-        { text: "View Plans", onPress: () => router.push("/paywall" as any) }, // ISSUE-024: fix route
+        { text: "View Plans", onPress: () => router.push("/paywall" as any) },
       ]);
       return;
     }
+    // Just-in-time disclosure before any document leaves the device.
+    Alert.alert(
+      "Send document for AI analysis?",
+      "The PDF or photo you pick will be sent to Google Gemini to extract and summarise your lab markers. Only continue if you are comfortable sharing this document with that provider.",
+      [
+        { text: "Cancel", style: "cancel" },
+        {
+          text: "Choose document",
+          onPress: async () => {
+            const doc = await DocumentPicker.getDocumentAsync({
+              type: ["application/pdf", "image/*"],
+              copyToCacheDirectory: true,
+            });
+            if (doc.canceled || !doc.assets?.[0]) return;
+            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+            setLastAsset(doc.assets[0]);
+            analyzeAsset(doc.assets[0]);
+          },
+        },
+      ]
+    );
+  };
 
-    try {
-      const doc = await DocumentPicker.getDocumentAsync({
-        type: ["application/pdf", "image/*"],
-        copyToCacheDirectory: true,
-      });
-
-      if (doc.canceled) return;
-
-      setAnalyzing(true);
-      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-
-      // Real AI analysis of the actual uploaded document (Gemini via
-      // labAnalysisService). No demo/fake results: failures show an error.
-      const asset = doc.assets[0];
-      const base64 = await FileSystem.readAsStringAsync(asset.uri, {
-        encoding: FileSystem.EncodingType.Base64,
-      });
-      const analysis = await analyzeDocument(base64, asset.mimeType || "image/jpeg");
-      setAnalyzing(false);
-      if (!analysis.success) {
-        Alert.alert(
-          "Analysis failed",
-          "HEEDKEA could not analyze this document. Check your connection and that the photo/PDF is clear, then try again."
-        );
-        return;
-      }
-      const marker = (name: string) =>
-        analysis.markers.find((m) => m.name.toLowerCase().includes(name));
-      const hba1c = marker("a1c");
-      const glucose = marker("glucose");
-      setResults({
-        date: new Date().toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" }),
-        hba1c: hba1c ? `${hba1c.value}${hba1c.unit ? " " + hba1c.unit : ""}` : "—",
-        glucose_fasting: glucose ? `${glucose.value}${glucose.unit ? " " + glucose.unit : ""}` : "—",
-        summary: analysis.summary,
-        recommendations: [analysis.recommendation, analysis.physicianNote].filter(Boolean),
-      });
-      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-
-    } catch (err) {
-      setAnalyzing(false);
-      Alert.alert("Error", "Failed to read or analyze the document. Please try again.");
-    }
+  const handleCancel = () => {
+    runToken.current++; // in-flight result will be ignored
+    setAnalyzing(false);
+    setPhase("");
   };
 
   return (
@@ -92,14 +149,14 @@ export default function LabResultsScreen() {
       </View>
 
       <ScrollView contentContainerStyle={styles.scroll}>
-        {!results && !analyzing && (
+        {!results && !analyzing && !failed && (
           <View style={styles.emptyState}>
             <View style={[styles.iconCircle, { backgroundColor: colors.primary + '15' }]}>
               <Ionicons name="document-text" size={48} color={colors.primary} />
             </View>
             <Text style={[styles.emptyTitle, { color: colors.foreground }]}>Upload Your Reports</Text>
             <Text style={[styles.emptyDesc, { color: colors.mutedForeground }]}>
-              Upload a PDF or photo of your blood work. HEEDKEA AI will analyze the trends and help you understand your metrics.
+              Upload a PDF or photo of your blood work. With your permission, it is sent to Google Gemini, which extracts your markers and writes a summary. Always confirm results with your doctor.
             </Text>
             
             <TouchableOpacity style={[styles.uploadBtn, { backgroundColor: colors.primary }]} onPress={handleUpload}>
@@ -114,29 +171,72 @@ export default function LabResultsScreen() {
             <ActivityIndicator size="large" color={colors.primary} />
             <Text style={[styles.analyzingTitle, { color: colors.foreground }]}>Analyzing Report...</Text>
             <Text style={[styles.analyzingDesc, { color: colors.mutedForeground }]}>
-              Extracting clinical data and identifying trends. This usually takes a few seconds.
+              {phase || "Analyzing…"} This usually takes a few seconds.
             </Text>
+            <TouchableOpacity
+              style={[styles.reUploadBtn, { borderColor: colors.border, paddingHorizontal: 24 }]}
+              onPress={handleCancel}
+              accessibilityRole="button"
+              accessibilityLabel="Cancel analysis"
+            >
+              <Text style={[styles.reUploadText, { color: colors.foreground }]}>Cancel</Text>
+            </TouchableOpacity>
           </View>
         )}
 
-        {results && (
+        {failed && !analyzing && (
+          <View style={styles.analyzingState}>
+            <Ionicons name="alert-circle" size={44} color={colors.critical} />
+            <Text style={[styles.analyzingTitle, { color: colors.foreground }]}>Analysis failed</Text>
+            <Text style={[styles.analyzingDesc, { color: colors.mutedForeground }]}>
+              HEEDKEA could not analyze this document. Check your connection and that the photo or PDF is clear, then try again.
+            </Text>
+            {lastAsset && (
+              <TouchableOpacity
+                style={[styles.uploadBtn, { backgroundColor: colors.primary }]}
+                onPress={() => analyzeAsset(lastAsset)}
+                accessibilityRole="button"
+                accessibilityLabel="Retry analysis"
+              >
+                <Ionicons name="refresh" size={20} color="#fff" />
+                <Text style={styles.uploadBtnText}>Retry</Text>
+              </TouchableOpacity>
+            )}
+          </View>
+        )}
+
+        {results && !analyzing && (
           <View style={styles.resultsContainer}>
             <GradientCard padding={20}>
               <View style={styles.resultHeader}>
-                <Text style={styles.resultDate}>{results.date}</Text>
-                <View style={styles.aiBadge}><Text style={styles.aiBadgeText}>AI ANALYZED</Text></View>
+                <Text style={[styles.resultDate, { color: colors.foreground }]}>{results.date}</Text>
+                <View style={[styles.aiBadge, { backgroundColor: colors.accent + "20" }]}><Text style={[styles.aiBadgeText, { color: colors.accent }]}>AI ANALYZED</Text></View>
               </View>
               
               <View style={styles.metricsGrid}>
-                <View style={styles.metricItem}>
-                  <Text style={styles.metricLabel}>HbA1c</Text>
-                  <Text style={styles.metricValue}>{results.hba1c}</Text>
+                <View style={[styles.metricItem, { backgroundColor: colors.muted }]}>
+                  <Text style={[styles.metricLabel, { color: colors.mutedForeground }]}>HbA1c</Text>
+                  <Text style={[styles.metricValue, { color: colors.foreground }]}>{results.hba1c}</Text>
                 </View>
-                <View style={styles.metricItem}>
-                  <Text style={styles.metricLabel}>Fasting Glucose</Text>
-                  <Text style={styles.metricValue}>{results.glucose_fasting}</Text>
+                <View style={[styles.metricItem, { backgroundColor: colors.muted }]}>
+                  <Text style={[styles.metricLabel, { color: colors.mutedForeground }]}>Fasting Glucose</Text>
+                  <Text style={[styles.metricValue, { color: colors.foreground }]}>{results.glucose_fasting}</Text>
                 </View>
               </View>
+
+              {Array.isArray(results.markers) && results.markers.length > 0 && (
+                <View style={styles.recSection}>
+                  <Text style={[styles.sectionTitle, { color: colors.mutedForeground }]}>ALL MARKERS FOUND</Text>
+                  {results.markers.map((m: any, i: number) => (
+                    <View key={i} style={[styles.markerRow, { borderBottomColor: colors.border }]}>
+                      <Text style={[styles.markerName, { color: colors.foreground }]}>{m.name}</Text>
+                      <Text style={[styles.markerValue, { color: colors.foreground }]}>
+                        {m.value}{m.unit ? ` ${m.unit}` : ""}{m.status ? ` · ${m.status}` : ""}
+                      </Text>
+                    </View>
+                  ))}
+                </View>
+              )}
 
               {true && (
                 <View style={[styles.disclaimerBanner, { backgroundColor: "rgba(251,191,36,0.15)", borderColor: "rgba(251,191,36,0.4)" }]}>
@@ -148,16 +248,16 @@ export default function LabResultsScreen() {
               )}
 
               <View style={styles.summarySection}>
-                <Text style={styles.sectionTitle}>AI INSIGHTS</Text>
-                <Text style={styles.summaryText}>{results.summary}</Text>
+                <Text style={[styles.sectionTitle, { color: colors.mutedForeground }]}>AI SUMMARY</Text>
+                <Text style={[styles.summaryText, { color: colors.foreground }]}>{results.summary}</Text>
               </View>
 
               <View style={styles.recSection}>
-                <Text style={styles.sectionTitle}>RECOMMENDATIONS</Text>
+                <Text style={[styles.sectionTitle, { color: colors.mutedForeground }]}>RECOMMENDATIONS</Text>
                 {results.recommendations.map((rec: string, i: number) => (
                   <View key={i} style={styles.recRow}>
                     <Ionicons name="checkmark-circle" size={16} color="#10B981" />
-                    <Text style={styles.recText}>{rec}</Text>
+                    <Text style={[styles.recText, { color: colors.foreground, flex: 1 }]}>{rec}</Text>
                   </View>
                 ))}
               </View>
@@ -193,22 +293,25 @@ const styles = StyleSheet.create({
   analyzingDesc: { fontSize: 15, textAlign: "center", fontFamily: "Inter_400Regular", paddingHorizontal: 40 },
   resultsContainer: { gap: 20 },
   resultHeader: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 16 },
-  resultDate: { color: "#fff", fontSize: 16, fontFamily: "Inter_700Bold" },
-  aiBadge: { backgroundColor: "rgba(255,255,255,0.2)", paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6 },
-  aiBadgeText: { color: "#fff", fontSize: 9, fontFamily: "Inter_800ExtraBold" },
+  resultDate: { color: "#0d1b2a", fontSize: 16, fontFamily: "Inter_700Bold" },
+  aiBadge: { backgroundColor: "rgba(20,184,166,0.15)", paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6 },
+  aiBadgeText: { color: "#0d1b2a", fontSize: 9, fontFamily: "Inter_800ExtraBold" },
   metricsGrid: { flexDirection: "row", gap: 12, marginBottom: 24 },
-  metricItem: { flex: 1, backgroundColor: "rgba(255,255,255,0.15)", borderRadius: 16, padding: 16, gap: 4 },
-  metricLabel: { color: "rgba(255,255,255,0.7)", fontSize: 12, fontFamily: "Inter_500Medium" },
-  metricValue: { color: "#fff", fontSize: 20, fontFamily: "Inter_700Bold" },
+  metricItem: { flex: 1, backgroundColor: "rgba(100,116,139,0.12)", borderRadius: 16, padding: 16, gap: 4 },
+  metricLabel: { color: "rgba(100,116,139,1)", fontSize: 12, fontFamily: "Inter_500Medium" },
+  metricValue: { color: "#0d1b2a", fontSize: 20, fontFamily: "Inter_700Bold" },
   summarySection: { marginBottom: 24 },
-  sectionTitle: { color: "rgba(255,255,255,0.6)", fontSize: 11, fontFamily: "Inter_800ExtraBold", letterSpacing: 1, marginBottom: 10 },
-  summaryText: { color: "#fff", fontSize: 15, fontFamily: "Inter_400Regular", lineHeight: 22 },
+  sectionTitle: { color: "rgba(100,116,139,1)", fontSize: 11, fontFamily: "Inter_800ExtraBold", letterSpacing: 1, marginBottom: 10 },
+  summaryText: { color: "#0d1b2a", fontSize: 15, fontFamily: "Inter_400Regular", lineHeight: 22 },
   recSection: { gap: 12 },
   recRow: { flexDirection: "row", alignItems: "center", gap: 10 },
-  recText: { color: "#fff", fontSize: 14, fontFamily: "Inter_500Medium" },
+  recText: { color: "#0d1b2a", fontSize: 14, fontFamily: "Inter_500Medium" },
   reUploadBtn: { marginTop: 20, paddingVertical: 16, alignItems: "center", borderWidth: 1.5, borderRadius: 16, borderStyle: "dashed" },
   reUploadText: { fontSize: 14, fontFamily: "Inter_600SemiBold" },
   // ISSUE-020: disclaimer styles
   disclaimerBanner: { flexDirection: "row", alignItems: "flex-start", gap: 8, borderWidth: 1, borderRadius: 10, padding: 12, marginBottom: 16 },
   disclaimerText: { flex: 1, fontSize: 12, fontFamily: "Inter_400Regular", lineHeight: 18 },
+  markerRow: { flexDirection: "row", justifyContent: "space-between", gap: 12, paddingVertical: 8, borderBottomWidth: 1 },
+  markerName: { flex: 1, fontSize: 14, fontFamily: "Inter_500Medium" },
+  markerValue: { fontSize: 14, fontFamily: "Inter_600SemiBold", textAlign: "right" },
 });

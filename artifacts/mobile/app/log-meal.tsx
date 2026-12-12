@@ -17,11 +17,12 @@ import { useColors } from "@/hooks/useColors";
 import { useApp } from "@/context/AppContext";
 import { GradientCard } from "@/components/GradientCard";
 import * as Haptics from "expo-haptics";
+import { isPlausibleCarbs } from "@/lib/clinical";
 
 export default function LogMealScreen() {
   const colors = useColors();
   const insets = useSafeAreaInsets();
-  const { addGlucoseReading, isPro } = useApp();
+  const { addHealthEvent, isPro } = useApp();
   
   const [food, setFood] = useState("");
   const [carbs, setCarbs] = useState("");
@@ -33,13 +34,25 @@ export default function LogMealScreen() {
       return;
     }
 
+    const carbsNum = carbs.trim() === "" ? undefined : parseFloat(carbs);
+    if (carbsNum !== undefined && !isPlausibleCarbs(carbsNum)) {
+      Alert.alert("Check the carbs", "Please enter estimated carbs between 0 and 500 grams, or leave it blank.");
+      return;
+    }
     setSubmitting(true);
+    // A meal is its own event — never a 0 mg/dL glucose reading.
+    const saved = addHealthEvent({
+      kind: "meal",
+      food: food.trim(),
+      carbsGrams: carbsNum,
+      notes: `Food: ${food.trim()}${carbsNum ? ` (${carbsNum}g carbs)` : ""}`,
+    });
+    if (!saved) {
+      setSubmitting(false);
+      Alert.alert("Not saved", "That meal entry did not look valid, so nothing was logged.");
+      return;
+    }
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-
-    // In this unified architecture, meals are attached to glucose readings or logged as notes
-    // For now, we'll log it as a special reading entry with 0 glucose if no reading is provided
-    const carbsNum = parseInt(carbs) || 0;
-    addGlucoseReading(0, "after_meal", `Food: ${food}${carbsNum ? ` (${carbsNum}g carbs)` : ""}`);
 
     setTimeout(() => {
       router.back();
@@ -72,7 +85,8 @@ export default function LogMealScreen() {
             value={food}
             onChangeText={setFood}
             placeholder="e.g. Grilled chicken with brown rice and a side salad"
-            placeholderTextColor={colors.muted}
+            placeholderTextColor={colors.mutedForeground}
+            accessibilityLabel="What you ate"
             multiline
             numberOfLines={4}
             autoFocus
@@ -87,7 +101,8 @@ export default function LogMealScreen() {
             onChangeText={setCarbs}
             keyboardType="number-pad"
             placeholder="0"
-            placeholderTextColor={colors.muted}
+            placeholderTextColor={colors.mutedForeground}
+            accessibilityLabel="Estimated carbs in grams"
           />
         </View>
 
@@ -97,7 +112,7 @@ export default function LogMealScreen() {
             accessibilityLabel="Upgrade to PRO for AI Vision"
             accessibilityRole="button"
           >
-            <GradientCard padding={16} style={styles.proCard}>
+            <GradientCard padding={16} style={{ ...styles.proCard, backgroundColor: colors.primary }}>
               <View style={styles.proHeader}>
                 <Ionicons name="camera" size={20} color="#fff" />
                 <Text style={styles.proTitle}>Upgrade to PRO for AI Vision</Text>

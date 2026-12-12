@@ -11,6 +11,7 @@ import { router } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { useColors } from "@/hooks/useColors";
 import { useApp } from "@/context/AppContext";
+import { Alert, Linking } from "react-native";
 import * as Haptics from "expo-haptics";
 
 export default function LogSymptomsScreen() {
@@ -22,22 +23,39 @@ export default function LogSymptomsScreen() {
   const [severity, setSeverity] = useState<1 | 2 | 3>(1);
 
   const symptomList = condition === "hypertension" 
-    ? ["Headache", "Neck pain", "Palpitations", "Blurred vision", "Shortness of breath", "Fatigue"]
+    ? ["Headache", "Neck pain", "Palpitations", "Blurred vision", "Shortness of breath", "Chest pain", "Fatigue"]
     : condition === "hypotension"
     ? ["Dizziness", "Fainting", "Blurred vision", "Nausea", "Cold sweat", "Confusion"]
-    : ["Fatigue", "Thirst", "Frequent urination", "Blurred vision", "Slow healing", "Hunger"];
+    : ["Fatigue", "Thirst", "Frequent urination", "Blurred vision", "Slow healing", "Hunger", "Chest pain", "Confusion"];
 
+  const RED_FLAGS = ["Chest pain", "Shortness of breath", "Fainting", "Confusion", "Blurred vision", "Palpitations"];
   const handleSave = () => {
     if (selected.length === 0) return;
-    addSymptomEntry(selected, severity);
+    const saved = addSymptomEntry(selected, severity);
+    if (!saved) {
+      Alert.alert("Not saved", "Please select at least one symptom.");
+      return;
+    }
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+    const redFlag = selected.some((s) => RED_FLAGS.includes(s));
+    if (severity === 3 || redFlag) {
+      Alert.alert(
+        "Please take this seriously",
+        "Severe or red-flag symptoms can be an emergency. Your caregiver alert settings apply, but if you feel unsafe call 112 now.",
+        [
+          { text: "Call 112", style: "destructive", onPress: () => { Linking.openURL("tel:112"); router.back(); } },
+          { text: "I am safe for now", onPress: () => router.back() },
+        ]
+      );
+      return;
+    }
     router.back();
   };
 
   return (
     <View style={[styles.container, { backgroundColor: colors.background }]}>
       <View style={[styles.header, { paddingTop: insets.top + 8 }]}>
-        <TouchableOpacity onPress={() => router.back()} style={styles.backBtn}>
+        <TouchableOpacity onPress={() => router.back()} style={styles.backBtn} accessibilityLabel="Go back" accessibilityRole="button">
           <Ionicons name="arrow-back" size={24} color={colors.foreground} />
         </TouchableOpacity>
         <Text style={[styles.headerTitle, { color: colors.foreground }]}>Log Symptoms</Text>
@@ -63,6 +81,9 @@ export default function LogSymptomsScreen() {
                   Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
                   setSelected(p => active ? p.filter(x => x !== s) : [...p, s]);
                 }}
+                accessibilityLabel={`Symptom: ${s}`}
+                accessibilityRole="checkbox"
+                accessibilityState={{ checked: active }}
               >
                 <Text style={[styles.chipText, { color: active ? "#fff" : colors.foreground }]}>{s}</Text>
               </TouchableOpacity>
@@ -84,6 +105,9 @@ export default function LogSymptomsScreen() {
                   }
                 ]}
                 onPress={() => setSeverity(s as any)}
+                accessibilityLabel={`Severity: ${s === 1 ? "Mild" : s === 2 ? "Moderate" : "Severe"}`}
+                accessibilityRole="radio"
+                accessibilityState={{ checked: severity === s }}
               >
                 <Text style={[styles.severityLabel, { color: severity === s ? "#fff" : colors.foreground }]}>
                   {s === 1 ? "Mild" : s === 2 ? "Moderate" : "Severe"}
@@ -99,6 +123,8 @@ export default function LogSymptomsScreen() {
           style={[styles.saveBtn, { backgroundColor: colors.primary, opacity: selected.length === 0 ? 0.5 : 1 }]}
           onPress={handleSave}
           disabled={selected.length === 0}
+          accessibilityLabel="Save symptom log"
+          accessibilityRole="button"
         >
           <Text style={styles.saveBtnText}>Save Symptom Log</Text>
         </TouchableOpacity>

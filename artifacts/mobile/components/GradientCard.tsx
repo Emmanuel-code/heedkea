@@ -1,7 +1,7 @@
 import { LinearGradient } from "expo-linear-gradient";
 import { BlurView } from "expo-blur";
 import React from "react";
-import { StyleSheet, View, ViewStyle, Platform } from "react-native";
+import { StyleSheet, View, ViewStyle, Platform, useColorScheme } from "react-native";
 import { useColors } from "@/hooks/useColors";
 
 interface GradientCardProps {
@@ -24,12 +24,15 @@ export function GradientCard({
   glass = false,
 }: GradientCardProps) {
   const appColors = useColors();
+  const scheme = useColorScheme();
   const radius = borderRadius ?? appColors.radius;
 
   if (gradient) {
     return (
       <LinearGradient
-        colors={gradColors ?? [appColors.gradientStart, appColors.gradientEnd]}
+        // Dark enough for the white text callers place on gradient cards
+        // (theme gradientStart/End sky->teal is ~2.9:1 with white).
+        colors={gradColors ?? ["#0369A1", "#0F766E"]}
         start={{ x: 0, y: 0 }}
         end={{ x: 1, y: 1 }}
         style={[styles.card, { borderRadius: radius, padding }, style]}
@@ -40,19 +43,22 @@ export function GradientCard({
   }
 
   if (glass) {
+    // Theme-aware glass: a permanently dark card made theme-foreground
+    // (near-black in light mode) text invisible on it.
+    const isDark = scheme === "dark";
     if (Platform.OS === 'android') {
       return (
-        <View style={[styles.card, { backgroundColor: "rgba(15, 23, 42, 0.8)", borderRadius: radius, padding, borderColor: "rgba(255, 255, 255, 0.15)", borderWidth: 1 }, style]}>
+        <View style={[styles.card, { backgroundColor: isDark ? "rgba(15, 23, 42, 0.85)" : "rgba(255, 255, 255, 0.92)", borderRadius: radius, padding, borderColor: appColors.border, borderWidth: 1 }, style]}>
           {children}
         </View>
       );
     }
-    
+
     return (
-      <View style={[styles.card, { borderRadius: radius, overflow: "hidden", borderColor: "rgba(255, 255, 255, 0.15)", borderWidth: 1 }, style]}>
+      <View style={[styles.card, { borderRadius: radius, overflow: "hidden", borderColor: appColors.border, borderWidth: 1 }, style]}>
         <BlurView
           intensity={40}
-          tint="dark"
+          tint={isDark ? "dark" : "light"}
           style={{ padding, flex: 1 }}
         >
           {children}
@@ -82,7 +88,7 @@ export function GradientCard({
 const styles = StyleSheet.create({
   card: {
     borderWidth: 1,
-    shadowColor: "#0EA5E9",
+    shadowColor: "#0F172A",
     shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.08,
     shadowRadius: 12,

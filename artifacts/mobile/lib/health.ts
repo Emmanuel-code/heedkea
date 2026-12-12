@@ -1,106 +1,193 @@
-import { Platform } from 'react-native';
-import AppleHealthKit, { HealthInputOptions } from 'react-native-health';
-// NOTE: Google Fit APIs were shut down by Google in 2025; react-native-google-fit
-// no longer works on real devices. Android health sync is disabled until a
-// Health Connect integration replaces it. Import kept (lazy) to avoid ripping
-// out the feature; do not call GoogleFit methods.
-const GoogleFit: any = null;
-const Scopes: any = {};
+import AsyncStorage from "@react-native-async-storage/async-storage";
+import { Platform } from "react-native";
+
+/**
+ * Health-data bridge.
+ *
+ * iOS: Apple HealthKit via react-native-health, loaded lazily and only on
+ * iOS. The native module must never be imported at module scope: it does not
+ * exist on Android and dereferencing it at load time can crash startup.
+ *
+ * Android: health sync is NOT available. Google Fit was shut down by Google
+ * in 2025 and there is no Health Connect integration yet, so every method
+ * honestly reports unavailable instead of pretending to sync.
+ */
 
 export interface HealthData {
   value: number;
   timestamp: number;
-  type: 'glucose' | 'bp';
+  type: "glucose" | "bp";
   secondary?: number;
+  /** Stable id of the source sample, used to dedupe re-imports. */
+  sourceId: string;
 }
 
-const permissions: any = {
-  permissions: {
-    read: [
-      AppleHealthKit.Constants.Permissions.BloodGlucose,
-      AppleHealthKit.Constants.Permissions.BloodPressureSystolic,
-      AppleHealthKit.Constants.Permissions.BloodPressureDiastolic,
-    ],
-    write: [],
-  },
-};
+type AppleHealthKitModule = any;
+
+let cachedHealthKit: AppleHealthKitModule | null | undefined;
+
+function loadHealthKit(): AppleHealthKitModule | null {
+  if (Platform.OS !== "ios") return null;
+  if (cachedHealthKit !== undefined) return cachedHealthKit;
+  try {
+    // Dynamic require keeps the iOS-only native module out of the Android
+    // bundle path entirely.
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const mod = require("react-native-health");
+    cachedHealthKit = mod?.default ?? mod ?? null;
+  } catch {
+    cachedHealthKit = null;
+  }
+  return cachedHealthKit;
+}
+
+const IMPORTED_KEY = "healthkitImportedSampleIds";
+const MAX_REMEMBERED_IDS = 2000;
+
+async function loadImportedIds(): Promise<Set<string>> {
+  try {
+    const raw = await AsyncStorage.getItem(IMPORTED_KEY);
+    if (!raw) return new Set();
+    const parsed = JSON.parse(raw);
+    return new Set(Array.isArray(parsed) ? parsed.filter((x) => typeof x === "string") : []);
+  } catch {
+    return new Set();
+  }
+}
+
+async function rememberImportedIds(ids: Set<string>): Promise<void> {
+  try {
+    const list = [...ids].slice(-MAX_REMEMBERED_IDS);
+    await AsyncStorage.setItem(IMPORTED_KEY, JSON.stringify(list));
+  } catch {
+    // If persisting fails, the next fetch may re-offer samples; the caller
+    // also dedupes by timestamp, so this is not fatal.
+  }
+}
+
+function sampleId(type: string, timestamp: number, value: number, secondary?: number, nativeId?: string): string {
+  if (nativeId) return `${type}:${nativeId}`;
+  return `${type}:${timestamp}:${value}:${secondary ?? ""}`;
+}
 
 export class HealthBridge {
+  /** True only where health sync can actually work (iOS with HealthKit). */
   static async isAvailable(): Promise<boolean> {
-    if (Platform.OS === 'ios') {
-      return new Promise((resolve) => {
-        AppleHealthKit.isAvailable((err, available) => {
-          resolve(available && !err);
-        });
-      });
-    }
-    return false; // Android: Google Fit shut down (2025); Health Connect integration pending
+    const hk = loadHealthKit();
+    if (!hk) return false;
+    return new Promise((resolve) => {
+      try {
+        hk.isAvailable((err: unknown, available: boolean) => resolve(!!available && !err));
+      } catch {
+        resolve(false);
+      }
+    });
   }
 
   static async authorize(): Promise<boolean> {
-    if (Platform.OS === 'ios') {
-      return new Promise((resolve) => {
-        AppleHealthKit.initHealthKit(permissions, (err) => {
-          if (err) {
-            console.warn('[HealthBridge] iOS Auth Error:', err);
-            resolve(false);
-          } else {
-            resolve(true);
-          }
-        });
-      });
-    } else {
-      const options = {
-        scopes: [
-          Scopes.FITNESS_BLOOD_GLUCOSE_READ,
-          Scopes.FITNESS_BLOOD_PRESSURE_READ,
+    const hk = loadHealthKit();
+    if (!hk) return false; // Android/web: no health sync available.
+    const permissions = {
+      permissions: {
+        read: [
+          hk.Constants.Permissions.BloodGlucose,
+          hk.Constants.Permissions.BloodPressureSystolic,
+          hk.Constants.Permissions.BloodPressureDiastolic,
         ],
-      };
-      console.warn('[HealthBridge] Google Fit unavailable (API shut down); Health Connect pending.');
-      return false;
-    }
+        write: [],
+      },
+    };
+    return new Promise((resolve) => {
+      try {
+        hk.initHealthKit(permissions, (err: unknown) => resolve(!err));
+      } catch {
+        resolve(false);
+      }
+    });
   }
 
+  /**
+   * Fetch recent samples that have NOT been imported before.
+   *
+   * Imported sample ids are persisted, so re-running sync on every launch
+   * never re-adds the same 7 days of samples — in particular an old critical
+   * value cannot re-fire caregiver alerts. (The caller stamps imported
+   * readings with the current time, so timestamp comparison alone cannot
+   * dedupe; the persisted id set is the guard.)
+   */
   static async fetchRecentData(days: number = 7): Promise<HealthData[]> {
-    const results: HealthData[] = [];
+    const hk = loadHealthKit();
+    if (!hk) return []; // Android/web: honestly unavailable, nothing to import.
+
     const startDate = new Date();
     startDate.setDate(startDate.getDate() - days);
+    const options = { startDate: startDate.toISOString() };
 
-    if (Platform.OS === 'ios') {
-      // Fetch Glucose
-      const glucose = await new Promise<HealthData[]>((resolve) => {
-        const options: HealthInputOptions = { startDate: startDate.toISOString() };
-        AppleHealthKit.getBloodGlucoseSamples(options, (err, samples) => {
+    const glucose = await new Promise<HealthData[]>((resolve) => {
+      try {
+        hk.getBloodGlucoseSamples(options, (err: unknown, samples: any[]) => {
           if (err || !samples) return resolve([]);
-          resolve(samples.map(s => ({
-            value: s.value,
-            timestamp: new Date(s.startDate).getTime(),
-            type: 'glucose'
-          })));
+          resolve(
+            samples
+              .filter((s) => Number.isFinite(s?.value))
+              .map((s) => {
+                const timestamp = new Date(s.startDate).getTime();
+                return {
+                  value: s.value,
+                  timestamp,
+                  type: "glucose" as const,
+                  sourceId: sampleId("glucose", timestamp, s.value, undefined, s.id),
+                };
+              })
+              .filter((s) => Number.isFinite(s.timestamp))
+          );
         });
-      });
-      results.push(...glucose);
+      } catch {
+        resolve([]);
+      }
+    });
 
-      // Fetch BP
-      const bp = await new Promise<HealthData[]>((resolve) => {
-        const options: HealthInputOptions = { startDate: startDate.toISOString() };
-        AppleHealthKit.getBloodPressureSamples(options, (err, samples) => {
+    const bp = await new Promise<HealthData[]>((resolve) => {
+      try {
+        hk.getBloodPressureSamples(options, (err: unknown, samples: any[]) => {
           if (err || !samples) return resolve([]);
-          resolve(samples.map(s => ({
-            value: s.bloodPressureSystolicValue,
-            secondary: s.bloodPressureDiastolicValue,
-            timestamp: new Date(s.startDate).getTime(),
-            type: 'bp'
-          })));
+          resolve(
+            samples
+              .filter(
+                (s) =>
+                  Number.isFinite(s?.bloodPressureSystolicValue) &&
+                  Number.isFinite(s?.bloodPressureDiastolicValue)
+              )
+              .map((s) => {
+                const timestamp = new Date(s.startDate).getTime();
+                return {
+                  value: s.bloodPressureSystolicValue,
+                  secondary: s.bloodPressureDiastolicValue,
+                  timestamp,
+                  type: "bp" as const,
+                  sourceId: sampleId(
+                    "bp",
+                    timestamp,
+                    s.bloodPressureSystolicValue,
+                    s.bloodPressureDiastolicValue,
+                    s.id
+                  ),
+                };
+              })
+              .filter((s) => Number.isFinite(s.timestamp))
+          );
         });
-      });
-      results.push(...bp);
-    } else {
-      // Android / Google Fit
-      // Android health sync unavailable until Health Connect integration ships.
-      console.log('[HealthBridge] Android sync unavailable (Health Connect pending)');
+      } catch {
+        resolve([]);
+      }
+    });
+
+    const imported = await loadImportedIds();
+    const fresh = [...glucose, ...bp].filter((s) => !imported.has(s.sourceId));
+    if (fresh.length > 0) {
+      fresh.forEach((s) => imported.add(s.sourceId));
+      await rememberImportedIds(imported);
     }
-
-    return results.sort((a, b) => b.timestamp - a.timestamp);
+    return fresh.sort((a, b) => b.timestamp - a.timestamp);
   }
 }

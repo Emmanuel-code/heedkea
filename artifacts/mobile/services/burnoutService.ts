@@ -1,7 +1,10 @@
+import { aiPost } from "@/lib/aiClient";
+
 /**
  * Feature 4 — Burnout Detection Voice Journal
- * Groq Llama 3 analyzes emotional sentiment in voice journal entries
- * and tracks a burnout score over time.
+ * Sentiment analysis runs on the api-server AI proxy (audit #6 — no provider
+ * key on the client; the legacy apiKey parameter is ignored). A labelled
+ * on-device keyword analysis is the fallback when the server is unreachable.
  */
 
 export interface BurnoutEntry {
@@ -60,86 +63,90 @@ function localBurnoutAnalysis(transcript: string): Omit<BurnoutEntry, "id" | "ti
   return { burnoutScore: score, sentiment, themes, insight: insights[sentiment] };
 }
 
+const SENTIMENTS: ReadonlySet<string> = new Set(["positive", "neutral", "negative", "distressed"]);
+
+/** Validate an AI payload before it can reach the UI (audit: unvalidated
+ *  sentiment crashed rendering). Returns null on anything malformed. */
+function validateAnalysis(
+  raw: unknown
+): Omit<BurnoutEntry, "id" | "timestamp" | "transcript"> | null {
+  if (!raw || typeof raw !== "object") return null;
+  const data = raw as Record<string, unknown>;
+  const score = typeof data.burnoutScore === "number" ? data.burnoutScore : NaN;
+  if (!Number.isFinite(score)) return null;
+  const sentiment = typeof data.sentiment === "string" && SENTIMENTS.has(data.sentiment)
+    ? (data.sentiment as BurnoutEntry["sentiment"])
+    : null;
+  if (!sentiment) return null;
+  const themes = Array.isArray(data.themes)
+    ? data.themes.filter((t): t is string => typeof t === "string" && t.length > 0).slice(0, 6)
+    : [];
+  const insight = typeof data.insight === "string" && data.insight.trim() ? data.insight : null;
+  if (!insight) return null;
+  return {
+    burnoutScore: Math.min(10, Math.max(1, Math.round(score))),
+    sentiment,
+    themes: themes.length > 0 ? themes : ["general"],
+    insight,
+  };
+}
+
 export async function analyzeBurnout(
   transcript: string,
   pastEntries: BurnoutEntry[],
-  apiKey: string
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  _legacyApiKeyIgnored?: string
 ): Promise<BurnoutAnalysis> {
-  const id = Date.now().toString() + Math.random().toString(36).substr(2, 6);
+  const id = Date.now().toString() + Math.random().toString(36).slice(2, 8);
   const timestamp = Date.now();
 
-  let analysis: Omit<BurnoutEntry, "id" | "timestamp" | "transcript">;
-
-  if (!apiKey || transcript.length < 10) {
-    analysis = localBurnoutAnalysis(transcript);
-  } else {
+  let analysis: Omit<BurnoutEntry, "id" | "timestamp" | "transcript"> | null = null;
+  if (transcript.trim().length >= 10) {
     try {
-      const response = await fetch("https://api.groq.com/openai/v1/chat/completions", {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${apiKey}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          model: "llama3-70b-8192",
-          temperature: 0.3,
-          max_tokens: 512,
-          messages: [
-            {
-              role: "system",
-              content: `You are a compassionate medical psychology AI. Analyze the emotional state of a chronic disease patient's voice journal entry. 
-              
-Assess diabetes/health management burnout. Burnout score: 1 (thriving) to 10 (severe burnout/crisis).
-
-Return ONLY valid JSON:
-{
-  "burnoutScore": <1-10>,
-  "sentiment": "positive" | "neutral" | "negative" | "distressed",
-  "themes": ["<theme1>", "<theme2>"],
-  "insight": "<1-2 warm, empathetic sentences as a response>"
-}`,
-            },
-            {
-              role: "user",
-              content: `Patient journal entry: "${transcript}"`,
-            },
-          ],
-        }),
-      });
-
-      const data = await response.json();
-      const text = data?.choices?.[0]?.message?.content ?? "";
-      const clean = text.replace(/```json|```/g, "").trim();
-      analysis = JSON.parse(clean);
+      const data = await aiPost<Record<string, unknown>>(
+        "/api/ai/burnout",
+        { transcript },
+        25_000
+      );
+      analysis = validateAnalysis(data);
     } catch {
-      analysis = localBurnoutAnalysis(transcript);
+      analysis = null; // fall through to the labelled local analysis
     }
   }
+  if (!analysis) analysis = localBurnoutAnalysis(transcript);
 
   const entry: BurnoutEntry = { id, timestamp, transcript, ...analysis };
 
-  // Trend analysis
+  // Trend: only claim a direction when there is a real prior week to compare
+  // against. With a handful of entries, "stable" is the honest answer.
   const recent = pastEntries.slice(0, 7);
-  const avgScore =
+  const weeklyAverageRaw =
     recent.length > 0
-      ? recent.reduce((s, e) => s + e.burnoutScore, 0) / recent.length
+      ? recent.reduce((sum, e) => sum + e.burnoutScore, 0) / recent.length
       : entry.burnoutScore;
-
-  const prevWeekAvg =
-    pastEntries.length >= 7
-      ? pastEntries.slice(7, 14).reduce((s, e) => s + e.burnoutScore, 0) / 7
-      : avgScore;
-
+  const priorWeek = pastEntries.slice(7, 14);
   const trendDirection: BurnoutAnalysis["trendDirection"] =
-    avgScore < prevWeekAvg - 0.5 ? "improving" : avgScore > prevWeekAvg + 0.5 ? "worsening" : "stable";
+    priorWeek.length >= 3
+      ? weeklyAverageRaw < priorWeek.reduce((sum, e) => sum + e.burnoutScore, 0) / priorWeek.length - 0.5
+        ? "improving"
+        : weeklyAverageRaw > priorWeek.reduce((sum, e) => sum + e.burnoutScore, 0) / priorWeek.length + 0.5
+          ? "worsening"
+          : "stable"
+      : "stable";
 
-  const needsIntervention = entry.burnoutScore >= 8 || (trendDirection === "worsening" && avgScore >= 6);
-
+  const needsIntervention =
+    entry.burnoutScore >= 8 || (trendDirection === "worsening" && weeklyAverageRaw >= 6);
   const interventionMessage = needsIntervention
     ? entry.sentiment === "distressed"
       ? "Your recent journal entries suggest you may be in crisis. Please talk to your doctor or a mental health professional. You deserve support."
       : "Your burnout score has been consistently high this week. It may help to talk to your healthcare team about how you're feeling. You're not alone in this."
     : undefined;
 
-  return { entry, trendDirection, weeklyAverage: Math.round(avgScore * 10) / 10, needsIntervention, interventionMessage };
+  return {
+    entry,
+    trendDirection,
+    weeklyAverage: Math.round(weeklyAverageRaw * 10) / 10,
+    needsIntervention,
+    interventionMessage,
+  };
 }

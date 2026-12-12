@@ -1,6 +1,5 @@
-﻿import React, { Component, ReactNode } from "react";
+import React, { Component, ReactNode } from "react";
 import { View, Text, TouchableOpacity, StyleSheet } from "react-native";
-import AsyncStorage from "@react-native-async-storage/async-storage";
 
 interface Props { children: ReactNode; }
 interface State { hasError: boolean; error: string | null; }
@@ -29,14 +28,14 @@ export class ErrorBoundary extends Component<Props, State> {
         <Text style={styles.emoji}>⚠️</Text>
         <Text style={styles.title}>Something went wrong</Text>
         <Text style={styles.message}>
-          HEEDKEA ran into an unexpected error. Your account data is safe.
+          HEEDKEA ran into an unexpected error. Your saved readings are still stored on this device.
         </Text>
-        {this.state.error && (
+        {__DEV__ && this.state.error && (
           <View style={styles.errorBox}>
             <Text style={styles.errorText} numberOfLines={3}>{this.state.error}</Text>
           </View>
         )}
-        <TouchableOpacity style={styles.btn} onPress={this.handleReset}>
+        <TouchableOpacity style={styles.btn} onPress={this.handleReset} accessibilityRole="button" accessibilityLabel="Reload app">
           <Text style={styles.btnText}>Reload App</Text>
         </TouchableOpacity>
       </View>
@@ -59,7 +58,7 @@ const styles = StyleSheet.create({
   errorText: { color: "#EF4444", fontSize: 12, fontFamily: "monospace" },
   btn: {
     marginTop: 32, backgroundColor: "#6366F1",
-    paddingHorizontal: 32, paddingVertical: 14, borderRadius: 16,
+    paddingHorizontal: 32, paddingVertical: 14, minHeight: 48, justifyContent: "center", borderRadius: 16,
   },
   btnText: { color: "#fff", fontWeight: "700", fontSize: 16 },
 });

@@ -1,6 +1,6 @@
-import { getUncachableRevenueCatClient } from "./revenueCatClient";
 
 import {
+  getUncachableRevenueCatClient,
   listProjects,
   createProject,
   listApps,
@@ -24,7 +24,7 @@ import {
   type Offering,
   type Package,
   type CreateProductData,
-} from "@replit/revenuecat-sdk";
+} from "./revenueCatClient";
 
 const PROJECT_NAME = "HEEDKEA";
 
@@ -328,7 +328,7 @@ async function seedRevenueCat() {
     }
     const { error: attachPackageError } = await attachProductsToPackage({
       client,
-      path: { project_id: project.id, package_id: pkg.id },
+      path: { project_id: project.id, package_id: pkg.id, offering_id: offering.id },
       body: {
         products: [
           { product_id: set.testStore.id, eligibility_criteria: "all" },
@@ -379,4 +379,4 @@ async function seedRevenueCat() {
   console.log("====================\n");
 }
 
-seedRevenueCat().catch(console.error);
+seedRevenueCat().catch((err) => { console.error(err); process.exit(1); });

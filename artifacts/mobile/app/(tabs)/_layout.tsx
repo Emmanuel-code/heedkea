@@ -4,7 +4,7 @@ import { Tabs } from "expo-router";
 import { Icon, Label, NativeTabs } from "expo-router/unstable-native-tabs";
 import { SymbolView } from "expo-symbols";
 import { Feather, Ionicons } from "@expo/vector-icons";
-import React from "react";
+import React, { useMemo } from "react";
 import { Platform, StyleSheet, View, useColorScheme } from "react-native";
 import { useColors } from "@/hooks/useColors";
 import { useApp } from "@/context/AppContext";
@@ -24,6 +24,10 @@ function NativeTabLayout() {
         <Icon sf={{ default: "pills", selected: "pills.fill" }} />
         <Label>Meds</Label>
       </NativeTabs.Trigger>
+      <NativeTabs.Trigger name="alerts">
+        <Icon sf={{ default: "bell", selected: "bell.fill" }} />
+        <Label>Alerts</Label>
+      </NativeTabs.Trigger>
       <NativeTabs.Trigger name="settings">
         <Icon sf={{ default: "gear", selected: "gear" }} />
         <Label>Settings</Label>
@@ -39,7 +43,7 @@ function ClassicTabLayout() {
   const isDark = colorScheme === "dark";
   const isIOS = Platform.OS === "ios";
   const isWeb = Platform.OS === "web";
-  const unreadCount = alerts.filter((a) => !a.read).length;
+  const unreadCount = useMemo(() => alerts.reduce((n, a) => n + (a.read ? 0 : 1), 0), [alerts]);
 
   return (
     <Tabs
@@ -47,6 +51,7 @@ function ClassicTabLayout() {
         tabBarActiveTintColor: colors.primary,
         tabBarInactiveTintColor: colors.mutedForeground,
         headerShown: false,
+        freezeOnBlur: true,
         tabBarStyle: {
           position: "absolute",
           backgroundColor: isIOS ? "transparent" : colors.background,
@@ -120,7 +125,6 @@ function ClassicTabLayout() {
         name="alerts"
         options={{
           title: "Alerts",
-          href: null,
           tabBarBadge: unreadCount > 0 ? unreadCount : undefined,
           tabBarIcon: ({ color, size }) =>
             isIOS ? (

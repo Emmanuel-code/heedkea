@@ -40,15 +40,10 @@ export const ALL_BADGES: Badge[] = [
   { id: "streak_7", title: "Week Warrior", description: "7 consecutive days of logging", icon: "trophy", color: "#F59E0B", category: "streak" },
   { id: "streak_30", title: "Iron Discipline", description: "30-day logging streak", icon: "medal", color: "#EF4444", category: "streak" },
   { id: "streak_100", title: "Legend", description: "100-day logging streak", icon: "star", color: "#7C3AED", category: "streak" },
-  { id: "adherence_week", title: "Med Champion", description: "100% medication adherence for 7 days", icon: "medkit", color: "#6366F1", category: "adherence" },
-  { id: "adherence_month", title: "Adherence Master", description: "90%+ adherence for 30 days", icon: "ribbon", color: "#8B5CF6", category: "adherence" },
   { id: "caregiver", title: "Connected", description: "Added a caregiver to your care circle", icon: "people", color: "#0EA5E9", category: "social" },
-  { id: "first_scan", title: "Tech Pioneer", description: "Used CGM Camera Scanner for the first time", icon: "camera", color: "#14B8A6", category: "milestone" },
-  { id: "first_twin", title: "Future Thinker", description: "Ran your first Digital Twin simulation", icon: "analytics", color: "#F97316", category: "insight" },
-  { id: "journal_week", title: "Reflective", description: "Journaled 5 days this week", icon: "journal", color: "#EC4899", category: "milestone" },
   { id: "readings_50", title: "Data Driven", description: "Logged 50 total health readings", icon: "pulse", color: "#10B981", category: "milestone" },
   { id: "readings_200", title: "Committed", description: "Logged 200 total readings", icon: "stats-chart", color: "#6366F1", category: "milestone" },
-  { id: "challenge_1", title: "Challenge Accepted", description: "Completed your first weekly challenge", icon: "checkmark-circle", color: "#F59E0B", category: "milestone" },
+  { id: "challenge_1", title: "Full Week Logger", description: "Logged on 7 days in one week (Mon-Sun)", icon: "checkmark-circle", color: "#F59E0B", category: "milestone" },
 ];
 
 export async function loadStreakData(): Promise<StreakData> {
@@ -61,14 +56,14 @@ export async function loadStreakData(): Promise<StreakData> {
 
 export async function updateStreak(loggedToday: boolean = true): Promise<StreakData> {
   const data = await loadStreakData();
-  const today = new Date().toISOString().split("T")[0];
+  const today = localDayKey(Date.now());
 
   if (data.lastLogDate === today) {
     // Already updated today
     return data;
   }
 
-  const yesterday = new Date(Date.now() - 86400000).toISOString().split("T")[0];
+  const yesterday = dayKeyOffset(1);
   const isConsecutive = data.lastLogDate === yesterday;
 
   const updated: StreakData = {
@@ -194,7 +189,7 @@ export async function loadOrCreateWeeklyChallenge(
     },
   ];
 
-  const challenge = challenges[Math.floor(Date.now() / 1000) % challenges.length];
+  const challenge = challenges[0]; // deterministic; progress is computed in syncGamificationFromReadings
   await AsyncStorage.setItem("weeklyChallenge", JSON.stringify(challenge));
   return challenge;
 }
@@ -222,6 +217,155 @@ function getWeekStart(): string {
   const now = new Date();
   const day = now.getDay();
   const diff = now.getDate() - day + (day === 0 ? -6 : 1);
-  const monday = new Date(now.setDate(diff));
-  return monday.toISOString().split("T")[0];
+  const monday = new Date(now.getFullYear(), now.getMonth(), diff);
+  return localDayKey(monday.getTime());
+}
+
+// ---------------------------------------------------------------------------
+// Computation from real readings (audit 2026-12-11: gamification was dead —
+// mutators had zero callers and the streak stayed 0 forever). The streaks
+// screen calls syncGamificationFromReadings() with the timestamps already
+// in AppContext, so no log-screen wiring is required for correct numbers.
+// Dates are LOCAL calendar days (the old code used UTC via toISOString,
+// which breaks streaks for evening/morning logs in Ghana, UTC+0 aside,
+// and anywhere else the app is used).
+// ---------------------------------------------------------------------------
+
+export function localDayKey(ts: number): string {
+  const d = new Date(ts);
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${d.getFullYear()}-${m}-${day}`;
+}
+
+function dayKeyOffset(daysAgo: number): string {
+  const d = new Date();
+  d.setDate(d.getDate() - daysAgo);
+  return localDayKey(d.getTime());
+}
+
+export function computeStreakFromTimestamps(timestamps: number[]): StreakData {
+  const days = new Set(timestamps.filter((t) => Number.isFinite(t) && t > 0).map(localDayKey));
+  if (days.size === 0) return { currentStreak: 0, longestStreak: 0, lastLogDate: "", totalLogDays: 0 };
+
+  // Current streak: consecutive days ending today, or ending yesterday
+  // (today not logged yet does not break the streak until tomorrow).
+  let currentStreak = 0;
+  const startOffset = days.has(dayKeyOffset(0)) ? 0 : days.has(dayKeyOffset(1)) ? 1 : -1;
+  if (startOffset >= 0) {
+    for (let i = startOffset; days.has(dayKeyOffset(i)); i++) currentStreak++;
+  }
+
+  // Longest run anywhere in history.
+  const sorted = [...days].sort();
+  let longestStreak = 1;
+  let run = 1;
+  for (let i = 1; i < sorted.length; i++) {
+    const prev = new Date(sorted[i - 1] + "T12:00:00").getTime();
+    const cur = new Date(sorted[i] + "T12:00:00").getTime();
+    run = Math.round((cur - prev) / 86400000) === 1 ? run + 1 : 1;
+    longestStreak = Math.max(longestStreak, run);
+  }
+
+  return {
+    currentStreak,
+    longestStreak,
+    lastLogDate: sorted[sorted.length - 1],
+    totalLogDays: days.size,
+  };
+}
+
+/** Distinct local days logged in the current Mon-Sun week. */
+export function countLogDaysThisWeek(timestamps: number[]): number {
+  const monday = new Date(getWeekStart() + "T00:00:00").getTime();
+  const sundayEnd = monday + 7 * 86400000;
+  const days = new Set(
+    timestamps.filter((t) => t >= monday && t < sundayEnd).map(localDayKey)
+  );
+  return days.size;
+}
+
+export interface GamificationSyncInput {
+  glucoseTimestamps: number[];
+  bpTimestamps: number[];
+  hasCaregiver: boolean;
+  /** Which metric the weekly challenge tracks; defaults to glucose. */
+  challengeMetric?: "glucose_logs" | "bp_logs";
+}
+
+export interface GamificationState {
+  streak: StreakData;
+  badges: Badge[];
+  challenge: WeeklyChallenge;
+  totalReadings: number;
+}
+
+/**
+ * Recompute streak, badges and weekly-challenge progress from the user's
+ * actual readings and persist them. Badge earnedAt is stamped only the
+ * first time a badge qualifies; already-earned badges keep their date.
+ */
+export async function syncGamificationFromReadings(
+  input: GamificationSyncInput
+): Promise<GamificationState> {
+  const all = [...input.glucoseTimestamps, ...input.bpTimestamps];
+  const streak = computeStreakFromTimestamps(all);
+  const totalReadings = all.length;
+  const metric = input.challengeMetric ?? "glucose_logs";
+  const metricTimestamps = metric === "bp_logs" ? input.bpTimestamps : input.glucoseTimestamps;
+  const weekDays = countLogDaysThisWeek(metricTimestamps);
+
+  const challenge: WeeklyChallenge = {
+    id: metric === "bp_logs" ? "bp_daily" : "glucose_daily",
+    title: metric === "bp_logs" ? "Blood Pressure Logging Week" : "Glucose Logging Week",
+    description:
+      metric === "bp_logs"
+        ? "Log your blood pressure on 7 days this week (Mon-Sun)"
+        : "Log your glucose on 7 days this week (Mon-Sun)",
+    icon: metric === "bp_logs" ? "heart" : "water",
+    metric,
+    targetCount: 7,
+    currentCount: Math.min(weekDays, 7),
+    weekStart: getWeekStart(),
+    completed: weekDays >= 7,
+    reward: "challenge_1",
+  };
+
+  const qualifies: Record<string, boolean> = {
+    first_log: totalReadings >= 1,
+    streak_3: streak.longestStreak >= 3,
+    streak_7: streak.longestStreak >= 7,
+    streak_30: streak.longestStreak >= 30,
+    streak_100: streak.longestStreak >= 100,
+    caregiver: input.hasCaregiver,
+    readings_50: totalReadings >= 50,
+    readings_200: totalReadings >= 200,
+    challenge_1: challenge.completed,
+  };
+
+  let earned: Record<string, number> = {};
+  try {
+    const raw = await AsyncStorage.getItem("earnedBadges");
+    if (raw) earned = JSON.parse(raw);
+  } catch {}
+  let changed = false;
+  for (const badge of ALL_BADGES) {
+    if (qualifies[badge.id] && !earned[badge.id]) {
+      earned[badge.id] = Date.now();
+      changed = true;
+    }
+  }
+
+  try {
+    await AsyncStorage.setItem("streakData", JSON.stringify(streak));
+    await AsyncStorage.setItem("weeklyChallenge", JSON.stringify(challenge));
+    if (changed) await AsyncStorage.setItem("earnedBadges", JSON.stringify(earned));
+  } catch {}
+
+  return {
+    streak,
+    badges: ALL_BADGES.map((b) => ({ ...b, earnedAt: earned[b.id] })),
+    challenge,
+    totalReadings,
+  };
 }

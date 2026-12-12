@@ -1,4 +1,4 @@
-﻿import { Ionicons } from "@expo/vector-icons";
+import { Ionicons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
 import { LinearGradient } from "expo-linear-gradient";
 import { router } from "expo-router";
@@ -12,11 +12,6 @@ import {
   View,
   Image,
 } from "react-native";
-import Animated, {
-  useAnimatedStyle,
-  useSharedValue,
-  withSpring,
-} from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useColors } from "@/hooks/useColors";
 import { useApp } from "@/context/AppContext";
@@ -35,9 +30,9 @@ const SLIDES = [
   {
     id: "2",
     image: require("../assets/images/onboarding_young.png"),
-    title: "Real-Time Monitoring",
+    title: "Log in Seconds",
     description:
-      "Track your vitals with clinical precision. Easy logging, instant risk assessment, and smart trends.",
+      "Log the readings you take with your own meter or cuff. HEEDKEA shows your history and patterns — it does not monitor you in real time.",
     accent: "#14B8A6",
   },
   {
@@ -45,7 +40,7 @@ const SLIDES = [
     icon: "people" as const,
     title: "Stay Connected",
     description:
-      "Alert caregivers instantly during critical readings. You're never managing your health alone.",
+      "If a reading you log is in a critical range, HEEDKEA can help you alert a caregiver you choose. Delivery depends on your network and messaging apps.",
     accent: "#6366F1",
   },
   {
@@ -53,15 +48,15 @@ const SLIDES = [
     icon: "wifi-outline" as const,
     title: "Works Offline",
     description:
-      "Your data stays on your device. HEEDKEA works in remote areas and during network outages.",
+      "Core tracking works offline and your readings stay on this device unless you turn on cloud sync or use AI features — the app tells you before anything is sent.",
     accent: "#10B981",
   },
   {
     id: "5",
     icon: "medical" as const,
-    title: "Medical Disclaimer",
+    title: "Before You Start",
     description:
-      "HEEDKEA is an assistant, NOT a doctor. Always verify logs and consult a medical professional for treatment.",
+      "HEEDKEA is a tracking tool, NOT a doctor. It does not diagnose or predict health events. Always consult a medical professional for treatment. In an emergency in Ghana, call 112.",
     accent: "#EF4444",
   },
 ];
@@ -83,6 +78,7 @@ export default function OnboardingScreen() {
   const insets = useSafeAreaInsets();
   const { setOnboarded } = useApp();
   const [currentIndex, setCurrentIndex] = useState(0);
+  const [consented, setConsented] = useState(false);
   const flatListRef = useRef<FlatList>(null);
 
   const handleNext = () => {
@@ -96,6 +92,12 @@ export default function OnboardingScreen() {
   };
 
   const handleComplete = () => {
+    if (!consented) {
+      // Consent is a real gate: jump to the final slide to review and agree.
+      flatListRef.current?.scrollToIndex({ index: SLIDES.length - 1 });
+      setCurrentIndex(SLIDES.length - 1);
+      return;
+    }
     setOnboarded(true);
     router.replace("/auth");
   };
@@ -108,7 +110,7 @@ export default function OnboardingScreen() {
       style={[styles.container, { paddingTop: insets.top, paddingBottom: insets.bottom }]}
     >
       <View style={styles.skipContainer}>
-        <TouchableOpacity onPress={handleComplete} style={styles.skipBtn}>
+        <TouchableOpacity onPress={handleComplete} style={styles.skipBtn} accessibilityRole="button" accessibilityLabel="Skip to the final step">
           <Text style={[styles.skipText, { color: colors.mutedForeground }]}>Skip</Text>
         </TouchableOpacity>
       </View>
@@ -143,6 +145,32 @@ export default function OnboardingScreen() {
       />
 
       <View style={styles.footer}>
+        {currentIndex === SLIDES.length - 1 && (
+          <View style={styles.consentBox}>
+            <TouchableOpacity
+              style={styles.consentRow}
+              onPress={() => setConsented((v) => !v)}
+              accessibilityRole="checkbox"
+              accessibilityState={{ checked: consented }}
+              accessibilityLabel="I am 18 or older and I agree to the Privacy Policy and Terms of Service"
+            >
+              <View style={[styles.checkbox, { borderColor: currentSlide.accent, backgroundColor: consented ? currentSlide.accent : "transparent" }]}>
+                {consented && <Ionicons name="checkmark" size={14} color="#fff" />}
+              </View>
+              <Text style={[styles.consentText, { color: colors.foreground }]}>
+                I am 18 or older and I agree to the Privacy Policy and Terms of Service.
+              </Text>
+            </TouchableOpacity>
+            <View style={styles.consentLinks}>
+              <TouchableOpacity onPress={() => router.push("/privacy" as any)} accessibilityRole="link">
+                <Text style={[styles.consentLink, { color: colors.primary }]}>Read Privacy Policy</Text>
+              </TouchableOpacity>
+              <TouchableOpacity onPress={() => router.push("/terms" as any)} accessibilityRole="link">
+                <Text style={[styles.consentLink, { color: colors.primary }]}>Read Terms</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        )}
         <View style={styles.dotsContainer}>
           {SLIDES.map((slide, i) => (
             <OnboardingDot key={slide.id} isActive={i === currentIndex} color={currentSlide.accent} />
@@ -150,9 +178,11 @@ export default function OnboardingScreen() {
         </View>
 
         <TouchableOpacity
-          style={[styles.nextBtn, { backgroundColor: currentSlide.accent }]}
+          style={[styles.nextBtn, { backgroundColor: currentSlide.accent, opacity: currentIndex === SLIDES.length - 1 && !consented ? 0.45 : 1 }]}
           onPress={handleNext}
           activeOpacity={0.85}
+          accessibilityRole="button"
+          accessibilityState={{ disabled: currentIndex === SLIDES.length - 1 && !consented }}
         >
           <Text style={styles.nextText}>
             {currentIndex === SLIDES.length - 1 ? "Get Started" : "Continue"}
@@ -179,8 +209,16 @@ const styles = StyleSheet.create({
   },
   skipBtn: {
     paddingHorizontal: 16,
-    paddingVertical: 8,
+    paddingVertical: 12,
+    minHeight: 48,
+    justifyContent: "center",
   },
+  consentBox: { width: "100%", gap: 10 },
+  consentRow: { flexDirection: "row", alignItems: "flex-start", gap: 12, minHeight: 48 },
+  checkbox: { width: 24, height: 24, borderRadius: 6, borderWidth: 2, alignItems: "center", justifyContent: "center", marginTop: 1 },
+  consentText: { flex: 1, fontSize: 14, fontFamily: "Inter_400Regular", lineHeight: 20 },
+  consentLinks: { flexDirection: "row", gap: 24, paddingLeft: 36 },
+  consentLink: { fontSize: 14, fontFamily: "Inter_600SemiBold", paddingVertical: 6 },
   skipText: {
     fontSize: 15,
     fontFamily: "Inter_500Medium",

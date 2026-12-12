@@ -1,58 +1,59 @@
 import { Ionicons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
-import React, { useMemo, useState, useEffect } from "react";
+import React, { useCallback, useMemo, useState, useEffect } from "react";
 import {
+  Alert,
   Dimensions,
+  FlatList,
   Platform,
-  ScrollView,
   StyleSheet,
   Text,
   TouchableOpacity,
   View,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-// ISSUE-013: Use react-native-svg for native-compatible SVG rendering
 import Svg, { Path, Circle, Line, Defs, LinearGradient as SvgLinearGradient, Stop } from "react-native-svg";
 import { GradientCard } from "@/components/GradientCard";
 import { useApp } from "@/context/AppContext";
 import { useColors } from "@/hooks/useColors";
-import { PremiumModal } from "@/components/PremiumModal";
 import * as Haptics from "expo-haptics";
-import { Alert } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { shareClinicalSummary, shareFHIRBundle } from "@/services/clinicalExportService";
+import * as FileSystem from "expo-file-system";
+import * as Sharing from "expo-sharing";
+import { convertToDisplay } from "@/lib/units";
+import { shareClinicalSummary } from "@/services/clinicalExportService";
 
 const { width } = Dimensions.get("window");
 const CHART_WIDTH = width - 64;
 const CHART_HEIGHT = 140;
 
-type Period = "daily" | "weekly";
+// Period means a real calendar window: today (local) or the last 7 local days.
+type Period = "today" | "week";
 
-// ISSUE-013: MiniChart now uses react-native-svg — works on iOS, Android, and Web
-function MiniChart({ data, color }: { data: number[]; color: string }) {
-  const colors = useColors();
+function startOfLocalDay(ts: number): number {
+  const d = new Date(ts);
+  d.setHours(0, 0, 0, 0);
+  return d.getTime();
+}
+
+function csvCell(v: unknown): string {
+  const s = v == null ? "" : String(v);
+  return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+}
+
+function MiniChart({ data, color, low, high }: { data: number[]; color: string; low: number; high: number }) {
   if (data.length < 2) return null;
-
-  const min = Math.min(...data) - 10;
-  const max = Math.max(...data) + 10;
-  const range = Math.max(range_safe(max - min), 1);
-
-  function range_safe(v: number) { return v <= 0 ? 1 : v; }
-
+  const min = Math.min(...data, low) - 10;
+  const max = Math.max(...data, high) + 10;
+  const range = Math.max(max - min, 1);
   const points = data.map((val, i) => ({
     x: (i / (data.length - 1)) * CHART_WIDTH,
     y: CHART_HEIGHT - ((val - min) / range) * CHART_HEIGHT,
   }));
-
-  const pathD = points
-    .map((p, i) => `${i === 0 ? "M" : "L"} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`)
-    .join(" ");
-
+  const pathD = points.map((p, i) => `${i === 0 ? "M" : "L"} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(" ");
   const areaD = `${pathD} L ${points[points.length - 1].x.toFixed(1)} ${CHART_HEIGHT} L 0 ${CHART_HEIGHT} Z`;
-
-  const highY = CHART_HEIGHT - ((180 - min) / range) * CHART_HEIGHT;
-  const lowY = CHART_HEIGHT - ((70 - min) / range) * CHART_HEIGHT;
-
+  const highY = CHART_HEIGHT - ((high - min) / range) * CHART_HEIGHT;
+  const lowY = CHART_HEIGHT - ((low - min) / range) * CHART_HEIGHT;
   return (
     <View style={{ width: CHART_WIDTH, height: CHART_HEIGHT }}>
       <Svg width={CHART_WIDTH} height={CHART_HEIGHT} viewBox={`0 0 ${CHART_WIDTH} ${CHART_HEIGHT}`}>
@@ -68,38 +69,31 @@ function MiniChart({ data, color }: { data: number[]; color: string }) {
           <Circle key={i} cx={p.x} cy={p.y} r={3} fill={color} />
         ))}
         {highY > 0 && highY < CHART_HEIGHT && (
-          <Line x1={0} y1={highY} x2={CHART_WIDTH} y2={highY}
-            stroke="rgba(245,158,11,0.5)" strokeWidth={1} strokeDasharray="4,4" />
+          <Line x1={0} y1={highY} x2={CHART_WIDTH} y2={highY} stroke="rgba(245,158,11,0.6)" strokeWidth={1} strokeDasharray="4,4" />
         )}
         {lowY > 0 && lowY < CHART_HEIGHT && (
-          <Line x1={0} y1={lowY} x2={CHART_WIDTH} y2={lowY}
-            stroke="rgba(239,68,68,0.5)" strokeWidth={1} strokeDasharray="4,4" />
+          <Line x1={0} y1={lowY} x2={CHART_WIDTH} y2={lowY} stroke="rgba(239,68,68,0.6)" strokeWidth={1} strokeDasharray="4,4" />
         )}
       </Svg>
     </View>
   );
 }
 
-
-function NativeChart({ data, color }: { data: number[]; color: string }) {
+function NativeChart({ data, low, high }: { data: number[]; low: number; high: number }) {
   const colors = useColors();
   if (data.length < 2) return (
     <View style={[nativeChartStyles.empty, { backgroundColor: colors.muted }]}>
-      <Text style={[nativeChartStyles.emptyText, { color: colors.mutedForeground }]}>Not enough data</Text>
+      <Text style={[nativeChartStyles.emptyText, { color: colors.mutedForeground }]}>Not enough data in this period</Text>
     </View>
   );
-
-  const min = Math.max(0, Math.min(...data) - 20);
-  const max = Math.max(...data) + 20;
-  const range = max - min;
-
+  const min = Math.max(0, Math.min(...data, low) - 10);
+  const max = Math.max(...data, high) + 10;
+  const range = Math.max(max - min, 1);
   return (
     <View style={[nativeChartStyles.container, { height: CHART_HEIGHT }]}>
       {data.map((val, i) => {
-        const barHeight = ((val - min) / range) * CHART_HEIGHT;
-        const isHigh = val > 180;
-        const isLow = val < 70;
-        const barColor = isHigh ? colors.warning : isLow ? colors.critical : colors.success;
+        const barHeight = Math.max(((val - min) / range) * CHART_HEIGHT, 3);
+        const barColor = val > high ? colors.warning : val < low ? colors.critical : colors.success;
         return (
           <View key={i} style={nativeChartStyles.barWrapper}>
             <View style={[nativeChartStyles.bar, { height: barHeight, backgroundColor: barColor + "80", borderRadius: 3 }]} />
@@ -118,505 +112,427 @@ const nativeChartStyles = StyleSheet.create({
   emptyText: { fontSize: 13, fontFamily: "Inter_400Regular" },
 });
 
-const AI_INSIGHTS = [
-  "Your glucose tends to spike between 2-4pm. Consider a protein-rich snack at 1pm.",
-  "Evening readings are consistently higher — try a 15-minute walk after dinner.",
-  "Your fasting glucose has improved by 8% over the past week.",
-  "Medication timing correlates with your best glucose stability. Great adherence!",
-  "Weekend readings show more variability. Monitor meals carefully on weekends.",
-];
-
-const BP_INSIGHTS = [
-  "Morning BP is often higher — try measuring at the same time each day for consistency.",
-  "Your evening readings show improvement. Keep up your medication routine!",
-  "Stress and caffeine can raise BP by 5–10 points. Try noting these in your logs.",
-  "Your 7-day average is trending in the right direction. Great progress!",
-  "Deep breathing exercises for 5 minutes can reduce systolic BP by up to 8 points.",
-];
+type Row =
+  | { kind: "glucose"; id: string; timestamp: number; value: number; mealContext?: string; notes?: string }
+  | { kind: "bp"; id: string; timestamp: number; systolic: number; diastolic: number; pulse?: number; notes?: string }
+  | { kind: "symptom"; id: string; timestamp: number; symptoms: string[]; severity: 1 | 2 | 3 }
+  | { kind: "hydration"; id: string; timestamp: number; glasses: number };
 
 export default function HistoryScreen() {
   const colors = useColors();
   const insets = useSafeAreaInsets();
-  const { 
-    glucoseReadings, bpReadings, symptomEntries, condition, getConditionConfig, profile, isPro,
-    deleteGlucoseReading, deleteBPReading, deleteSymptomEntry, getMedicationAdherence
+  const {
+    glucoseReadings, bpReadings, symptomEntries, condition, getConditionConfig, profile,
+    deleteGlucoseReading, deleteBPReading, deleteSymptomEntry, getMedicationAdherence,
   } = useApp();
   const condConfig = getConditionConfig();
-  const [period, setPeriod] = useState<Period>("daily");
-  const [showPremium, setShowPremium] = useState(false);
+  const [period, setPeriod] = useState<Period>("week");
   const [activeTab, setActiveTab] = useState<"readings" | "hydration">("readings");
   const [hydrationHistory, setHydrationHistory] = useState<number[]>([]);
+  const [exporting, setExporting] = useState(false);
 
   const isBP = condition === "hypertension" || condition === "hypotension";
   const accentColor = condConfig.accentColor;
+  const unit = profile.glucoseUnit;
 
   useEffect(() => {
-    const loadHydration = async () => {
-      const historyList: number[] = [];
-      for (let d = 6; d >= 0; d--) {
-        const dateStr = new Date(Date.now() - d * 86400000).toISOString().split("T")[0];
-        const key = `hydration_${dateStr}`;
-        const val = await AsyncStorage.getItem(key);
-        historyList.push(val ? parseInt(val, 10) : 0);
-      }
-      setHydrationHistory(historyList);
-    };
-    loadHydration();
+    const keys = Array.from({ length: 7 }, (_, i) => {
+      const d = new Date(startOfLocalDay(Date.now()) - (6 - i) * 86400000);
+      return `hydration_${d.toISOString().split("T")[0]}`;
+    });
+    AsyncStorage.multiGet(keys)
+      .then((pairs) => setHydrationHistory(pairs.map(([, v]) => (v ? parseInt(v, 10) || 0 : 0))))
+      .catch(() => setHydrationHistory([]));
   }, []);
+
+  const windowStart = useMemo(() => {
+    const today = startOfLocalDay(Date.now());
+    return period === "today" ? today : today - 6 * 86400000;
+  }, [period]);
+
+  const inWindow = useCallback(
+    (ts: number) => ts >= windowStart,
+    [windowStart]
+  );
+
+  // Rows for the list, newest first, filtered to the selected period.
+  const rows = useMemo<Row[]>(() => {
+    if (activeTab === "hydration") {
+      const today = startOfLocalDay(Date.now());
+      return hydrationHistory
+        .map((glasses, i) => ({
+          kind: "hydration" as const,
+          id: `hydration-${i}`,
+          timestamp: today - (6 - i) * 86400000,
+          glasses,
+        }))
+        .filter((r) => inWindow(r.timestamp))
+        .reverse();
+    }
+    const list: Row[] = [];
+    if (condition === "other") {
+      for (const e of symptomEntries) if (inWindow(e.timestamp)) list.push({ kind: "symptom", ...e });
+    } else if (isBP) {
+      for (const r of bpReadings) if (inWindow(r.timestamp)) list.push({ kind: "bp", ...r });
+    } else {
+      for (const r of glucoseReadings) if (inWindow(r.timestamp)) list.push({ kind: "glucose", ...r });
+    }
+    return list.sort((a, b) => b.timestamp - a.timestamp);
+  }, [activeTab, hydrationHistory, condition, isBP, symptomEntries, bpReadings, glucoseReadings, inWindow]);
+
+  // Chart thresholds per metric, in display units.
+  const thresholds = useMemo(() => {
+    if (activeTab === "hydration") return { low: 4, high: 8, unitLabel: "glasses" };
+    if (condition === "other") return { low: 1, high: 3, unitLabel: "symptoms" };
+    if (isBP) return { low: 90, high: 140, unitLabel: "mmHg" };
+    return {
+      low: convertToDisplay(profile.lowThreshold, unit),
+      high: convertToDisplay(profile.highThreshold, unit),
+      unitLabel: unit,
+    };
+  }, [activeTab, condition, isBP, profile.lowThreshold, profile.highThreshold, unit]);
 
   const chartData = useMemo(() => {
     if (activeTab === "hydration") {
-      return hydrationHistory;
+      return period === "today" ? hydrationHistory.slice(-1) : hydrationHistory;
     }
-    if (condition === "other") {
-      if (period === "daily") {
-        return symptomEntries.slice(0, 10).map((r) => r.symptoms.length).reverse();
-      } else {
-        const days: number[] = [];
-        for (let d = 6; d >= 0; d--) {
-          const dayStart = Date.now() - d * 86400000;
-          const dayEnd = dayStart + 86400000;
-          const dayR = symptomEntries.filter((r) => r.timestamp >= dayStart && r.timestamp < dayEnd);
-          if (dayR.length > 0) {
-            days.push(Math.round(dayR.reduce((s, r) => s + r.symptoms.length, 0) / dayR.length));
-          } else {
-            days.push(0);
-          }
-        }
-        return days.filter((v) => v > 0);
-      }
+    const valueOf = (r: Row): number =>
+      r.kind === "glucose" ? convertToDisplay(r.value, unit)
+      : r.kind === "bp" ? r.systolic
+      : r.kind === "symptom" ? r.symptoms.length
+      : r.glasses;
+    if (period === "today") {
+      return rows.slice(0, 12).map(valueOf).reverse();
     }
-    if (isBP) {
-      if (period === "daily") {
-        return bpReadings.slice(0, 10).map((r) => r.systolic).reverse();
-      } else {
-        const days: number[] = [];
-        for (let d = 6; d >= 0; d--) {
-          const dayStart = Date.now() - d * 86400000;
-          const dayEnd = dayStart + 86400000;
-          const dayR = bpReadings.filter((r) => r.timestamp >= dayStart && r.timestamp < dayEnd);
-          if (dayR.length > 0) {
-            days.push(Math.round(dayR.reduce((s, r) => s + r.systolic, 0) / dayR.length));
-          } else {
-            days.push(0);
-          }
-        }
-        return days.filter((v) => v > 0);
-      }
+    // Daily averages across the 7 local days (days with no data are skipped,
+    // not plotted as zero).
+    const byDay = new Map<number, number[]>();
+    for (const r of rows) {
+      const day = startOfLocalDay(r.timestamp);
+      const arr = byDay.get(day) ?? [];
+      arr.push(valueOf(r));
+      byDay.set(day, arr);
     }
-    if (period === "daily") {
-      return glucoseReadings.slice(0, 10).map((r) => r.value).reverse();
-    } else {
-      const days: number[] = [];
-      for (let d = 6; d >= 0; d--) {
-        const dayStart = Date.now() - d * 86400000;
-        const dayEnd = dayStart + 86400000;
-        const dayReadings = glucoseReadings.filter((r) => r.timestamp >= dayStart && r.timestamp < dayEnd);
-        if (dayReadings.length > 0) {
-          days.push(Math.round(dayReadings.reduce((s, r) => s + r.value, 0) / dayReadings.length));
-        } else {
-          days.push(0);
-        }
-      }
-      return days.filter((v) => v > 0);
-    }
-  }, [glucoseReadings, bpReadings, symptomEntries, hydrationHistory, isBP, condition, period, activeTab]);
+    return [...byDay.entries()]
+      .sort((a, b) => a[0] - b[0])
+      .map(([, vals]) => Math.round((vals.reduce((s, v) => s + v, 0) / vals.length) * 10) / 10);
+  }, [activeTab, period, hydrationHistory, rows, unit]);
 
   const stats = useMemo(() => {
+    const vals = rows.map((r) =>
+      r.kind === "glucose" ? convertToDisplay(r.value, unit)
+      : r.kind === "bp" ? r.systolic
+      : r.kind === "symptom" ? r.symptoms.length
+      : r.glasses
+    );
+    if (!vals.length) return { avg: 0, min: 0, max: 0, inRange: 0, count: 0 };
+    const avg = Math.round((vals.reduce((s, v) => s + v, 0) / vals.length) * 10) / 10;
+    const inRangeCount = rows.filter((r) => {
+      if (r.kind === "glucose") return r.value >= profile.lowThreshold && r.value <= profile.highThreshold;
+      if (r.kind === "bp") return r.systolic < profile.bpSystolicTarget && r.diastolic < profile.bpDiastolicTarget;
+      if (r.kind === "symptom") return r.severity === 1;
+      return r.glasses >= 8;
+    }).length;
+    return {
+      avg,
+      min: Math.min(...vals),
+      max: Math.max(...vals),
+      inRange: Math.round((inRangeCount / rows.length) * 100),
+      count: rows.length,
+    };
+  }, [rows, unit, profile.lowThreshold, profile.highThreshold, profile.bpSystolicTarget, profile.bpDiastolicTarget]);
+
+  // Honest, data-derived summary. No canned/AI text.
+  const summary = useMemo(() => {
+    const periodLabel = period === "today" ? "today" : "in the last 7 days";
+    if (stats.count === 0) return `No readings logged ${periodLabel}. Log a reading and your summary will appear here.`;
     if (activeTab === "hydration") {
-      if (!hydrationHistory.length) return { avg: 0, min: 0, max: 0, inRange: 0 };
-      const avg = Math.round(hydrationHistory.reduce((s, v) => s + v, 0) / 7);
-      const min = Math.min(...hydrationHistory);
-      const max = Math.max(...hydrationHistory);
-      const goalsMet = hydrationHistory.filter((v) => v >= 8).length;
-      const inRange = Math.round((goalsMet / 7) * 100);
-      return { avg, min, max, inRange };
+      return `You logged hydration on ${stats.count} day${stats.count === 1 ? "" : "s"} ${periodLabel}, averaging ${stats.avg} glasses. You met the 8-glass goal on ${stats.inRange}% of those days.`;
     }
     if (condition === "other") {
-      const readings = symptomEntries.slice(0, period === "daily" ? 10 : 50);
-      if (!readings.length) return { avg: 0, min: 0, max: 0, inRange: 0 };
-      const counts = readings.map((r) => r.symptoms.length);
-      const avg = Math.round(counts.reduce((s, v) => s + v, 0) / counts.length);
-      const min = Math.min(...counts);
-      const max = Math.max(...counts);
-      const mildDays = readings.filter((r) => r.severity === 1).length;
-      const inRange = Math.round((mildDays / readings.length) * 100);
-      return { avg, min, max, inRange };
+      return `You logged ${stats.count} symptom entr${stats.count === 1 ? "y" : "ies"} ${periodLabel}, averaging ${stats.avg} symptoms per entry. ${stats.inRange}% were marked mild.`;
     }
     if (isBP) {
-      const readings = bpReadings.slice(0, period === "daily" ? 10 : 50);
-      if (!readings.length) return { avg: 0, min: 0, max: 0, inRange: 0 };
-      const sysList = readings.map((r) => r.systolic);
-      const avg = Math.round(sysList.reduce((s, v) => s + v, 0) / sysList.length);
-      const min = Math.min(...sysList);
-      const max = Math.max(...sysList);
-      const inRange = Math.round(
-        (readings.filter((r) => r.systolic < profile.bpSystolicTarget && r.diastolic < profile.bpDiastolicTarget).length / readings.length) * 100
-      );
-      return { avg, min, max, inRange };
+      return `You logged ${stats.count} blood pressure reading${stats.count === 1 ? "" : "s"} ${periodLabel}. Average systolic was ${stats.avg} mmHg (range ${stats.min}–${stats.max}), and ${stats.inRange}% were below your ${profile.bpSystolicTarget}/${profile.bpDiastolicTarget} target.`;
     }
-    const vals = glucoseReadings.slice(0, period === "daily" ? 10 : 50).map((r) => r.value);
-    if (!vals.length) return { avg: 0, min: 0, max: 0, inRange: 0 };
-    const avg = Math.round(vals.reduce((s, v) => s + v, 0) / vals.length);
-    const min = Math.min(...vals);
-    const max = Math.max(...vals);
-    const inRange = Math.round((vals.filter((v) => v >= profile.lowThreshold && v <= profile.highThreshold).length / vals.length) * 100);
-    return { avg, min, max, inRange };
-  }, [glucoseReadings, bpReadings, symptomEntries, isBP, condition, period, profile]);
+    return `You logged ${stats.count} glucose reading${stats.count === 1 ? "" : "s"} ${periodLabel}. Average was ${stats.avg} ${unit} (range ${stats.min}–${stats.max} ${unit}), and ${stats.inRange}% were within your ${thresholds.low}–${thresholds.high} ${unit} target range.`;
+  }, [stats, period, activeTab, condition, isBP, unit, thresholds, profile.bpSystolicTarget, profile.bpDiastolicTarget]);
 
-  const INSIGHTS = isBP ? BP_INSIGHTS : AI_INSIGHTS;
-  const insight = INSIGHTS[Math.floor(Date.now() / 3600000) % INSIGHTS.length];
+  // Real CSV export of the user's own data. Free for everyone.
+  const exportCSV = useCallback(async () => {
+    if (exporting) return;
+    setExporting(true);
+    try {
+      const lines: string[] = [
+        ["type", "date_iso", "value", "unit", "secondary_value", "secondary_unit", "context", "notes"].map(csvCell).join(","),
+      ];
+      const sortedGlucose = [...glucoseReadings].sort((a, b) => a.timestamp - b.timestamp);
+      for (const r of sortedGlucose) {
+        lines.push([
+          "glucose", new Date(r.timestamp).toISOString(),
+          convertToDisplay(r.value, unit), unit, r.value, "mg/dL",
+          r.mealContext ?? "", r.notes ?? "",
+        ].map(csvCell).join(","));
+      }
+      const sortedBP = [...bpReadings].sort((a, b) => a.timestamp - b.timestamp);
+      for (const r of sortedBP) {
+        lines.push([
+          "blood_pressure", new Date(r.timestamp).toISOString(),
+          r.systolic, "mmHg systolic", r.diastolic, "mmHg diastolic",
+          r.pulse ? `pulse ${r.pulse} bpm` : "", r.notes ?? "",
+        ].map(csvCell).join(","));
+      }
+      const sortedSymptoms = [...symptomEntries].sort((a, b) => a.timestamp - b.timestamp);
+      for (const e of sortedSymptoms) {
+        lines.push([
+          "symptoms", new Date(e.timestamp).toISOString(),
+          e.severity, "severity 1-3", "", "",
+          e.symptoms.join("; "), e.notes ?? "",
+        ].map(csvCell).join(","));
+      }
+      if (lines.length === 1) {
+        Alert.alert("Nothing to export", "Log a reading first, then export your data.");
+        return;
+      }
+      const filename = `heedkea_export_${new Date().toISOString().split("T")[0]}.csv`;
+      const uri = `${FileSystem.cacheDirectory}${filename}`;
+      await FileSystem.writeAsStringAsync(uri, lines.join("\n"), { encoding: FileSystem.EncodingType.UTF8 });
+      if (await Sharing.isAvailableAsync()) {
+        await Sharing.shareAsync(uri, { mimeType: "text/csv", dialogTitle: "Export your HEEDKEA data" });
+      } else {
+        Alert.alert("Export saved", `Your CSV was saved to:\n${uri}`);
+      }
+    } catch {
+      Alert.alert("Export failed", "HEEDKEA could not create the CSV file. Please try again.");
+    } finally {
+      setExporting(false);
+    }
+  }, [exporting, glucoseReadings, bpReadings, symptomEntries, unit]);
+
+  const confirmDelete = useCallback((label: string, onDelete: () => void) => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    Alert.alert("Delete entry", `Delete this ${label}? This cannot be undone.`, [
+      { text: "Cancel", style: "cancel" },
+      { text: "Delete", style: "destructive", onPress: onDelete },
+    ]);
+  }, []);
+
+  const renderRow = useCallback(({ item }: { item: Row }) => {
+    const date = new Date(item.timestamp);
+    const dateText = `${date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}\n${date.toLocaleDateString([], { month: "short", day: "numeric" })}`;
+    let dotColor = colors.success;
+    let value: React.ReactNode = null;
+    let context = "";
+    let onDelete: (() => void) | null = null;
+    let deleteLabel = "entry";
+    if (item.kind === "glucose") {
+      dotColor = item.value < profile.lowThreshold ? colors.critical : item.value > profile.highThreshold ? colors.warning : colors.success;
+      value = <>{convertToDisplay(item.value, unit)} <Text style={{ color: colors.mutedForeground, fontSize: 12 }}>{unit}</Text></>;
+      context = item.mealContext?.replace(/_/g, " ") ?? "";
+      onDelete = () => deleteGlucoseReading(item.id);
+      deleteLabel = "glucose reading";
+    } else if (item.kind === "bp") {
+      const isHigh = item.systolic >= 140 || item.diastolic >= 90;
+      const isLow = item.systolic < 90 || item.diastolic < 60;
+      dotColor = isLow ? colors.critical : isHigh ? colors.warning : colors.success;
+      value = <>{item.systolic}/{item.diastolic} <Text style={{ color: colors.mutedForeground, fontSize: 12 }}>mmHg</Text></>;
+      context = item.pulse ? `Pulse ${item.pulse} bpm` : "";
+      onDelete = () => deleteBPReading(item.id);
+      deleteLabel = "blood pressure reading";
+    } else if (item.kind === "symptom") {
+      dotColor = item.severity === 1 ? colors.success : item.severity === 2 ? colors.warning : colors.critical;
+      value = item.symptoms.join(", ");
+      context = `Severity: ${item.severity === 1 ? "Mild" : item.severity === 2 ? "Moderate" : "Severe"}`;
+      onDelete = () => deleteSymptomEntry(item.id);
+      deleteLabel = "symptom entry";
+    } else {
+      dotColor = item.glasses >= 8 ? colors.success : item.glasses >= 4 ? colors.warning : colors.critical;
+      value = <>{item.glasses} <Text style={{ color: colors.mutedForeground, fontSize: 12 }}>glasses</Text></>;
+      context = "Goal: 8 glasses";
+    }
+    return (
+      <View style={[styles.readingRow, { borderBottomColor: colors.border, backgroundColor: colors.card, paddingHorizontal: 16 }]}>
+        <View style={[styles.readingDot, { backgroundColor: dotColor }]} />
+        <View style={styles.readingInfo}>
+          <Text style={[styles.readingValue, { color: colors.foreground }]}>{value}</Text>
+          {context ? <Text style={[styles.readingContext, { color: colors.mutedForeground }]}>{context}</Text> : null}
+        </View>
+        <Text style={[styles.readingDate, { color: colors.mutedForeground }]}>{dateText}</Text>
+        {onDelete && (
+          <TouchableOpacity
+            onPress={() => confirmDelete(deleteLabel, onDelete!)}
+            style={{ padding: 8, minWidth: 44, minHeight: 44, justifyContent: "center", alignItems: "center" }}
+            accessibilityRole="button"
+            accessibilityLabel={`Delete ${deleteLabel}`}
+          >
+            <Ionicons name="trash-outline" size={18} color={colors.critical} />
+          </TouchableOpacity>
+        )}
+      </View>
+    );
+  }, [colors, profile.lowThreshold, profile.highThreshold, unit, deleteGlucoseReading, deleteBPReading, deleteSymptomEntry, confirmDelete]);
+
   const topPad = Platform.OS === "web" ? 67 : 0;
+  const periodLabel = period === "today" ? "Today" : "Last 7 Days";
+
+  const header = (
+    <View style={{ gap: 16 }}>
+      <View style={[styles.topHeader, { paddingTop: insets.top + 8 }]}>
+        <View style={{ flex: 1 }}>
+          <Text style={[styles.screenTitle, { color: colors.foreground }]}>History</Text>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 12, marginTop: 4, flexWrap: "wrap" }}>
+            <TouchableOpacity
+              style={[styles.exportBtn, { minHeight: 44 }]}
+              onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); exportCSV(); }}
+              accessibilityRole="button"
+              accessibilityLabel="Export your data as CSV"
+            >
+              <Ionicons name="share-outline" size={16} color={colors.accent} />
+              <Text style={[styles.exportText, { color: colors.accent }]}>{exporting ? "Exporting…" : "Export CSV (free)"}</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={[styles.exportBtn, { minHeight: 44 }]}
+              onPress={() => {
+                Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                shareClinicalSummary({
+                  profile,
+                  condition: condition ?? "type2_diabetes",
+                  glucoseReadings,
+                  bpReadings,
+                  adherencePercentage: getMedicationAdherence(),
+                });
+              }}
+              accessibilityRole="button"
+              accessibilityLabel="Share doctor summary"
+            >
+              <Ionicons name="medical" size={14} color={colors.primary} />
+              <Text style={[styles.exportText, { color: colors.primary }]}>Doctor Summary</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+        <View style={[styles.periodToggle, { backgroundColor: colors.muted }]}>
+          {([["today", "Today"], ["week", "7 Days"]] as [Period, string][]).map(([p, label]) => (
+            <TouchableOpacity
+              key={p}
+              style={[styles.periodBtn, period === p && { backgroundColor: colors.card }]}
+              onPress={() => setPeriod(p)}
+              accessibilityRole="button"
+              accessibilityState={{ selected: period === p }}
+              accessibilityLabel={`Show ${label}`}
+            >
+              <Text style={[styles.periodText, { color: period === p ? colors.primary : colors.mutedForeground }]}>{label}</Text>
+            </TouchableOpacity>
+          ))}
+        </View>
+      </View>
+
+      <View style={{ flexDirection: "row", gap: 10 }}>
+        {([["readings", "Health Readings"], ["hydration", "Hydration"]] as const).map(([tab, label]) => (
+          <TouchableOpacity
+            key={tab}
+            onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); setActiveTab(tab); }}
+            style={{
+              flex: 1, paddingVertical: 12, minHeight: 48, borderRadius: 12,
+              backgroundColor: activeTab === tab ? colors.primary + "15" : colors.card,
+              borderWidth: 1.5, borderColor: activeTab === tab ? colors.primary : colors.border,
+              alignItems: "center", justifyContent: "center",
+            }}
+            accessibilityRole="button"
+            accessibilityState={{ selected: activeTab === tab }}
+          >
+            <Text style={{ fontSize: 13, fontFamily: "Inter_700Bold", color: activeTab === tab ? colors.primary : colors.foreground }}>{label}</Text>
+          </TouchableOpacity>
+        ))}
+      </View>
+
+      <GradientCard padding={20}>
+        <Text style={[styles.chartTitle, { color: colors.foreground }]}>
+          {activeTab === "hydration" ? `Hydration — ${periodLabel}` : `${periodLabel}${period === "week" ? " (daily averages)" : ""}`}
+        </Text>
+        <View style={styles.chartContainer}>
+          {Platform.OS === "web" ? (
+            <MiniChart data={chartData} color={accentColor} low={thresholds.low} high={thresholds.high} />
+          ) : (
+            <NativeChart data={chartData} low={thresholds.low} high={thresholds.high} />
+          )}
+        </View>
+        <View style={styles.chartLegend}>
+          <View style={styles.legendItem}>
+            <View style={[styles.legendDot, { backgroundColor: colors.success }]} />
+            <Text style={[styles.legendText, { color: colors.mutedForeground }]}>In target</Text>
+          </View>
+          <View style={styles.legendItem}>
+            <View style={[styles.legendDot, { backgroundColor: colors.warning }]} />
+            <Text style={[styles.legendText, { color: colors.mutedForeground }]}>Above {thresholds.high} {thresholds.unitLabel}</Text>
+          </View>
+          <View style={styles.legendItem}>
+            <View style={[styles.legendDot, { backgroundColor: colors.critical }]} />
+            <Text style={[styles.legendText, { color: colors.mutedForeground }]}>Below {thresholds.low} {thresholds.unitLabel}</Text>
+          </View>
+        </View>
+      </GradientCard>
+
+      <View style={styles.statsRow}>
+        {[
+          { label: "Average", value: `${stats.avg}`, unit: thresholds.unitLabel, color: accentColor },
+          { label: activeTab === "hydration" ? "Goal Rate" : condition === "other" ? "Mild Entries" : "In Target", value: `${stats.inRange}%`, unit: "", color: colors.success },
+          { label: "Highest", value: `${stats.max}`, unit: thresholds.unitLabel, color: colors.warning },
+          { label: "Lowest", value: `${stats.min}`, unit: thresholds.unitLabel, color: colors.critical },
+        ].map((s) => (
+          <View key={s.label} style={[styles.statCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
+            <Text style={[styles.statValue, { color: s.color }]}>{s.value}</Text>
+            {s.unit ? <Text style={[styles.statUnit, { color: colors.mutedForeground }]}>{s.unit}</Text> : null}
+            <Text style={[styles.statLabel, { color: colors.mutedForeground }]}>{s.label}</Text>
+          </View>
+        ))}
+      </View>
+
+      <LinearGradient
+        colors={[colors.accent + "20", colors.primary + "15"]}
+        style={[styles.insightCard, { borderRadius: colors.radius, borderColor: colors.border }]}
+      >
+        <View style={styles.insightHeader}>
+          <View style={[styles.insightIcon, { backgroundColor: colors.accent }]}>
+            <Ionicons name="calculator" size={16} color={colors.accentForeground} />
+          </View>
+          <Text style={[styles.insightTitle, { color: colors.foreground }]}>Summary of Your Logged Data</Text>
+        </View>
+        <Text style={[styles.insightText, { color: colors.foreground }]}>{summary}</Text>
+        <Text style={{ fontSize: 12, fontFamily: "Inter_400Regular", color: colors.mutedForeground }}>
+          Calculated on this device from your readings — not AI and not medical advice.
+        </Text>
+      </LinearGradient>
+
+      <Text style={[styles.listTitle, { color: colors.foreground, marginBottom: 0 }]}>
+        {activeTab === "hydration" ? `Hydration — ${periodLabel}` : `Readings — ${periodLabel}`}
+      </Text>
+    </View>
+  );
 
   return (
     <View style={[styles.container, { backgroundColor: colors.background }]}>
-      <ScrollView
+      <FlatList
+        data={rows}
+        keyExtractor={(r) => `${r.kind}-${r.id}`}
+        renderItem={renderRow}
+        ListHeaderComponent={header}
+        ListEmptyComponent={
+          <View style={[styles.emptyState, { backgroundColor: colors.card, borderRadius: 16, marginTop: 8 }]}>
+            <Ionicons name="pulse" size={40} color={colors.mutedForeground} />
+            <Text style={[styles.emptyText, { color: colors.mutedForeground }]}>No readings {period === "today" ? "today" : "in the last 7 days"}</Text>
+            <Text style={[styles.emptySubtext, { color: colors.mutedForeground }]}>Log a reading, or switch the period above.</Text>
+          </View>
+        }
         contentContainerStyle={[
           styles.content,
           { paddingBottom: insets.bottom + (Platform.OS === "web" ? 100 : 90), paddingTop: topPad },
         ]}
         showsVerticalScrollIndicator={false}
-      >
-        <View style={[styles.topHeader, { paddingTop: insets.top + 8 }]}>
-          <View>
-            <Text style={[styles.screenTitle, { color: colors.foreground }]}>History</Text>
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 8, marginTop: 4 }}>
-              <TouchableOpacity 
-                style={styles.exportBtn}
-                onPress={() => {
-                  Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-                  if (isPro) {
-                    Alert.alert("Success", "Your health report has been generated and shared with your primary contact.");
-                  } else {
-                    setShowPremium(true);
-                  }
-                }}
-              >
-                <Ionicons name="share-outline" size={16} color={colors.accent} />
-                <Text style={[styles.exportText, { color: colors.accent }]}>Export CSV</Text>
-                {!isPro && <Ionicons name="lock-closed" size={10} color={colors.accent} />}
-              </TouchableOpacity>
-
-              <TouchableOpacity 
-                style={[styles.exportBtn, { backgroundColor: colors.primary + "15", borderColor: colors.primary + "40" }]}
-                onPress={() => {
-                  Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-                  const exportPayload = {
-                    profile,
-                    condition: condition ?? "type2_diabetes",
-                    glucoseReadings,
-                    bpReadings,
-                    adherencePercentage: getMedicationAdherence(),
-                  };
-                  Alert.alert(
-                    "Export Health Data",
-                    "Choose clinical format:",
-                    [
-                      {
-                        text: "Doctor Summary (Text)",
-                        onPress: async () => {
-                          await shareClinicalSummary(exportPayload);
-                        },
-                      },
-                      {
-                        text: "HL7 FHIR v4 Bundle (EHR)",
-                        onPress: async () => {
-                          await shareFHIRBundle(exportPayload);
-                        },
-                      },
-                      { text: "Cancel", style: "cancel" },
-                    ]
-                  );
-                }}
-              >
-                <Ionicons name="medical" size={14} color={colors.primary} />
-                <Text style={[styles.exportText, { color: colors.primary }]}>Doctor / EHR</Text>
-              </TouchableOpacity>
-            </View>
-          </View>
-          <View style={[styles.periodToggle, { backgroundColor: colors.muted }]}>
-            {(["daily", "weekly"] as Period[]).map((p) => (
-              <TouchableOpacity
-                key={p}
-                style={[
-                  styles.periodBtn,
-                  period === p && { backgroundColor: colors.card },
-                ]}
-                onPress={() => setPeriod(p)}
-              >
-                <Text
-                  style={[
-                    styles.periodText,
-                    { color: period === p ? colors.primary : colors.mutedForeground },
-                  ]}
-                >
-                  {p === "daily" ? "Daily" : "Weekly"}
-                </Text>
-              </TouchableOpacity>
-            ))}
-          </View>
-        </View>
-
-        <View style={{ flexDirection: "row", gap: 10, marginBottom: 12 }}>
-          {(["readings", "hydration"] as const).map((tab) => (
-            <TouchableOpacity
-              key={tab}
-              onPress={() => {
-                Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-                setActiveTab(tab);
-              }}
-              style={{
-                flex: 1, paddingVertical: 10, borderRadius: 12,
-                backgroundColor: activeTab === tab ? colors.primary + "15" : colors.card,
-                borderWidth: 1.5, borderColor: activeTab === tab ? colors.primary : colors.border,
-                alignItems: "center"
-              }}
-            >
-              <Text style={{ fontSize: 13, fontFamily: "Inter_700Bold", color: activeTab === tab ? colors.primary : colors.foreground }}>
-                {tab === "readings" ? "Health Readings" : "Hydration History"}
-              </Text>
-            </TouchableOpacity>
-          ))}
-        </View>
-
-        <GradientCard padding={20}>
-          <Text style={[styles.chartTitle, { color: colors.foreground }]}>
-            {activeTab === "hydration" ? "7-Day Hydration Trend" : period === "daily" ? "Last 10 Readings" : "7-Day Average"}
-          </Text>
-          <View style={styles.chartContainer}>
-            {Platform.OS === "web" ? (
-              <MiniChart data={chartData} color={accentColor} />
-            ) : (
-              <NativeChart data={chartData} color={accentColor} />
-            )}
-          </View>
-          <View style={styles.chartLegend}>
-            <View style={styles.legendItem}>
-              <View style={[styles.legendDot, { backgroundColor: colors.success }]} />
-              <Text style={[styles.legendText, { color: colors.mutedForeground }]}>
-                {activeTab === "hydration" ? "Goal Met (>=8)" : condition === "other" ? "Mild" : "Target"}
-              </Text>
-            </View>
-            <View style={styles.legendItem}>
-              <View style={[styles.legendDot, { backgroundColor: colors.warning }]} />
-              <Text style={[styles.legendText, { color: colors.mutedForeground }]}>
-                {activeTab === "hydration" ? "Partial (4-7)" : condition === "other" ? "Moderate" : isBP ? "High (>140)" : "High (>180)"}
-              </Text>
-            </View>
-            <View style={styles.legendItem}>
-              <View style={[styles.legendDot, { backgroundColor: colors.critical }]} />
-              <Text style={[styles.legendText, { color: colors.mutedForeground }]}>
-                {activeTab === "hydration" ? "Low (<4)" : condition === "other" ? "Severe" : isBP ? "Low (<90)" : "Low (<70)"}
-              </Text>
-            </View>
-          </View>
-        </GradientCard>
-
-        <View style={styles.statsRow}>
-          {[
-            { label: "Average", value: `${stats.avg}`, unit: activeTab === "hydration" ? "glasses" : condition === "other" ? "symptoms" : isBP ? "mmHg" : "mg/dL", color: accentColor },
-            { label: activeTab === "hydration" ? "Goal Rate" : "Mild Days", value: `${stats.inRange}%`, unit: "", color: colors.success },
-            { label: "Highest", value: `${stats.max}`, unit: activeTab === "hydration" ? "glasses" : condition === "other" ? "symptoms" : isBP ? "mmHg" : "mg/dL", color: colors.warning },
-            { label: "Lowest", value: `${stats.min}`, unit: activeTab === "hydration" ? "glasses" : condition === "other" ? "symptoms" : isBP ? "mmHg" : "mg/dL", color: colors.critical },
-          ].map((s) => (
-            <View key={s.label} style={[styles.statCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
-              <Text style={[styles.statValue, { color: s.color }]}>{s.value}</Text>
-              {s.unit ? <Text style={[styles.statUnit, { color: colors.mutedForeground }]}>{s.unit}</Text> : null}
-              <Text style={[styles.statLabel, { color: colors.mutedForeground }]}>{s.label}</Text>
-            </View>
-          ))}
-        </View>
-
-        {activeTab === "readings" && (
-          <LinearGradient
-            colors={[colors.accent + "20", colors.primary + "15"]}
-            style={[styles.insightCard, { borderRadius: colors.radius, borderColor: colors.border }]}
-          >
-            <View style={styles.insightHeader}>
-              <View style={[styles.insightIcon, { backgroundColor: colors.accent }]}>
-                <Ionicons name="sparkles" size={16} color={colors.accentForeground} />
-              </View>
-              <Text style={[styles.insightTitle, { color: colors.foreground }]}>AI Insight</Text>
-            </View>
-            <Text style={[styles.insightText, { color: colors.foreground }]}>{insight}</Text>
-          </LinearGradient>
-        )}
-
-        <GradientCard padding={16}>
-          <Text style={[styles.listTitle, { color: colors.foreground }]}>
-            {activeTab === "hydration" ? "Hydration Log Feed" : "All Readings"}
-          </Text>
-          
-          {activeTab === "hydration" ? (
-            hydrationHistory.length === 0 ? (
-              <View style={styles.emptyState}>
-                <Ionicons name="water" size={40} color={colors.mutedForeground} />
-                <Text style={[styles.emptyText, { color: colors.mutedForeground }]}>No water logs yet</Text>
-                <Text style={[styles.emptySubtext, { color: colors.mutedForeground }]}>Log your hydration on the Home tab</Text>
-              </View>
-            ) : (
-              Array.from({ length: 7 }).map((_, i) => {
-                const d = new Date();
-                d.setDate(d.getDate() - i);
-                const dateStr = d.toISOString().split("T")[0];
-                const displayVal = hydrationHistory[6 - i] ?? 0;
-                return (
-                  <View key={dateStr} style={[styles.readingRow, { borderBottomColor: colors.border }]}>
-                    <View style={[styles.readingDot, { backgroundColor: displayVal >= 8 ? colors.success : displayVal >= 4 ? colors.warning : colors.critical }]} />
-                    <View style={styles.readingInfo}>
-                      <Text style={[styles.readingValue, { color: colors.foreground }]}>
-                        {displayVal} <Text style={{ color: colors.mutedForeground, fontSize: 12 }}>glasses</Text>
-                      </Text>
-                      <Text style={[styles.readingContext, { color: colors.mutedForeground }]}>
-                        Goal: 8 glasses
-                      </Text>
-                    </View>
-                    <Text style={[styles.readingDate, { color: colors.mutedForeground }]}>
-                      {d.toLocaleDateString([], { month: "short", day: "numeric", weekday: "short" })}
-                    </Text>
-                  </View>
-                );
-              })
-            )
-          ) : condition === "other" ? (
-            symptomEntries.length === 0 ? (
-              <View style={styles.emptyState}>
-                <Ionicons name="body" size={40} color={colors.mutedForeground} />
-                <Text style={[styles.emptyText, { color: colors.mutedForeground }]}>No symptom logs yet</Text>
-                <Text style={[styles.emptySubtext, { color: colors.mutedForeground }]}>Record how you feel on the Home tab</Text>
-              </View>
-            ) : (
-              symptomEntries.map((entry) => {
-                const date = new Date(entry.timestamp);
-                const severityLabel = entry.severity === 1 ? "Mild" : entry.severity === 2 ? "Moderate" : "Severe";
-                const severityColor = entry.severity === 1 ? colors.success : entry.severity === 2 ? colors.warning : colors.critical;
-                return (
-                  <View key={entry.id} style={[styles.readingRow, { borderBottomColor: colors.border }]}>
-                    <View style={[styles.readingDot, { backgroundColor: severityColor }]} />
-                    <View style={styles.readingInfo}>
-                      <Text style={[styles.readingValue, { color: colors.foreground }]}>
-                        {entry.symptoms.join(", ")}
-                      </Text>
-                      <Text style={[styles.readingContext, { color: colors.mutedForeground }]}>
-                        Severity: {severityLabel}
-                      </Text>
-                    </View>
-                    <Text style={[styles.readingDate, { color: colors.mutedForeground }]}>
-                      {date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
-                      {"\n"}
-                      {date.toLocaleDateString([], { month: "short", day: "numeric" })}
-                    </Text>
-                    <TouchableOpacity
-                      onPress={() => {
-                        Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-                        Alert.alert("Delete Entry", "Are you sure you want to delete this symptom entry?", [
-                          { text: "Cancel", style: "cancel" },
-                          { text: "Delete", style: "destructive", onPress: () => deleteSymptomEntry(entry.id) }
-                        ]);
-                      }}
-                      style={{ paddingLeft: 8 }}
-                    >
-                      <Ionicons name="trash-outline" size={18} color={colors.critical} />
-                    </TouchableOpacity>
-                  </View>
-                );
-              })
-            )
-          ) : isBP ? (
-            bpReadings.length === 0 ? (
-              <View style={styles.emptyState}>
-                <Ionicons name="heart" size={40} color={colors.mutedForeground} />
-                <Text style={[styles.emptyText, { color: colors.mutedForeground }]}>No readings yet</Text>
-                <Text style={[styles.emptySubtext, { color: colors.mutedForeground }]}>Log your first BP reading</Text>
-              </View>
-            ) : (
-              bpReadings.map((reading) => {
-                const isHigh = reading.systolic >= 140 || reading.diastolic >= 90;
-                const isLow = reading.systolic < 90 || reading.diastolic < 60;
-                const dotColor = isLow ? colors.critical : isHigh ? colors.warning : colors.success;
-                const date = new Date(reading.timestamp);
-                return (
-                  <View key={reading.id} style={[styles.readingRow, { borderBottomColor: colors.border }]}>
-                    <View style={[styles.readingDot, { backgroundColor: dotColor }]} />
-                    <View style={styles.readingInfo}>
-                      <Text style={[styles.readingValue, { color: colors.foreground }]}>
-                        {reading.systolic}/{reading.diastolic} <Text style={{ color: colors.mutedForeground, fontSize: 12 }}>mmHg</Text>
-                      </Text>
-                      <Text style={[styles.readingContext, { color: colors.mutedForeground }]}>
-                        Pulse {reading.pulse} bpm
-                      </Text>
-                    </View>
-                    <Text style={[styles.readingDate, { color: colors.mutedForeground }]}>
-                      {date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
-                      {"\n"}
-                      {date.toLocaleDateString([], { month: "short", day: "numeric" })}
-                    </Text>
-                    <TouchableOpacity
-                      onPress={() => {
-                        Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-                        Alert.alert("Delete Entry", "Are you sure you want to delete this blood pressure reading?", [
-                          { text: "Cancel", style: "cancel" },
-                          { text: "Delete", style: "destructive", onPress: () => deleteBPReading(reading.id) }
-                        ]);
-                      }}
-                      style={{ paddingLeft: 8 }}
-                    >
-                      <Ionicons name="trash-outline" size={18} color={colors.critical} />
-                    </TouchableOpacity>
-                  </View>
-                );
-              })
-            )
-          ) : glucoseReadings.length === 0 ? (
-            <View style={styles.emptyState}>
-              <Ionicons name="pulse" size={40} color={colors.mutedForeground} />
-              <Text style={[styles.emptyText, { color: colors.mutedForeground }]}>No readings yet</Text>
-              <Text style={[styles.emptySubtext, { color: colors.mutedForeground }]}>Log your first glucose reading</Text>
-            </View>
-          ) : (
-            glucoseReadings.map((reading) => {
-              const isHigh = reading.value > 180;
-              const isLow = reading.value < 70;
-              const dotColor = isLow ? colors.critical : isHigh ? colors.warning : colors.success;
-              const date = new Date(reading.timestamp);
-              return (
-                <View
-                  key={reading.id}
-                  style={[styles.readingRow, { borderBottomColor: colors.border }]}
-                >
-                  <View style={[styles.readingDot, { backgroundColor: dotColor }]} />
-                  <View style={styles.readingInfo}>
-                    <Text style={[styles.readingValue, { color: colors.foreground }]}>
-                      {reading.value} <Text style={{ color: colors.mutedForeground, fontSize: 12 }}>mg/dL</Text>
-                    </Text>
-                    <Text style={[styles.readingContext, { color: colors.mutedForeground }]}>
-                      {reading.mealContext?.replace("_", " ")}
-                    </Text>
-                  </View>
-                  <Text style={[styles.readingDate, { color: colors.mutedForeground }]}>
-                    {date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
-                    {"\n"}
-                    {date.toLocaleDateString([], { month: "short", day: "numeric" })}
-                  </Text>
-                  <TouchableOpacity
-                    onPress={() => {
-                      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-                      Alert.alert("Delete Entry", "Are you sure you want to delete this blood sugar reading?", [
-                        { text: "Cancel", style: "cancel" },
-                        { text: "Delete", style: "destructive", onPress: () => deleteGlucoseReading(reading.id) }
-                      ]);
-                    }}
-                    style={{ paddingLeft: 8 }}
-                  >
-                    <Ionicons name="trash-outline" size={18} color={colors.critical} />
-                  </TouchableOpacity>
-                </View>
-              );
-            })
-          )}
-        </GradientCard>
-      </ScrollView>
-      <PremiumModal visible={showPremium} onClose={() => setShowPremium(false)} />
+        initialNumToRender={14}
+        maxToRenderPerBatch={14}
+        windowSize={7}
+        removeClippedSubviews={Platform.OS === "android"}
+      />
     </View>
   );
 }

@@ -6,7 +6,7 @@
 
 export interface DawnPhenomenonResult {
   detected: boolean;
-  confidence: "none" | "possible" | "likely" | "confirmed";
+  confidence: "none" | "possible" | "likely";
   avgRiseAmount?: number; // mg/dL rise from 4am baseline to 8am
   daysAnalyzed: number;
   daysWithPattern: number;
@@ -24,6 +24,7 @@ interface ReadingWithTime {
 export function analyzeDawnPhenomenon(
   glucoseReadings: { value: number; timestamp: number }[]
 ): DawnPhenomenonResult {
+  glucoseReadings = (glucoseReadings ?? []).filter((r) => r && Number.isFinite(r.value) && r.value >= 20 && r.value <= 600);
   if (glucoseReadings.length < 5) {
     return {
       detected: false,
@@ -45,7 +46,7 @@ export function analyzeDawnPhenomenon(
 
     // Focus on 3am to 9am
     if (hour >= 3 && hour <= 9) {
-      const dateKey = date.toISOString().split("T")[0];
+      const dateKey = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`; // local date
       if (!readingsByDate.has(dateKey)) readingsByDate.set(dateKey, []);
       readingsByDate.get(dateKey)!.push({ value: r.value, timestamp: r.timestamp, hour });
     }
@@ -91,18 +92,17 @@ export function analyzeDawnPhenomenon(
   const patternRatio = daysAnalyzed > 0 ? daysWithPattern / daysAnalyzed : 0;
   const avgRise = riseAmounts.length > 0 ? riseAmounts.reduce((s, v) => s + v, 0) / riseAmounts.length : 0;
 
+  // Logged readings can suggest a pattern; they can never "confirm" a diagnosis.
   let confidence: DawnPhenomenonResult["confidence"] = "none";
-  if (patternRatio >= 0.75 && daysWithPattern >= 3) confidence = "confirmed";
-  else if (patternRatio >= 0.5 && daysWithPattern >= 2) confidence = "likely";
+  if (patternRatio >= 0.5 && daysWithPattern >= 2) confidence = "likely";
   else if (patternRatio >= 0.3) confidence = "possible";
 
-  const detected = confidence === "likely" || confidence === "confirmed";
+  const detected = confidence === "likely";
 
   const explanationMap: Record<typeof confidence, string> = {
     none: "No consistent dawn glucose rise detected in your data.",
     possible: "A slight glucose rise was spotted on some early mornings — may be early Dawn Phenomenon.",
-    likely: `Your glucose tends to rise ${Math.round(avgRise)} mg/dL between 4am and 7am on most days. This is consistent with the Dawn Phenomenon.`,
-    confirmed: `Your data clearly shows the Dawn Phenomenon: an average rise of ${Math.round(avgRise)} mg/dL in the early hours on ${daysWithPattern} of ${daysAnalyzed} days analyzed.`,
+    likely: `Your logged glucose tends to rise about ${Math.round(avgRise)} mg/dL in the early morning on ${daysWithPattern} of ${daysAnalyzed} days analyzed. This pattern can be consistent with the dawn phenomenon — discuss it with your clinician; this app cannot diagnose it.`,
   };
 
   const actionTips =

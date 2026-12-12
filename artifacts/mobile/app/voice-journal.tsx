@@ -22,6 +22,17 @@ import * as Haptics from "expo-haptics";
 import { analyzeBurnout, BurnoutEntry } from "@/services/burnoutService";
 import { transcribeAudio } from "@/services/aiService";
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import * as FileSystem from "expo-file-system";
+import { Linking } from "react-native";
+
+const MAX_RECORDING_SECONDS = 120;
+
+async function deleteAudioFile(uri: string | null | undefined) {
+  if (!uri) return;
+  try {
+    await FileSystem.deleteAsync(uri, { idempotent: true });
+  } catch {}
+}
 
 const SENTIMENT_CONFIG = {
   positive: { color: "#10B981", icon: "happy", label: "Positive" },
@@ -49,9 +60,9 @@ function BurnoutMeter({ score }: { score: number }) {
   );
 }
 
-function JournalEntryCard({ entry }: { entry: BurnoutEntry }) {
+function JournalEntryCard({ entry, onDelete }: { entry: BurnoutEntry; onDelete: (id: string) => void }) {
   const colors = useColors();
-  const config = SENTIMENT_CONFIG[entry.sentiment];
+  const config = SENTIMENT_CONFIG[entry.sentiment] ?? SENTIMENT_CONFIG.neutral;
   const date = new Date(entry.timestamp);
   const dateStr = `${date.toLocaleDateString()} ${date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`;
 
@@ -70,7 +81,7 @@ function JournalEntryCard({ entry }: { entry: BurnoutEntry }) {
         "{entry.transcript}"
       </Text>
       <Text style={[styles.entryInsight, { color: colors.mutedForeground }]}>{entry.insight}</Text>
-      {entry.themes.length > 0 && (
+      {(entry.themes?.length ?? 0) > 0 && (
         <View style={styles.themeRow}>
           {entry.themes.map((t) => (
             <View key={t} style={[styles.themePill, { backgroundColor: colors.muted }]}>
@@ -79,7 +90,22 @@ function JournalEntryCard({ entry }: { entry: BurnoutEntry }) {
           ))}
         </View>
       )}
-      <Text style={[styles.entryDate, { color: colors.mutedForeground }]}>{dateStr}</Text>
+      <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
+        <Text style={[styles.entryDate, { color: colors.mutedForeground }]}>{dateStr}</Text>
+        <TouchableOpacity
+          onPress={() =>
+            Alert.alert("Delete this entry?", "This journal entry will be removed from this device. This cannot be undone.", [
+              { text: "Cancel", style: "cancel" },
+              { text: "Delete", style: "destructive", onPress: () => onDelete(entry.id) },
+            ])
+          }
+          accessibilityRole="button"
+          accessibilityLabel="Delete this journal entry"
+          style={{ minWidth: 48, minHeight: 48, alignItems: "center", justifyContent: "center" }}
+        >
+          <Ionicons name="trash-outline" size={19} color={colors.destructive} />
+        </TouchableOpacity>
+      </View>
     </View>
   );
 }
@@ -87,7 +113,7 @@ function JournalEntryCard({ entry }: { entry: BurnoutEntry }) {
 export default function VoiceJournalScreen() {
   const colors = useColors();
   const insets = useSafeAreaInsets();
-  const { apiKey, isPro } = useApp();
+  const { apiKey } = useApp();
 
   const [status, setStatus] = useState<"idle" | "recording" | "processing" | "done" | "error">("idle");
   const [entries, setEntries] = useState<BurnoutEntry[]>([]);
@@ -95,24 +121,46 @@ export default function VoiceJournalScreen() {
   const [recording, setRecording] = useState<Audio.Recording | null>(null);
   const [statusMsg, setStatusMsg] = useState("Tap the mic to start your private journal entry");
   const [interventionModal, setInterventionModal] = useState<string | null>(null);
+  const [elapsed, setElapsed] = useState(0);
   const pulseAnim = useRef(new Animated.Value(1)).current;
+  const recordingRef = useRef<Audio.Recording | null>(null);
+  const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const interventionTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     loadEntries();
   }, []);
 
   useEffect(() => {
-    if (status === "recording") {
-      Animated.loop(
-        Animated.sequence([
-          Animated.timing(pulseAnim, { toValue: 1.25, duration: 700, useNativeDriver: true }),
-          Animated.timing(pulseAnim, { toValue: 1, duration: 700, useNativeDriver: true }),
-        ])
-      ).start();
-    } else {
+    if (status !== "recording") {
       pulseAnim.setValue(1);
+      return;
     }
-  }, [status]);
+    const loop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(pulseAnim, { toValue: 1.25, duration: 700, useNativeDriver: true }),
+        Animated.timing(pulseAnim, { toValue: 1, duration: 700, useNativeDriver: true }),
+      ])
+    );
+    loop.start();
+    return () => loop.stop();
+  }, [status, pulseAnim]);
+
+  // Stop recording + timers if the screen unmounts mid-recording, and
+  // delete the partial audio file.
+  useEffect(() => {
+    return () => {
+      if (timerRef.current) clearInterval(timerRef.current);
+      if (interventionTimerRef.current) clearTimeout(interventionTimerRef.current);
+      const rec = recordingRef.current;
+      if (rec) {
+        rec.stopAndUnloadAsync()
+          .then(() => deleteAudioFile(rec.getURI()))
+          .catch(() => {});
+        recordingRef.current = null;
+      }
+    };
+  }, []);
 
   const loadEntries = async () => {
     try {
@@ -129,15 +177,31 @@ export default function VoiceJournalScreen() {
     } catch {}
   };
 
+  const recomputeAvg = (list: BurnoutEntry[]) => {
+    if (!list.length) { setWeeklyAvg(0); return; }
+    const recent = list.slice(0, 7);
+    const avg = recent.reduce((s, e) => s + e.burnoutScore, 0) / recent.length;
+    setWeeklyAvg(Math.round(avg * 10) / 10);
+  };
+
   const saveEntry = async (newEntry: BurnoutEntry) => {
+    const raw = await AsyncStorage.getItem("burnoutEntries");
+    const existing: BurnoutEntry[] = raw ? JSON.parse(raw) : [];
+    const updated = [newEntry, ...existing].slice(0, 60);
+    await AsyncStorage.setItem("burnoutEntries", JSON.stringify(updated));
+    setEntries(updated);
+    recomputeAvg(updated);
+  };
+
+  const deleteEntry = async (id: string) => {
     try {
-      const updated = [newEntry, ...entries];
+      const updated = entries.filter((e) => e.id !== id);
+      await AsyncStorage.setItem("burnoutEntries", JSON.stringify(updated));
       setEntries(updated);
-      await AsyncStorage.setItem("burnoutEntries", JSON.stringify(updated.slice(0, 60)));
-      const recent = updated.slice(0, 7);
-      const avg = recent.reduce((s, e) => s + e.burnoutScore, 0) / recent.length;
-      setWeeklyAvg(Math.round(avg * 10) / 10);
-    } catch {}
+      recomputeAvg(updated);
+    } catch {
+      Alert.alert("Not deleted", "That entry could not be deleted. Please try again.");
+    }
   };
 
   const handleRecord = async () => {
@@ -150,9 +214,22 @@ export default function VoiceJournalScreen() {
       }
       await Audio.setAudioModeAsync({ allowsRecordingIOS: true, playsInSilentModeIOS: true });
       const { recording: rec } = await Audio.Recording.createAsync(Audio.RecordingOptionsPresets.HIGH_QUALITY);
+      recordingRef.current = rec;
       setRecording(rec);
+      setElapsed(0);
       setStatus("recording");
-      setStatusMsg("Recording... tap again to stop");
+      setStatusMsg(`Recording... tap again to stop (max ${MAX_RECORDING_SECONDS / 60} minutes)`);
+      if (timerRef.current) clearInterval(timerRef.current);
+      timerRef.current = setInterval(() => {
+        setElapsed((prev) => {
+          const next = prev + 1;
+          if (next >= MAX_RECORDING_SECONDS) {
+            // Auto-stop at the limit instead of recording forever.
+            handleStopRef.current?.();
+          }
+          return Math.min(next, MAX_RECORDING_SECONDS);
+        });
+      }, 1000);
     } catch (err) {
       setStatus("error");
       setStatusMsg("Could not start recording");
@@ -160,39 +237,70 @@ export default function VoiceJournalScreen() {
   };
 
   const handleStop = async () => {
-    if (!recording) return;
+    const rec = recordingRef.current ?? recording;
+    if (!rec) return;
+    if (timerRef.current) { clearInterval(timerRef.current); timerRef.current = null; }
     setStatus("processing");
     setStatusMsg("Transcribing and analyzing your entry...");
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
 
+    let uri: string | null = null;
     try {
-      await recording.stopAndUnloadAsync();
-      const uri = recording.getURI()!;
+      await rec.stopAndUnloadAsync();
+      uri = rec.getURI();
+      recordingRef.current = null;
       setRecording(null);
 
-      if (!apiKey) {
+      if (!process.env.EXPO_PUBLIC_API_URL) {
         // Real transcription needs the AI key — never invent a transcript.
         setStatus("error");
-        setStatusMsg("Voice transcription is not configured yet. Please type your entry instead.");
+        setStatusMsg("Voice transcription is not configured in this build, so this recording was deleted and no entry was created.");
         return;
       }
+      if (!uri) throw new Error("no-audio-uri");
       const transcript = await transcribeAudio(uri, apiKey);
+      if (!transcript || !transcript.trim()) {
+        setStatus("error");
+        setStatusMsg("Nothing could be heard in that recording, so no entry was created. Please try again closer to the microphone.");
+        return;
+      }
 
-      setStatusMsg(`Processing: "${transcript.slice(0, 60)}..."`);
       const analysis = await analyzeBurnout(transcript, entries, apiKey);
-
       await saveEntry(analysis.entry);
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       setStatus("done");
       setStatusMsg(analysis.entry.insight);
 
       if (analysis.needsIntervention && analysis.interventionMessage) {
-        setTimeout(() => setInterventionModal(analysis.interventionMessage!), 1000);
+        interventionTimerRef.current = setTimeout(() => setInterventionModal(analysis.interventionMessage!), 1000);
       }
     } catch (err) {
       setStatus("error");
-      setStatusMsg("Processing failed. Please try again.");
+      setStatusMsg("Processing failed, so no entry was created. Please try again.");
+      recordingRef.current = null;
       setRecording(null);
+    } finally {
+      // The audio file never outlives transcription.
+      await deleteAudioFile(uri);
+    }
+  };
+
+  const handleStopRef = useRef<(() => void) | null>(null);
+  handleStopRef.current = () => { void handleStop(); };
+
+  const handleCancelRecording = async () => {
+    const rec = recordingRef.current ?? recording;
+    if (timerRef.current) { clearInterval(timerRef.current); timerRef.current = null; }
+    recordingRef.current = null;
+    setRecording(null);
+    setElapsed(0);
+    setStatus("idle");
+    setStatusMsg("Recording discarded. Nothing was saved.");
+    if (rec) {
+      try {
+        await rec.stopAndUnloadAsync();
+        await deleteAudioFile(rec.getURI());
+      } catch {}
     }
   };
 
@@ -218,12 +326,12 @@ export default function VoiceJournalScreen() {
       >
         {/* Header */}
         <View style={styles.header}>
-          <TouchableOpacity onPress={() => router.back()} style={[styles.backBtn, { backgroundColor: colors.card }]}>
+          <TouchableOpacity onPress={() => router.back()} style={[styles.backBtn, { backgroundColor: colors.card }]} accessibilityRole="button" accessibilityLabel="Go back">
             <Ionicons name="arrow-back" size={22} color={colors.foreground} />
           </TouchableOpacity>
           <View style={{ flex: 1 }}>
             <Text style={[styles.title, { color: colors.foreground }]}>Voice Journal</Text>
-            <Text style={[styles.subtitle, { color: colors.mutedForeground }]}>Private & analyzed for your wellbeing</Text>
+            <Text style={[styles.subtitle, { color: colors.mutedForeground }]}>Spoken entries, transcribed and summarized</Text>
           </View>
           <View style={[styles.headerBadge, { backgroundColor: "#EC4899" + "20" }]}>
             <Ionicons name="mic" size={20} color="#EC4899" />
@@ -270,8 +378,23 @@ export default function VoiceJournalScreen() {
           </View>
 
           <Text style={[styles.statusMsg, { color: colors.mutedForeground }]}>{statusMsg}</Text>
+          {status === "recording" && (
+            <>
+              <Text style={[styles.elapsed, { color: "#B91C1C" }]} accessibilityLiveRegion="polite">
+                {Math.floor(elapsed / 60)}:{String(elapsed % 60).padStart(2, "0")} / {MAX_RECORDING_SECONDS / 60}:00
+              </Text>
+              <TouchableOpacity
+                onPress={handleCancelRecording}
+                accessibilityRole="button"
+                accessibilityLabel="Cancel and discard this recording"
+                style={styles.cancelBtn}
+              >
+                <Text style={styles.cancelBtnText}>Cancel & discard</Text>
+              </TouchableOpacity>
+            </>
+          )}
           <Text style={[styles.privacyNote, { color: colors.mutedForeground }]}>
-            🔒 Journal entries are stored locally on your device only
+            Entries are stored on this device. When transcription is configured, your recording is sent to the AI service to transcribe it, then the audio file is deleted from this device.
           </Text>
 
           {status === "done" && (
@@ -286,14 +409,14 @@ export default function VoiceJournalScreen() {
           <View style={{ gap: 12 }}>
             <Text style={[styles.sectionTitle, { color: colors.foreground }]}>Recent Entries</Text>
             {entries.slice(0, 10).map((e) => (
-              <JournalEntryCard key={e.id} entry={e} />
+              <JournalEntryCard key={e.id} entry={e} onDelete={deleteEntry} />
             ))}
           </View>
         )}
       </ScrollView>
 
       {/* Intervention Modal */}
-      <Modal visible={!!interventionModal} transparent animationType="fade">
+      <Modal visible={!!interventionModal} transparent animationType="fade" onRequestClose={() => setInterventionModal(null)}>
         <BlurView intensity={40} style={StyleSheet.absoluteFill} tint="dark" />
         <View style={styles.interventionOverlay}>
           <View style={[styles.interventionCard, { backgroundColor: colors.background }]}>
@@ -302,9 +425,22 @@ export default function VoiceJournalScreen() {
             </View>
             <Text style={[styles.interventionTitle, { color: colors.foreground }]}>A Gentle Check-In</Text>
             <Text style={[styles.interventionMsg, { color: colors.mutedForeground }]}>{interventionModal}</Text>
+            <Text style={[styles.interventionMsg, { color: colors.foreground }]}>
+              If you might act on thoughts of harming yourself, call 112 now or go to the nearest hospital. You can also tell a trusted person or your caregiver today.
+            </Text>
             <TouchableOpacity
-              style={[styles.interventionBtn, { backgroundColor: "#6366F1" }]}
+              style={[styles.interventionBtn, { backgroundColor: "#B91C1C" }]}
+              onPress={() => Linking.openURL("tel:112").catch(() => Alert.alert("Could not dial", "Please dial 112 on your phone."))}
+              accessibilityRole="button"
+              accessibilityLabel="Call emergency number 112"
+            >
+              <Text style={styles.interventionBtnText}>Call 112</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={[styles.interventionBtn, { backgroundColor: "#4F46E5" }]}
               onPress={() => setInterventionModal(null)}
+              accessibilityRole="button"
+              accessibilityLabel="Close this check-in message"
             >
               <Text style={styles.interventionBtnText}>Thank you, I understand</Text>
             </TouchableOpacity>
@@ -319,21 +455,24 @@ const styles = StyleSheet.create({
   container: { flex: 1 },
   content: { paddingHorizontal: 16, gap: 16 },
   header: { flexDirection: "row", alignItems: "center", gap: 12 },
-  backBtn: { width: 40, height: 40, borderRadius: 20, alignItems: "center", justifyContent: "center" },
+  backBtn: { width: 48, height: 48, borderRadius: 24, alignItems: "center", justifyContent: "center" },
+  elapsed: { fontSize: 16, fontFamily: "Inter_700Bold" },
+  cancelBtn: { minHeight: 48, paddingHorizontal: 20, borderRadius: 12, borderWidth: 1.5, borderColor: "#B91C1C", alignItems: "center", justifyContent: "center" },
+  cancelBtnText: { color: "#B91C1C", fontSize: 15, fontFamily: "Inter_600SemiBold" },
   title: { fontSize: 24, fontFamily: "Inter_700Bold" },
   subtitle: { fontSize: 12, fontFamily: "Inter_400Regular" },
   headerBadge: { width: 44, height: 44, borderRadius: 22, alignItems: "center", justifyContent: "center" },
   summaryCard: { borderRadius: 20, padding: 20 },
-  summaryLabel: { color: "rgba(255,255,255,0.75)", fontSize: 13, fontFamily: "Inter_500Medium" },
+  summaryLabel: { color: "#FFFFFF", fontSize: 13, fontFamily: "Inter_500Medium" },
   summaryScore: { color: "#fff", fontSize: 52, fontFamily: "Inter_800ExtraBold" },
-  summaryNote: { color: "rgba(255,255,255,0.9)", fontSize: 14, marginTop: 4 },
+  summaryNote: { color: "#FFFFFF", fontSize: 14, marginTop: 4, lineHeight: 20 },
   recordCard: { borderRadius: 20, padding: 24, borderWidth: 1, alignItems: "center", gap: 16 },
   recordTitle: { fontSize: 18, fontFamily: "Inter_700Bold" },
   micArea: { alignItems: "center", justifyContent: "center", padding: 16 },
   micOuter: { width: 120, height: 120, borderRadius: 60, alignItems: "center", justifyContent: "center" },
   micBtn: { width: 80, height: 80, borderRadius: 40, alignItems: "center", justifyContent: "center" },
   statusMsg: { fontSize: 14, fontFamily: "Inter_400Regular", textAlign: "center", lineHeight: 20 },
-  privacyNote: { fontSize: 11, fontFamily: "Inter_400Regular", fontStyle: "italic" },
+  privacyNote: { fontSize: 12, fontFamily: "Inter_400Regular", fontStyle: "italic", lineHeight: 17, textAlign: "center" },
   resetBtn: { fontSize: 14, fontFamily: "Inter_600SemiBold", marginTop: 4 },
   meterRow: { flexDirection: "row", justifyContent: "space-between" },
   meterLabel: { fontSize: 13, fontFamily: "Inter_500Medium" },
@@ -358,6 +497,6 @@ const styles = StyleSheet.create({
   interventionIcon: { width: 80, height: 80, borderRadius: 40, alignItems: "center", justifyContent: "center" },
   interventionTitle: { fontSize: 20, fontFamily: "Inter_700Bold" },
   interventionMsg: { fontSize: 15, fontFamily: "Inter_400Regular", lineHeight: 22, textAlign: "center" },
-  interventionBtn: { paddingHorizontal: 24, paddingVertical: 14, borderRadius: 14, marginTop: 8 },
+  interventionBtn: { paddingHorizontal: 24, minHeight: 52, justifyContent: "center", borderRadius: 14, marginTop: 8, alignSelf: "stretch", alignItems: "center" },
   interventionBtnText: { color: "#fff", fontSize: 15, fontFamily: "Inter_600SemiBold" },
 });

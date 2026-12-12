@@ -1,6 +1,7 @@
 ﻿import { Share, Platform } from "react-native";
 import { GlucoseReading, BPReading, UserProfile } from "@/context/AppContext";
 import { convertToDisplay } from "@/lib/units";
+import { estimateA1C, validGlucoseReadings, validBPReadings, generateId } from "@/lib/clinical";
 import { DawnPhenomenonResult } from "@/services/dawnPhenomenonService";
 
 export interface ClinicalSummaryData {
@@ -10,62 +11,72 @@ export interface ClinicalSummaryData {
   glucoseReadings: GlucoseReading[];
   bpReadings: BPReading[];
   dawnResult?: DawnPhenomenonResult | null;
-  adherencePercentage: number;
+  adherencePercentage: number | null;
 }
 
 export function generateClinicalReportText(data: ClinicalSummaryData): string {
-  const { profile, condition, glucoseReadings, bpReadings, dawnResult, adherencePercentage } = data;
-  const now = new Date().toLocaleDateString("en-US", { year: "numeric", month: "long", day: "numeric" });
-  const conditionName = condition.replace("_", " ").toUpperCase();
+  const { profile, condition, dawnResult, adherencePercentage } = data;
+  const now = new Date();
+  const nowLabel = now.toLocaleDateString(undefined, { year: "numeric", month: "long", day: "numeric" });
+  const conditionName = condition.replace(/_/g, " ").toUpperCase();
+  const unit = profile.glucoseUnit || "mmol/L";
+
+  // Honest 30-day window; legacy 0/implausible readings are excluded.
+  const cutoff = now.getTime() - 30 * 24 * 60 * 60 * 1000;
+  const glucoseReadings = validGlucoseReadings(data.glucoseReadings).filter((g) => g.timestamp >= cutoff);
+  const bpReadings = validBPReadings(data.bpReadings).filter((b) => b.timestamp >= cutoff);
 
   const totalGlucose = glucoseReadings.length;
   const inRangeGlucose = glucoseReadings.filter(
     (g) => g.value >= profile.lowThreshold && g.value <= profile.highThreshold
   ).length;
-  const tir = totalGlucose > 0 ? Math.round((inRangeGlucose / totalGlucose) * 100) : 0;
+  const tir = totalGlucose > 0 ? Math.round((inRangeGlucose / totalGlucose) * 100) : null;
   const avgGlucose = totalGlucose > 0
     ? Math.round(glucoseReadings.reduce((s, g) => s + g.value, 0) / totalGlucose)
-    : 0;
+    : null;
+  const a1c = estimateA1C(data.glucoseReadings, now.getTime(), 30);
+  const a1cLine = a1c.value === null
+    ? `• Estimated A1C: not available — ${a1c.caveat}`
+    : `• Estimated A1C: ${a1c.value}% (${a1c.caveat})`;
 
-  // Estimated A1C via NGSP formula: (avgGlucose + 46.7) / 28.7
-  const estimatedA1C = avgGlucose > 0 ? ((avgGlucose + 46.7) / 28.7).toFixed(1) : "N/A";
-
-  // BP stats
   const totalBP = bpReadings.length;
   const avgSystolic = totalBP > 0 ? Math.round(bpReadings.reduce((s, b) => s + b.systolic, 0) / totalBP) : 0;
   const avgDiastolic = totalBP > 0 ? Math.round(bpReadings.reduce((s, b) => s + b.diastolic, 0) / totalBP) : 0;
   const inRangeBP = bpReadings.filter(
     (b) => b.systolic <= profile.bpSystolicTarget && b.diastolic <= profile.bpDiastolicTarget
   ).length;
-  const bptargetPct = totalBP > 0 ? Math.round((inRangeBP / totalBP) * 100) : 0;
+  const bptargetPct = totalBP > 0 ? Math.round((inRangeBP / totalBP) * 100) : null;
 
-  return `🏥 HEEDKEA CLINICAL HEALTH SUMMARY
-Date: ${now}
+  const doctor = (profile.doctorName || "").trim();
+  const providerLine = doctor
+    ? `Provider: ${/^dr\.?\s/i.test(doctor) ? doctor : `Dr. ${doctor}`}`
+    : "Provider: not set";
+  const adherenceLine = adherencePercentage === null || adherencePercentage === undefined
+    ? "• Medication adherence: not applicable (no medications configured or no doses due yet today)"
+    : `• Medication adherence (doses due so far today): ${adherencePercentage}%`;
+
+  return `HEEDKEA HEALTH SUMMARY (self-logged readings)
+Date: ${nowLabel}
 Patient: ${profile.name || "Patient"} (${profile.age || "--"} yrs)
 Primary Condition: ${conditionName}
-Provider: Dr. ${profile.doctorName || "Primary Care Physician"}
+${providerLine}
 
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-📊 GLYCEMIC CONTROL (Last 30 Days)
+GLYCEMIC CONTROL (Last 30 Days)
 • Total Readings: ${totalGlucose}
-• Time in Range (${profile.lowThreshold}–${profile.highThreshold} ${profile.glucoseUnit}): ${tir}%
-• Average Glucose: ${avgGlucose > 0 ? convertToDisplay(avgGlucose, profile.glucoseUnit) + " " + profile.glucoseUnit : "N/A"}
-• Estimated A1C: ${estimatedA1C}%
-${dawnResult?.detected ? `• Dawn Phenomenon: DETECTED (${dawnResult.explanation})` : "• Dawn Phenomenon: None Detected"}
+• Time in Range (${convertToDisplay(profile.lowThreshold, unit)}–${convertToDisplay(profile.highThreshold, unit)} ${unit}): ${tir === null ? "not available (no readings)" : `${tir}%`}
+• Average Glucose: ${avgGlucose === null ? "not available (no readings)" : `${convertToDisplay(avgGlucose, unit)} ${unit}`}
+${a1cLine}
+${dawnResult?.detected ? `• Possible dawn pattern in logged readings: ${dawnResult.explanation}` : "• Dawn pattern: none suggested by logged readings"}
 
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-💓 CARDIOVASCULAR METRICS
+CARDIOVASCULAR METRICS (Last 30 Days)
 • Total BP Checks: ${totalBP}
-• Average Reading: ${totalBP > 0 ? `${avgSystolic}/${avgDiastolic} mmHg` : "N/A"}
-• In Clinical Target (<${profile.bpSystolicTarget}/${profile.bpDiastolicTarget} mmHg): ${bptargetPct}%
+• Average Reading: ${totalBP > 0 ? `${avgSystolic}/${avgDiastolic} mmHg` : "not available (no readings)"}
+• In Target (<${profile.bpSystolicTarget}/${profile.bpDiastolicTarget} mmHg): ${bptargetPct === null ? "not available" : `${bptargetPct}%`}
 
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-💊 MEDICATION ADHERENCE
-• Overall Adherence Rate: ${adherencePercentage}%
+MEDICATION ADHERENCE
+${adherenceLine}
 
-Generated securely via HEEDKEA Mobile Patient Guardian.
-Empowering patients and clinicians with real-time digital biomarkers.
-Download HEEDKEA: "https://play.google.com/store/apps/details?id=com.heedkea.app
+Generated by HEEDKEA from readings the patient logged themselves. Estimates in this summary are not laboratory results or medical advice.
 `;
 }
 
@@ -84,9 +95,9 @@ export async function shareClinicalSummary(data: ClinicalSummaryData): Promise<b
 }
 
 /**
- * Generates an HL7 FHIR v4 compliant Bundle (type: collection)
- * containing Patient, LOINC-coded Observations (Glucose & BP), and DiagnosticReport.
- * Directly importable into Epic MyChart, Cerner, and Athenahealth EHRs.
+ * Generates an HL7 FHIR v4 Bundle (type: collection) of self-logged readings.
+ * Whether a given EHR can import it depends on that system — no import
+ * compatibility is claimed. Condition is patient-reported, not confirmed.
  */
 export function generateFHIRBundle(data: ClinicalSummaryData): Record<string, any> {
   const { profile, condition, glucoseReadings, bpReadings, adherencePercentage } = data;
@@ -113,13 +124,13 @@ export function generateFHIRBundle(data: ClinicalSummaryData): Record<string, an
           coding: [{ system: "http://terminology.hl7.org/CodeSystem/condition-clinical", code: "active" }],
         },
         verificationStatus: {
-          coding: [{ system: "http://terminology.hl7.org/CodeSystem/condition-ver-status", code: "confirmed" }],
+          coding: [{ system: "http://terminology.hl7.org/CodeSystem/condition-ver-status", code: "unconfirmed" }],
         },
         code: {
           coding: [
             {
               system: "http://snomed.info/sct",
-              code: condition.includes("type_1") ? "46635009" : condition.includes("type_2") ? "44054006" : "38341003",
+              code: condition.includes("type1") || condition.includes("type_1") ? "46635009" : condition.includes("type2") || condition.includes("type_2") ? "44054006" : condition.includes("hypotension") ? "45007003" : "38341003",
               display: condition.replace(/_/g, " "),
             },
           ],
@@ -131,7 +142,7 @@ export function generateFHIRBundle(data: ClinicalSummaryData): Record<string, an
   ];
 
   // 3. Glucose Observations (LOINC: 2339-0 Glucose [Mass/volume] in Blood)
-  glucoseReadings.slice(0, 50).forEach((g, idx) => {
+  validGlucoseReadings(glucoseReadings).slice(0, 50).forEach((g, idx) => {
     entries.push({
       resource: {
         resourceType: "Observation",
@@ -165,7 +176,7 @@ export function generateFHIRBundle(data: ClinicalSummaryData): Record<string, an
   });
 
   // 4. Blood Pressure Observations (LOINC: 85354-9 Blood pressure panel with all children optional)
-  bpReadings.slice(0, 50).forEach((b, idx) => {
+  validBPReadings(bpReadings).slice(0, 50).forEach((b, idx) => {
     entries.push({
       resource: {
         resourceType: "Observation",
@@ -202,11 +213,11 @@ export function generateFHIRBundle(data: ClinicalSummaryData): Record<string, an
 
   return {
     resourceType: "Bundle",
-    id: `bundle-HEEDKEA-${Date.now()}`,
+    id: `bundle-HEEDKEA-${generateId()}`,
     type: "collection",
     timestamp: nowIso,
     meta: {
-      source: "HEEDKEA Patient Guardian EHR Bridge",
+      source: "HEEDKEA self-logged readings export",
       profile: ["http://hl7.org/fhir/StructureDefinition/Bundle"],
     },
     entry: entries,

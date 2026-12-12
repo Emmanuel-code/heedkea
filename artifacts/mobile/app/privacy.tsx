@@ -12,43 +12,43 @@ export default function PrivacyPolicyScreen() {
   const sections = [
     {
       title: "1. Information We Collect",
-      body: "HEEDKEA collects health data you manually enter, including glucose readings, blood pressure readings, medication schedules, and symptom logs. This data is stored locally on your device and optionally synced to our secure Supabase cloud database if you create an account.",
+      body: "HEEDKEA stores health data you enter or scan: glucose and blood pressure readings, medication schedules, symptoms, lab documents and photos you upload, voice recordings you make for voice logging, and profile details such as your name, age, condition, and caregiver contact details. If you use SOS, HEEDKEA accesses your device location at that moment to include it in the emergency message. HEEDKEA is for adults aged 18 and over.",
     },
     {
-      title: "2. How We Use Your Data",
-      body: "Your health data is used solely to provide you with personalized insights, trend analysis, and caregiver alerts within HEEDKEA. We do not sell, share, or market your personal or health data to any third party.",
+      title: "2. Where Your Data Goes (Third Parties)",
+      body: "Core tracking works on your device with no account. When you use connected features, data is shared with the service providers that power them, only for that feature: Supabase (account sign-in and optional cloud sync of your health records); Groq (AI companion chat text, and voice-logging audio for transcription); Google Gemini (meal, glucometer, and lab-document images you submit for AI analysis); Twilio (SMS messages and phone sign-in codes); Resend (alert and account emails); RevenueCat and the Apple App Store / Google Play (subscription purchases and entitlement checks); and WhatsApp or your SMS app (emergency messages you choose to send to caregivers — these open in that app for you to send). We do not sell your health data, and we do not share it with advertisers or data brokers.",
     },
     {
       title: "3. Caregiver Alerts",
-      body: "If you configure a caregiver email address, HEEDKEA may send automated alert emails to that address during critical health events. No health data is shared beyond what you explicitly configure. You can disable caregiver alerts at any time in Settings.",
+      body: "If you add a caregiver, HEEDKEA may send them alert messages (by SMS, email, or a WhatsApp/SMS compose screen you confirm) that can include your name, the reading that triggered the alert, and — during SOS — your location. Only add caregivers who have agreed to receive these alerts, and tell them what they will receive. You can remove caregivers or change the contact method at any time in Settings.",
     },
     {
-      title: "4. Data Security",
-      body: "Sensitive data such as your security PIN is stored using platform-level encrypted storage (Apple Keychain on iOS, Android Keystore on Android). Cloud sync uses Supabase with Row Level Security — your data is only accessible by you.",
+      title: "4. Photos, Audio, and Location",
+      body: "Photos and documents are accessed only when you pick or scan them, and are sent to the AI provider named above to produce the analysis you asked for. Microphone audio is recorded only while you use voice logging and is sent for transcription. Location is accessed only during an SOS emergency. HEEDKEA does not track your location in the background.",
     },
     {
-      title: "5. Data Retention",
-      body: "You can delete your account and all associated data at any time from the Settings screen. Local data is deleted when you uninstall the app. Cloud data is deleted within 30 days of an account deletion request.",
+      title: "5. Data Security",
+      body: "Your PIN is stored using platform secure storage (Apple Keychain on iOS, Android Keystore-backed storage on Android). Data sent to our providers travels over encrypted connections (TLS). Cloud sync uses Supabase with Row Level Security so each account can access only its own rows. No system is perfectly secure: health data stored on your device is protected by your device lock and, if you enable it, your HEEDKEA PIN. HEEDKEA is a personal tracking tool, not a HIPAA covered entity, and we do not claim HIPAA compliance.",
     },
     {
-      title: "6. Medical Disclaimer",
-      body: "HEEDKEA is a personal health tracking tool and is NOT a substitute for professional medical advice, diagnosis, or treatment. Always consult a qualified healthcare provider before making any medical decisions. In an emergency, call your local emergency services immediately.",
+      title: "6. Data Retention and Deletion",
+      body: "Local data stays on your device until you delete it in Settings or uninstall the app. If you have a cloud account, deleting your account in Settings deletes your cloud health records and local data; if any part of deletion fails, the app will tell you. You may also email us to request deletion of any remaining account data, and we will complete it within 30 days.",
     },
     {
-      title: "7. Children's Privacy",
-      body: "HEEDKEA is not intended for use by individuals under the age of 13. We do not knowingly collect data from children.",
+      title: "7. Medical Disclaimer",
+      body: "HEEDKEA is a personal health tracking tool. It does not diagnose, predict, or treat any condition, and its AI features can be wrong. It is NOT a substitute for professional medical advice. Always consult a qualified healthcare provider before making medical decisions. In an emergency in Ghana, call 112.",
     },
     {
-      title: "8. Changes to This Policy",
+      title: "8. Age Requirement",
+      body: "HEEDKEA is intended only for people aged 18 or older. We do not knowingly collect data from anyone under 18. If you believe a minor has provided data, contact us and we will delete it.",
+    },
+    {
+      title: "9. Changes to This Policy",
       body: "We may update this privacy policy from time to time. Significant changes will be communicated via an in-app notification. Continued use of HEEDKEA after changes constitutes your acceptance of the updated policy.",
     },
     {
-      title: "9. Your Privacy Rights (CCPA / GDPR)",
-      body: "Depending on your jurisdiction, you may have the right to: (a) access the personal data we hold about you; (b) correct inaccurate data; (c) request deletion of your data; (d) opt out of any data sharing. To exercise any of these rights, contact us at heedkea@gmail.com or use the 'Delete Account' option in Settings. We will respond within 30 days.",
-    },
-    {
-      title: "10. HIPAA Notice",
-      body: "HEEDKEA is a personal wellness journal and is not a HIPAA Covered Entity. However, we apply HIPAA-equivalent security standards to all health data you store: data is encrypted at rest (AES-256) and in transit (TLS 1.3), and is only accessible by you. We do not share your health data with any third-party advertisers or data brokers.",
+      title: "10. Your Privacy Rights",
+      body: "Depending on your jurisdiction (including Ghana's Data Protection Act, 2012 (Act 843), the GDPR, and the CCPA), you may have the right to: (a) access the personal data we hold about you; (b) correct inaccurate data; (c) request deletion of your data; (d) export your data — CSV export of your own readings is free in History and Settings; (e) object to or restrict certain processing. To exercise any of these rights, contact us at heedkea@gmail.com or use the 'Delete Account' option in Settings. We will respond within 30 days.",
     },
     {
       title: "11. Contact Us",
@@ -60,7 +60,7 @@ export default function PrivacyPolicyScreen() {
     <View style={[styles.container, { backgroundColor: colors.background }]}>
       {/* Header */}
       <View style={[styles.header, { paddingTop: insets.top + 8, backgroundColor: colors.card, borderBottomColor: colors.border }]}>
-        <TouchableOpacity onPress={() => router.back()} style={styles.backBtn}>
+        <TouchableOpacity onPress={() => router.back()} style={styles.backBtn} accessibilityRole="button" accessibilityLabel="Go back">
           <Ionicons name="arrow-back" size={22} color={colors.foreground} />
         </TouchableOpacity>
         <Text style={[styles.headerTitle, { color: colors.foreground }]}>Privacy Policy</Text>
@@ -74,7 +74,7 @@ export default function PrivacyPolicyScreen() {
           <Text style={[styles.topSub, { color: colors.mutedForeground }]}>
             HEEDKEA is built on a foundation of data privacy. We never sell your health data.
           </Text>
-          <Text style={[styles.lastUpdated, { color: colors.mutedForeground }]}>Last updated: September 2026</Text>
+          <Text style={[styles.lastUpdated, { color: colors.mutedForeground }]}>Last updated: December 2026</Text>
         </View>
 
         {sections.map((section, i) => (
@@ -102,7 +102,7 @@ const styles = StyleSheet.create({
     flexDirection: "row", alignItems: "center", justifyContent: "space-between",
     paddingHorizontal: 16, paddingBottom: 12, borderBottomWidth: 1,
   },
-  backBtn: { width: 40, height: 40, justifyContent: "center", alignItems: "center" },
+  backBtn: { width: 48, height: 48, justifyContent: "center", alignItems: "center" },
   headerTitle: { fontSize: 17, fontWeight: "700" },
   scroll: { padding: 20 },
   topCard: {

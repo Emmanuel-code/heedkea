@@ -141,11 +141,7 @@ Ensure your AI services are linked properly:
 2.  **Gemini (Vision & Docs)**:
     *   Get a key from [Google AI Studio](https://aistudio.google.com/).
     *   Used for Gemini 2.0 Flash multimodal analysis of food and lab PDFs.
-3.  **Environment Variables**: Add to `.env`:
-    ```env
-    EXPO_PUBLIC_GROQ_API_KEY=your_key
-    EXPO_PUBLIC_GEMINI_API_KEY=your_key
-    ```
+3.  **Environment Variables**: AI keys go on the **api-server only** (never in the app): `GROQ_API_KEY`, `GEMINI_API_KEY`, `ARKESEL_API_KEY`, `ARKESEL_SENDER_ID`. The app only needs `EXPO_PUBLIC_API_URL` pointing at the deployed api-server.
 
 ---
 

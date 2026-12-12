@@ -41,15 +41,17 @@ export function AIChatBubble() {
   const scrollRef = useRef<ScrollView>(null);
 
   useEffect(() => {
+    // A few pulses to draw the eye, then stop — no perpetual animation.
     const pulse = Animated.loop(
       Animated.sequence([
         Animated.timing(pulseAnim, { toValue: 1.1, duration: 1200, useNativeDriver: true }),
         Animated.timing(pulseAnim, { toValue: 1, duration: 1200, useNativeDriver: true }),
-      ])
+      ]),
+      { iterations: 3 }
     );
     pulse.start();
     return () => pulse.stop();
-  }, []);
+  }, [pulseAnim]);
 
   const openChat = () => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
@@ -61,7 +63,7 @@ export function AIChatBubble() {
       setMessages([
         {
           id: "ai_welcome",
-          text: `Hi${profile.name ? " " + profile.name : ""}! I'm your HEEDKEA companion. I can explain your trends, medications, diet, exercise, and more. What's on your mind?`,
+          text: `Hi${profile.name ? " " + profile.name : ""}! I'm the HEEDKEA AI companion — an automated assistant, not a clinician, and no human reads this chat. I can explain trends and general health information. In an emergency, call 112. What's on your mind?`,
           isUser: false,
           timestamp: Date.now(),
           suggestions: SUGGESTED_PROMPTS.slice(0, 4),
@@ -124,14 +126,19 @@ export function AIChatBubble() {
           },
         ]}
       >
-        <TouchableOpacity onPress={openChat} style={styles.bubbleInner}>
+        <TouchableOpacity
+          onPress={openChat}
+          style={styles.bubbleInner}
+          accessibilityRole="button"
+          accessibilityLabel={isPro ? "Open HEEDKEA AI companion chat" : "AI companion chat is a HEEDKEA PRO feature. View PRO plans"}
+        >
           <Ionicons name="sparkles" size={22} color={colors.accentForeground} />
         </TouchableOpacity>
       </Animated.View>
 
-      <Modal visible={isOpen} animationType="slide" transparent presentationStyle="overFullScreen">
+      <Modal visible={isOpen} animationType="slide" transparent presentationStyle="overFullScreen" onRequestClose={() => setIsOpen(false)}>
         <KeyboardAvoidingView
-          behavior={Platform.OS === "ios" ? "padding" : undefined}
+          behavior={Platform.OS === "ios" ? "padding" : "height"}
           style={styles.modalOverlay}
         >
           <View
@@ -146,11 +153,11 @@ export function AIChatBubble() {
                   <Ionicons name="sparkles" size={16} color={colors.accentForeground} />
                 </View>
                 <View>
-                  <Text style={[styles.chatTitle, { color: colors.foreground }]}>HEEDKEA AI</Text>
+                  <Text style={[styles.chatTitle, { color: colors.foreground }]}>HEEDKEA AI Companion</Text>
                   <View style={styles.subRow}>
                     <View style={[styles.modeDot, { backgroundColor: apiMode === "live" ? "#10B981" : "#F59E0B" }]} />
                     <Text style={[styles.chatSubtitle, { color: colors.mutedForeground }]}>
-                      {apiMode === "live" ? "Live AI" : "Demo mode"}
+                      {apiMode === "live" ? "Automated AI — not a clinician" : "On-device responses — not a clinician"}
                     </Text>
                   </View>
                 </View>
@@ -158,6 +165,8 @@ export function AIChatBubble() {
               <TouchableOpacity
                 onPress={() => setIsOpen(false)}
                 style={[styles.closeBtn, { backgroundColor: colors.muted }]}
+                accessibilityRole="button"
+                accessibilityLabel="Close AI companion chat"
               >
                 <Ionicons name="close" size={18} color={colors.foreground} />
               </TouchableOpacity>
@@ -193,25 +202,32 @@ export function AIChatBubble() {
                         onPress={() => {
                           Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
                           Alert.alert(
-                            "Report Response",
-                            "Is this AI-generated response inaccurate, inappropriate, or medically misleading?",
+                            "Report this AI reply?",
+                            "HEEDKEA has no in-app review team watching this chat. Reporting opens your email app addressed to HEEDKEA support with this reply quoted — nothing is sent until you press Send there.",
                             [
                               { text: "Cancel", style: "cancel" },
                               {
-                                text: "Report Inaccurate",
-                                style: "destructive",
-                                onPress: () => {
-                                  Alert.alert("Report Received", "Thank you. Our clinical AI quality team reviews flagged outputs to improve safety.");
+                                text: "Open email app",
+                                onPress: async () => {
+                                  const { Linking } = require("react-native");
+                                  const url = `mailto:heedkea@gmail.com?subject=${encodeURIComponent("HEEDKEA AI reply report")}&body=${encodeURIComponent(`I am reporting this automated AI reply as inaccurate, misleading, or inappropriate:\n\n"${msg.text}"\n\nWhat was wrong:\n`)}`;
+                                  try {
+                                    if (!(await Linking.canOpenURL(url))) throw new Error("no-mail-app");
+                                    await Linking.openURL(url);
+                                  } catch {
+                                    Alert.alert("Could not open email", "No email app could be opened, so nothing was sent. You can email heedkea@gmail.com yourself.");
+                                  }
                                 },
                               },
                             ]
                           );
                         }}
-                        style={{ flexDirection: "row", alignItems: "center", gap: 4, opacity: 0.65 }}
-                        accessibilityLabel="Report AI response"
+                        style={{ flexDirection: "row", alignItems: "center", gap: 4, minHeight: 48, paddingHorizontal: 6 }}
+                        accessibilityRole="button"
+                        accessibilityLabel="Report this AI reply by email"
                       >
-                        <Ionicons name="flag-outline" size={12} color={colors.mutedForeground} />
-                        <Text style={{ fontSize: 10, color: colors.mutedForeground }}>Report</Text>
+                        <Ionicons name="flag-outline" size={13} color={colors.mutedForeground} />
+                        <Text style={{ fontSize: 12, color: colors.mutedForeground }}>Report by email</Text>
                       </TouchableOpacity>
                     </View>
                   )}
@@ -227,6 +243,8 @@ export function AIChatBubble() {
                           key={i}
                           style={[styles.suggChip, { backgroundColor: colors.accent + "15", borderColor: colors.accent + "40" }]}
                           onPress={() => send(s)}
+                          accessibilityRole="button"
+                          accessibilityLabel={`Ask: ${s}`}
                         >
                           <Text style={[styles.suggText, { color: colors.accent }]}>{s}</Text>
                         </TouchableOpacity>
@@ -251,7 +269,8 @@ export function AIChatBubble() {
               <TextInput
                 value={input}
                 onChangeText={setInput}
-                placeholder="Ask anything about your health..."
+                placeholder="Ask the AI companion..."
+                accessibilityLabel="Message to the AI companion"
                 placeholderTextColor={colors.mutedForeground}
                 style={[styles.input, { backgroundColor: colors.muted, color: colors.foreground }]}
                 multiline
@@ -264,8 +283,11 @@ export function AIChatBubble() {
                 disabled={!input.trim() || thinking}
                 style={[
                   styles.sendBtn,
-                  { backgroundColor: !input.trim() || thinking ? colors.muted : colors.accent },
+                  { backgroundColor: !input.trim() || thinking ? colors.muted : "#0F766E" },
                 ]}
+                accessibilityRole="button"
+                accessibilityLabel="Send message"
+                accessibilityState={{ disabled: !input.trim() || thinking }}
               >
                 <Ionicons name="send" size={18} color={!input.trim() || thinking ? colors.mutedForeground : "#fff"} />
               </TouchableOpacity>
@@ -309,16 +331,16 @@ const styles = StyleSheet.create({
   chatTitle: { fontSize: 16, fontFamily: "Inter_600SemiBold" },
   subRow: { flexDirection: "row", alignItems: "center", gap: 5, marginTop: 2 },
   modeDot: { width: 6, height: 6, borderRadius: 3 },
-  chatSubtitle: { fontSize: 11, fontFamily: "Inter_500Medium" },
-  closeBtn: { width: 32, height: 32, borderRadius: 16, alignItems: "center", justifyContent: "center" },
+  chatSubtitle: { fontSize: 12, fontFamily: "Inter_500Medium" },
+  closeBtn: { width: 48, height: 48, borderRadius: 24, alignItems: "center", justifyContent: "center" },
   messageList: { flex: 1, paddingHorizontal: 16 },
   messageBubble: { maxWidth: "82%", paddingHorizontal: 14, paddingVertical: 10, borderRadius: 16 },
   userBubble: { alignSelf: "flex-end", borderBottomRightRadius: 4 },
   aiBubble: { alignSelf: "flex-start", borderBottomLeftRadius: 4 },
   messageText: { fontSize: 14, fontFamily: "Inter_400Regular", lineHeight: 20 },
   suggRow: { gap: 8, paddingHorizontal: 4 },
-  suggChip: { paddingHorizontal: 12, paddingVertical: 7, borderRadius: 16, borderWidth: 1 },
-  suggText: { fontSize: 12, fontFamily: "Inter_600SemiBold" },
+  suggChip: { paddingHorizontal: 14, minHeight: 48, justifyContent: "center", borderRadius: 24, borderWidth: 1 },
+  suggText: { fontSize: 13, fontFamily: "Inter_600SemiBold" },
   typingRow: { flexDirection: "row", gap: 4, paddingVertical: 4 },
   typingDot: { width: 7, height: 7, borderRadius: 4, opacity: 0.6 },
   inputRow: {
@@ -326,8 +348,8 @@ const styles = StyleSheet.create({
     padding: 12, borderTopWidth: 1,
   },
   input: {
-    flex: 1, borderRadius: 22, paddingHorizontal: 16, paddingVertical: 10,
-    fontSize: 14, fontFamily: "Inter_400Regular", maxHeight: 100,
+    flex: 1, borderRadius: 22, paddingHorizontal: 16, paddingVertical: 12, minHeight: 48,
+    fontSize: 15, fontFamily: "Inter_400Regular", maxHeight: 100,
   },
-  sendBtn: { width: 40, height: 40, borderRadius: 20, alignItems: "center", justifyContent: "center" },
+  sendBtn: { width: 48, height: 48, borderRadius: 24, alignItems: "center", justifyContent: "center" },
 });

@@ -1,9 +1,10 @@
 import { Ionicons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
-import React from "react";
+import React, { useCallback, useMemo } from "react";
 import {
+  Alert as RNAlert,
+  FlatList,
   Platform,
-  ScrollView,
   StyleSheet,
   Text,
   TouchableOpacity,
@@ -14,6 +15,7 @@ import { GradientCard } from "@/components/GradientCard";
 import { useApp } from "@/context/AppContext";
 import { Alert, AlertLevel } from "@/context/AppContext";
 import { useColors } from "@/hooks/useColors";
+import { formatGlucose, GlucoseUnit } from "@/lib/units";
 
 const ALERT_ICONS: Record<AlertLevel, string> = {
   normal: "checkmark-circle",
@@ -29,7 +31,7 @@ const ALERT_LABELS: Record<AlertLevel, string> = {
   critical: "Critical",
 };
 
-function AlertCard({ alert, onRead }: { alert: Alert; onRead: () => void }) {
+const AlertCard = React.memo(function AlertCard({ alert, onRead, unit }: { alert: Alert; onRead: () => void; unit: GlucoseUnit }) {
   const colors = useColors();
   const color =
     alert.level === "critical"
@@ -70,120 +72,137 @@ function AlertCard({ alert, onRead }: { alert: Alert; onRead: () => void }) {
             {!alert.read && <View style={[styles.unreadDot, { backgroundColor: color }]} />}
           </View>
           <Text style={[styles.alertMessage, { color: colors.foreground }]}>{alert.message}</Text>
-          {alert.glucoseValue && (
-            <Text style={[styles.glucoseValue, { color }]}>{alert.glucoseValue} mg/dL</Text>
+          {alert.glucoseValue != null && (
+            <Text style={[styles.glucoseValue, { color }]}>{formatGlucose(alert.glucoseValue, unit)}</Text>
           )}
           <Text style={[styles.alertTime, { color: colors.mutedForeground }]}>
             {date.toLocaleDateString([], { month: "short", day: "numeric" })} at{" "}
             {date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
           </Text>
         </View>
-        {alert.level === "critical" && (
-          <View style={[styles.caregiverBadge, { backgroundColor: colors.critical + "15" }]}>
-            <Ionicons name="people" size={14} color={colors.critical} />
-            <Text style={[styles.caregiverText, { color: colors.critical }]}>Caregiver</Text>
-          </View>
-        )}
       </View>
     </TouchableOpacity>
   );
-}
+});
 
 export default function AlertsScreen() {
   const colors = useColors();
   const insets = useSafeAreaInsets();
-  const { alerts, markAlertRead, clearAlerts } = useApp();
+  const { alerts, markAlertRead, clearAlerts, profile } = useApp();
 
-  const unread = alerts.filter((a) => !a.read);
-  const critical = alerts.filter((a) => a.level === "critical");
+  const { unreadCount, criticalCount } = useMemo(() => {
+    let unreadCount = 0, criticalCount = 0;
+    for (const a of alerts) {
+      if (!a.read) unreadCount++;
+      if (a.level === "critical") criticalCount++;
+    }
+    return { unreadCount, criticalCount };
+  }, [alerts]);
+  const renderAlert = useCallback(
+    ({ item }: { item: Alert }) => (
+      <AlertCard alert={item} unit={profile.glucoseUnit} onRead={() => markAlertRead(item.id)} />
+    ),
+    [markAlertRead, profile.glucoseUnit]
+  );
   const topPad = Platform.OS === "web" ? 67 : 0;
+
+  const header = (
+    <View style={{ gap: 16 }}>
+      <View style={[styles.header, { paddingTop: insets.top + 8 }]}>
+        <View>
+          <Text style={[styles.screenTitle, { color: colors.foreground }]}>Alerts</Text>
+          {unreadCount > 0 && (
+            <Text style={[styles.unreadCount, { color: colors.mutedForeground }]}>
+              {unreadCount} unread
+            </Text>
+          )}
+        </View>
+        {alerts.length > 0 && (
+          <TouchableOpacity
+            onPress={() => {
+              Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+              // Confirm: clearing removes the alert history on this device.
+              RNAlert.alert("Clear all alerts?", "This removes your alert history on this device. Your readings are not deleted.", [
+                { text: "Cancel", style: "cancel" },
+                { text: "Clear All", style: "destructive", onPress: clearAlerts },
+              ]);
+            }}
+            style={[styles.clearBtn, { borderColor: colors.border, backgroundColor: colors.card }]}
+            accessibilityRole="button"
+            accessibilityLabel="Clear all alerts"
+          >
+            <Text style={[styles.clearText, { color: colors.destructive }]}>Clear All</Text>
+          </TouchableOpacity>
+        )}
+      </View>
+
+      {criticalCount > 0 && (
+        <GradientCard style={styles.criticalSection} padding={16}>
+          <View style={styles.criticalHeader}>
+            <Ionicons name="alert-circle" size={20} color={colors.critical} />
+            <Text style={[styles.criticalTitle, { color: colors.critical }]}>
+              {criticalCount} Critical Alert{criticalCount > 1 ? "s" : ""}
+            </Text>
+          </View>
+          <Text style={[styles.criticalDesc, { color: colors.mutedForeground }]}>
+            Critical readings you logged are recorded here. HEEDKEA does not monitor you continuously and cannot guarantee a caregiver was notified — if you feel unwell, seek care or call 112 in Ghana.
+          </Text>
+        </GradientCard>
+      )}
+    </View>
+  );
+
+  const footer = (
+    <GradientCard padding={18} style={{ marginTop: 16 }}>
+      <Text style={[styles.sectionTitle, { color: colors.foreground }]}>Alert Levels</Text>
+      <View style={styles.levelList}>
+        {[
+          { level: "critical", label: "Critical", desc: "Far outside your target range. Act now and consider seeking emergency care.", color: colors.critical },
+          { level: "medium", label: "Medium", desc: "Above your target range. Monitor closely and follow your care plan.", color: colors.warning },
+          { level: "low", label: "Low", desc: "Outside your target range, including low readings.", color: colors.warning },
+        ].map((item) => (
+          <View key={item.level} style={styles.levelRow}>
+            <View style={[styles.levelDot, { backgroundColor: item.color }]} />
+            <View style={styles.levelContent}>
+              <Text style={[styles.levelName, { color: colors.foreground }]}>{item.label}</Text>
+              <Text style={[styles.levelDesc, { color: colors.mutedForeground }]}>{item.desc}</Text>
+            </View>
+          </View>
+        ))}
+      </View>
+    </GradientCard>
+  );
 
   return (
     <View style={[styles.container, { backgroundColor: colors.background }]}>
-      <ScrollView
+      <FlatList
+        data={alerts}
+        keyExtractor={(a) => a.id}
+        renderItem={renderAlert}
+        ListHeaderComponent={header}
+        ListFooterComponent={footer}
+        ListEmptyComponent={
+          <View style={[styles.emptyState, { backgroundColor: colors.card, borderColor: colors.border, marginTop: 16 }]}>
+            <View style={[styles.emptyIcon, { backgroundColor: colors.success + "20" }]}>
+              <Ionicons name="shield-checkmark" size={48} color={colors.success} />
+            </View>
+            <Text style={[styles.emptyTitle, { color: colors.foreground }]}>No Alerts</Text>
+            <Text style={[styles.emptySubtitle, { color: colors.mutedForeground }]}>
+              Alerts appear here when a reading you log is outside your target range. HEEDKEA does not monitor you between readings.
+            </Text>
+          </View>
+        }
         contentContainerStyle={[
           styles.content,
           { paddingBottom: insets.bottom + (Platform.OS === "web" ? 100 : 90), paddingTop: topPad },
         ]}
         showsVerticalScrollIndicator={false}
-      >
-        <View style={[styles.header, { paddingTop: insets.top + 8 }]}>
-          <View>
-            <Text style={[styles.screenTitle, { color: colors.foreground }]}>Alerts</Text>
-            {unread.length > 0 && (
-              <Text style={[styles.unreadCount, { color: colors.mutedForeground }]}>
-                {unread.length} unread
-              </Text>
-            )}
-          </View>
-          {alerts.length > 0 && (
-            <TouchableOpacity
-              onPress={() => {
-                clearAlerts();
-                Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-              }}
-              style={[styles.clearBtn, { borderColor: colors.border, backgroundColor: colors.card }]}
-            >
-              <Text style={[styles.clearText, { color: colors.destructive }]}>Clear All</Text>
-            </TouchableOpacity>
-          )}
-        </View>
-
-        {critical.length > 0 && (
-          <GradientCard style={styles.criticalSection} padding={16}>
-            <View style={styles.criticalHeader}>
-              <Ionicons name="alert-circle" size={20} color={colors.critical} />
-              <Text style={[styles.criticalTitle, { color: colors.critical }]}>
-                {critical.length} Critical Alert{critical.length > 1 ? "s" : ""}
-              </Text>
-            </View>
-            <Text style={[styles.criticalDesc, { color: colors.mutedForeground }]}>
-              Critical alert recorded. If you have set up caregiver alerts, open WhatsApp/SMS to notify them — HEEDKEA does not send SMS automatically yet.
-            </Text>
-          </GradientCard>
-        )}
-
-        {alerts.length === 0 ? (
-          <View style={[styles.emptyState, { backgroundColor: colors.card, borderColor: colors.border }]}>
-            <View style={[styles.emptyIcon, { backgroundColor: colors.success + "20" }]}>
-              <Ionicons name="shield-checkmark" size={48} color={colors.success} />
-            </View>
-            <Text style={[styles.emptyTitle, { color: colors.foreground }]}>All Clear</Text>
-            <Text style={[styles.emptySubtitle, { color: colors.mutedForeground }]}>
-              No alerts at the moment. Your glucose levels are being monitored.
-            </Text>
-          </View>
-        ) : (
-          <View style={styles.alertsList}>
-            {alerts.map((alert) => (
-              <AlertCard
-                key={alert.id}
-                alert={alert}
-                onRead={() => markAlertRead(alert.id)}
-              />
-            ))}
-          </View>
-        )}
-
-        <GradientCard padding={18}>
-          <Text style={[styles.sectionTitle, { color: colors.foreground }]}>Alert System</Text>
-          <View style={styles.levelList}>
-            {[
-              { level: "critical", label: "Critical", desc: "Immediate action required. Seek emergency care and notify your caregiver.", color: colors.critical },
-              { level: "medium", label: "Medium", desc: "Glucose elevated. Monitor closely.", color: colors.warning },
-              { level: "low", label: "Low", desc: "Minor variation from target range.", color: colors.warning },
-            ].map((item) => (
-              <View key={item.level} style={styles.levelRow}>
-                <View style={[styles.levelDot, { backgroundColor: item.color }]} />
-                <View style={styles.levelContent}>
-                  <Text style={[styles.levelName, { color: colors.foreground }]}>{item.label}</Text>
-                  <Text style={[styles.levelDesc, { color: colors.mutedForeground }]}>{item.desc}</Text>
-                </View>
-              </View>
-            ))}
-          </View>
-        </GradientCard>
-      </ScrollView>
+        initialNumToRender={12}
+        maxToRenderPerBatch={12}
+        windowSize={7}
+        removeClippedSubviews={Platform.OS === "android"}
+        ItemSeparatorComponent={() => <View style={{ height: 12 }} />}
+      />
     </View>
   );
 }

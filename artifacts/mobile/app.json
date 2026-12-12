@@ -5,7 +5,7 @@
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
-    "scheme": "HEEDKEA",
+    "scheme": "heedkea",
     "userInterfaceStyle": "automatic",
     "newArchEnabled": true,
     "splash": {
@@ -18,13 +18,11 @@
       "bundleIdentifier": "com.heedkea.app",
       "buildNumber": "1",
       "infoPlist": {
-        "NSHealthShareUsageDescription": "HEEDKEA requires access to sync your CGM and Blood Pressure data from HealthKit.",
-        "NSHealthUpdateUsageDescription": "HEEDKEA will save your blood sugar logs to the Health app.",
-        "NSMicrophoneUsageDescription": "Required for the AI Voice Logging feature to transcribe spoken health notes.",
-        "NSCameraUsageDescription": "Required for the AI Meal Scanner to identify food items and for Lab Result document scanning.",
-        "NSPhotoLibraryUsageDescription": "Required to upload photos of your lab results and meal images for AI nutritional analysis.",
-        "NSLocationWhenInUseUsageDescription": "HEEDKEA requires your location only during an SOS emergency event to share your coordinates with your designated emergency caregivers.",
-        "NSContactsUsageDescription": "Optional: allows you to quickly add caregivers from your contacts list."
+        "NSHealthShareUsageDescription": "HEEDKEA reads blood glucose and blood pressure samples from Apple Health, only if you turn on health sync, to show them alongside readings you log.",
+        "NSMicrophoneUsageDescription": "HEEDKEA uses the microphone only when you tap voice logging, to transcribe the reading you speak.",
+        "NSCameraUsageDescription": "HEEDKEA uses the camera only when you scan a meal, glucometer, or lab document.",
+        "NSPhotoLibraryUsageDescription": "HEEDKEA accesses photos you choose to upload for meal or lab-document analysis.",
+        "NSLocationWhenInUseUsageDescription": "HEEDKEA uses your location only during an SOS emergency, to include your coordinates in the message to your caregivers."
       },
       "entitlements": {
         "com.apple.developer.healthkit": true,
@@ -41,14 +39,15 @@
       "permissions": [
         "android.permission.CAMERA",
         "android.permission.RECORD_AUDIO",
+        "android.permission.ACCESS_FINE_LOCATION"
+      ],
+      "blockedPermissions": [
         "android.permission.BODY_SENSORS",
-        "android.permission.ACCESS_FINE_LOCATION",
-        "android.permission.ACCESS_COARSE_LOCATION",
-        "android.permission.READ_MEDIA_IMAGES",
         "android.permission.health.READ_BLOOD_GLUCOSE",
         "android.permission.health.WRITE_BLOOD_GLUCOSE",
         "android.permission.health.READ_BLOOD_PRESSURE",
-        "android.permission.health.WRITE_BLOOD_PRESSURE"
+        "android.permission.health.WRITE_BLOOD_PRESSURE",
+        "android.permission.ACCESS_COARSE_LOCATION"
       ]
     },
     "web": {

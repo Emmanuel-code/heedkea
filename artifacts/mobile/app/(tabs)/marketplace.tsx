@@ -5,68 +5,91 @@ import {
   Text,
   View,
   TouchableOpacity,
-  Image,
+  TextInput,
   Linking,
-  Platform,
   Alert,
+  ActivityIndicator,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import { useColors } from "@/hooks/useColors";
 import { GradientCard } from "@/components/GradientCard";
-import { BlurView } from "expo-blur";
 import * as Haptics from "expo-haptics";
 import { useApp } from "@/context/AppContext";
 import { PremiumModal } from "@/components/PremiumModal";
 import { supabase, isSupabaseConfigured } from "@/lib/supabase";
 
 // Real marketplace data from Supabase (shops / master_products / shop_inventory).
-// No sample listings: when no active pharmacies have inventory, the screen
-// shows an honest empty state. PRO gate below is unchanged.
+// No sample listings. The directory (including the honest empty state) is
+// visible to everyone; HEEDKEA PRO gates only ordering, never browsing an
+// empty room. Load errors are shown as errors, distinct from "no listings".
 interface ShopListing { name: string; address: string; phone: string }
 interface ProductListing {
   id: string; name: string; category: string; desc: string;
   price: string; shops: ShopListing[];
 }
 
-async function fetchMarketplace(): Promise<ProductListing[]> {
-  if (!isSupabaseConfigured) return [];
+type MarketplaceResult = { products: ProductListing[]; error: string | null };
+
+async function fetchMarketplace(): Promise<MarketplaceResult> {
+  if (!isSupabaseConfigured) {
+    return { products: [], error: "The pharmacy directory is not configured in this build, so listings cannot be loaded." };
+  }
   const { data, error } = await supabase
     .from("shop_inventory")
     .select("price, in_stock, master_products(id,name,category,description), shops(name,address,whatsapp_number,subscription_status)")
-    .eq("in_stock", true);
-  if (error || !data) return [];
-  const byProduct = new Map<string, ProductListing>();
+    .eq("in_stock", true)
+    .limit(100);
+  if (error) {
+    return { products: [], error: "Listings could not be loaded. Check your connection and try again." };
+  }
+  if (!data) return { products: [], error: null };
+  const byProduct = new Map<string, ProductListing & { minPrice: number }>();
   for (const row of data as any[]) {
     const prod = row.master_products; const shop = row.shops;
     if (!prod || !shop || shop.subscription_status !== "active") continue;
+    const price = Number(row.price);
     if (!byProduct.has(prod.id)) {
       byProduct.set(prod.id, {
         id: prod.id, name: prod.name, category: prod.category,
-        desc: prod.description ?? "", price: `GH₵${Number(row.price).toFixed(2)}`, shops: [],
+        desc: prod.description ?? "", price: "", minPrice: price, shops: [],
       });
     }
-    byProduct.get(prod.id)!.shops.push({ name: shop.name, address: shop.address, phone: shop.whatsapp_number });
+    const entry = byProduct.get(prod.id)!;
+    if (Number.isFinite(price)) entry.minPrice = Math.min(entry.minPrice, price);
+    entry.shops.push({ name: shop.name, address: shop.address ?? "", phone: shop.whatsapp_number ?? "" });
   }
-  return [...byProduct.values()];
+  const products = [...byProduct.values()].map(({ minPrice, ...rest }) => ({
+    ...rest,
+    // "from" because different shops may charge different prices.
+    price: Number.isFinite(minPrice) ? `from GH₵${minPrice.toFixed(2)}` : "Price on request",
+  }));
+  return { products, error: null };
 }
 
 export default function MarketplaceScreen() {
   const colors = useColors();
   const insets = useSafeAreaInsets();
-  const { condition, profile, isPro } = useApp();
+  const { isPro } = useApp();
   const [activeCategory, setActiveCategory] = useState<string>("all");
   const [showPremium, setShowPremium] = useState(false);
   const [products, setProducts] = useState<ProductListing[]>([]);
   const [loadingProducts, setLoadingProducts] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [query, setQuery] = useState("");
+
+  const load = React.useCallback(async () => {
+    setLoadingProducts(true);
+    const result = await fetchMarketplace();
+    setProducts(result.products);
+    setLoadError(result.error);
+    setLoadingProducts(false);
+  }, []);
 
   useEffect(() => {
-    let cancelled = false;
-    fetchMarketplace()
-      .then((rows) => { if (!cancelled) setProducts(rows); })
-      .finally(() => { if (!cancelled) setLoadingProducts(false); });
-    return () => { cancelled = true; };
-  }, []);
+    load();
+  }, [load]);
 
   const categories = [
     { id: "all", label: "All" },
@@ -76,14 +99,30 @@ export default function MarketplaceScreen() {
     { id: "accessories", label: "Accessories" },
   ];
 
-  const filteredProducts = activeCategory === "all"
-    ? products
-    : products.filter(p => p.category === activeCategory);
+  const q = query.trim().toLowerCase();
+  const filteredProducts = products.filter((p) => {
+    if (activeCategory !== "all" && p.category !== activeCategory) return false;
+    if (!q) return true;
+    return (
+      p.name.toLowerCase().includes(q) ||
+      p.desc.toLowerCase().includes(q) ||
+      p.shops.some((s) => s.name.toLowerCase().includes(q) || s.address.toLowerCase().includes(q))
+    );
+  });
 
   const handleWhatsAppOrder = (shop: ShopListing, product: ProductListing) => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    if (!isPro) {
+      // Browsing is free; ordering is the HEEDKEA PRO feature.
+      setShowPremium(true);
+      return;
+    }
+    if (!shop.phone) {
+      Alert.alert("No contact number", `${shop.name} has not provided a WhatsApp number, so an order cannot be started from here.`);
+      return;
+    }
     const message = `Hello ${shop.name}, I found you on HEEDKEA. I would like to order: ${product.name} (${product.price}). Are you currently open for delivery?`;
-    const url = `whatsapp://send?phone=${shop.phone}&text=${encodeURIComponent(message)}`;
+    const url = `whatsapp://send?phone=${shop.phone.replace(/[^0-9]/g, "")}&text=${encodeURIComponent(message)}`;
     
     Linking.canOpenURL(url).then(supported => {
       if (supported) {
@@ -106,30 +145,50 @@ export default function MarketplaceScreen() {
           <Text style={[styles.headerTitle, { color: colors.foreground }]}>Local Health Hub</Text>
           <View style={styles.locationRow}>
             <Ionicons name="location" size={14} color={colors.accent} />
-            <Text style={[styles.headerSub, { color: colors.mutedForeground }]}>Showing shops near Accra, Ghana</Text>
+            <Text style={[styles.headerSub, { color: colors.mutedForeground }]}>Partner pharmacies in Ghana, as they join</Text>
           </View>
         </View>
         <TouchableOpacity
           style={[styles.searchBtn, { backgroundColor: colors.muted }]}
-          accessibilityLabel="Search local health shops"
+          accessibilityLabel={searchOpen ? "Close search" : "Search products and pharmacies"}
           accessibilityRole="button"
           onPress={() => {
-            if (!isPro) {
-              setShowPremium(true);
-            }
+            setSearchOpen((open) => !open);
+            if (searchOpen) setQuery("");
           }}
         >
-          <Ionicons name="search" size={20} color={colors.foreground} />
+          <Ionicons name={searchOpen ? "close" : "search"} size={20} color={colors.foreground} />
         </TouchableOpacity>
       </View>
 
-      <ScrollView 
+      {searchOpen && (
+        <View style={[styles.searchRow, { borderBottomColor: colors.border }]}>
+          <Ionicons name="search" size={18} color={colors.mutedForeground} />
+          <TextInput
+            value={query}
+            onChangeText={setQuery}
+            placeholder="Search products, pharmacies, areas..."
+            placeholderTextColor={colors.mutedForeground}
+            style={[styles.searchInput, { color: colors.foreground, backgroundColor: colors.muted }]}
+            accessibilityLabel="Search products and pharmacies"
+            autoFocus
+            returnKeyType="search"
+          />
+          {query.length > 0 && (
+            <TouchableOpacity onPress={() => setQuery("")} accessibilityRole="button" accessibilityLabel="Clear search" style={styles.clearBtn}>
+              <Ionicons name="close-circle" size={20} color={colors.mutedForeground} />
+            </TouchableOpacity>
+          )}
+        </View>
+      )}
+
+      <ScrollView
         contentContainerStyle={[styles.scroll, { paddingBottom: insets.bottom + 100 }]}
         showsVerticalScrollIndicator={false}
-        scrollEnabled={isPro}
+        keyboardShouldPersistTaps="handled"
       >
         {/* AI Suggestion Hero */}
-        <GradientCard padding={20} style={styles.heroCard}>
+        <GradientCard gradient padding={20} style={styles.heroCard}>
           <View style={styles.heroTop}>
             <View style={[styles.aiBadge, { backgroundColor: 'rgba(255,255,255,0.2)' }]}>
               <Ionicons name="sparkles" size={14} color="#fff" />
@@ -137,13 +196,17 @@ export default function MarketplaceScreen() {
             </View>
           </View>
           <Text style={styles.heroTitle}>
-            Order test strips and supplies from partner pharmacies near you.
+            {products.length > 0
+              ? "Browse supplies from listed partner pharmacies. Ordering is a HEEDKEA PRO feature."
+              : "No partner pharmacies are listed yet. When pharmacies join, their real stock will appear here — browsing is free."}
           </Text>
-          <TouchableOpacity 
+          <TouchableOpacity
             style={styles.heroBtn}
             onPress={() => setActiveCategory("test_strips")}
+            accessibilityRole="button"
+            accessibilityLabel="Show test strip listings"
           >
-            <Text style={styles.heroBtnText}>Restock Now</Text>
+            <Text style={styles.heroBtnText}>View Test Strips</Text>
             <Ionicons name="arrow-forward" size={16} color={colors.primary} />
           </TouchableOpacity>
         </GradientCard>
@@ -169,14 +232,17 @@ export default function MarketplaceScreen() {
               style={[
                 styles.categoryPill, 
                 { 
-                  backgroundColor: activeCategory === cat.id ? colors.primary : colors.muted,
-                  borderColor: activeCategory === cat.id ? colors.primary : colors.border
+                  backgroundColor: activeCategory === cat.id ? "#0369A1" : colors.muted,
+                  borderColor: activeCategory === cat.id ? "#0369A1" : colors.border
                 }
               ]}
               onPress={() => {
                 Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
                 setActiveCategory(cat.id);
               }}
+              accessibilityRole="button"
+              accessibilityState={{ selected: activeCategory === cat.id }}
+              accessibilityLabel={`Show ${cat.label} listings`}
             >
               <Text style={[
                 styles.categoryText, 
@@ -190,11 +256,37 @@ export default function MarketplaceScreen() {
 
         {/* Product Feed */}
         <View style={styles.feed}>
-          {!loadingProducts && filteredProducts.length === 0 && (
-            <View style={[styles.otcDisclaimer, { backgroundColor: colors.muted, borderColor: colors.border }]}>
-              <Ionicons name="storefront-outline" size={14} color={colors.mutedForeground} />
-              <Text style={[styles.otcDisclaimerText, { color: colors.mutedForeground }]}>
-                No pharmacies listed yet. Partner pharmacies and their real stock will appear here as they join.
+          {loadingProducts && (
+            <View style={styles.stateBox} accessibilityLiveRegion="polite">
+              <ActivityIndicator size="large" color={colors.accent} accessibilityLabel="Loading pharmacy listings" />
+              <Text style={[styles.stateText, { color: colors.mutedForeground }]}>Loading listings...</Text>
+            </View>
+          )}
+          {!loadingProducts && loadError && (
+            <View style={[styles.stateBox, { backgroundColor: colors.muted, borderColor: colors.border, borderWidth: 1, borderRadius: 12 }]} accessibilityRole="alert">
+              <Ionicons name="cloud-offline-outline" size={28} color={colors.mutedForeground} />
+              <Text style={[styles.stateTitle, { color: colors.foreground }]}>Could not load listings</Text>
+              <Text style={[styles.stateText, { color: colors.mutedForeground }]}>{loadError}</Text>
+              <TouchableOpacity style={[styles.retryBtn, { backgroundColor: "#0369A1" }]} onPress={load} accessibilityRole="button" accessibilityLabel="Retry loading listings">
+                <Text style={styles.retryBtnText}>Try again</Text>
+              </TouchableOpacity>
+            </View>
+          )}
+          {!loadingProducts && !loadError && products.length === 0 && (
+            <View style={styles.stateBox}>
+              <Ionicons name="storefront-outline" size={36} color={colors.mutedForeground} />
+              <Text style={[styles.stateTitle, { color: colors.foreground }]}>No pharmacies listed yet</Text>
+              <Text style={[styles.stateText, { color: colors.mutedForeground }]}>
+                Partner pharmacies and their real stock will appear here as they join. There is nothing to order yet, and browsing this directory is free.
+              </Text>
+            </View>
+          )}
+          {!loadingProducts && !loadError && products.length > 0 && filteredProducts.length === 0 && (
+            <View style={styles.stateBox}>
+              <Ionicons name="search-outline" size={32} color={colors.mutedForeground} />
+              <Text style={[styles.stateTitle, { color: colors.foreground }]}>No matches</Text>
+              <Text style={[styles.stateText, { color: colors.mutedForeground }]}>
+                Nothing matches {q ? `"${query.trim()}"` : "this category"} in the current listings. Try a different search or category.
               </Text>
             </View>
           )}
@@ -211,25 +303,27 @@ export default function MarketplaceScreen() {
               
               <View style={styles.productInfo}>
                 <Text style={[styles.productName, { color: colors.foreground }]}>{product.name}</Text>
-                <Text style={[styles.productPrice, { color: colors.primary }]}>{product.price}</Text>
+                <Text style={[styles.productPrice, { color: colors.foreground }]}>{product.price}</Text>
                 <Text style={[styles.productDesc, { color: colors.mutedForeground }]} numberOfLines={2}>
                   {product.desc}
                 </Text>
 
                 <View style={styles.shopsContainer}>
-                  <Text style={[styles.shopsLabel, { color: colors.foreground }]}>Available at nearby shops:</Text>
+                  <Text style={[styles.shopsLabel, { color: colors.foreground }]}>Listed at:</Text>
                   {product.shops.map((shop, idx) => (
                     <View key={idx} style={[styles.shopRow, { backgroundColor: colors.muted }]}>
                       <View style={{ flex: 1 }}>
                         <Text style={[styles.shopName, { color: colors.foreground }]}>{shop.name}</Text>
-                        <Text style={[styles.shopDistance, { color: colors.mutedForeground }]}>{shop.distance} away</Text>
+                        {shop.address ? <Text style={[styles.shopDistance, { color: colors.mutedForeground }]}>{shop.address}</Text> : null}
                       </View>
-                      <TouchableOpacity 
-                        style={styles.whatsappBtn}
+                      <TouchableOpacity
+                        style={[styles.whatsappBtn, { backgroundColor: isPro ? "#15803D" : "#0369A1" }]}
                         onPress={() => handleWhatsAppOrder(shop, product)}
+                        accessibilityRole="button"
+                        accessibilityLabel={isPro ? `Order ${product.name} from ${shop.name} on WhatsApp` : `Ordering is a HEEDKEA PRO feature. View PRO plans`}
                       >
-                        <Ionicons name="logo-whatsapp" size={16} color="#fff" />
-                        <Text style={styles.whatsappText}>Order</Text>
+                        <Ionicons name={isPro ? "logo-whatsapp" : "lock-closed"} size={16} color="#fff" />
+                        <Text style={styles.whatsappText}>{isPro ? "Order" : "Order · PRO"}</Text>
                       </TouchableOpacity>
                     </View>
                   ))}
@@ -240,31 +334,6 @@ export default function MarketplaceScreen() {
         </View>
 
       </ScrollView>
-
-      {!isPro && (
-        <View style={StyleSheet.absoluteFill}>
-          {/* ISSUE-028: BlurView fallback for Android < 12 */}
-          {Platform.OS === "android" ? (
-            <View style={[StyleSheet.absoluteFill, { backgroundColor: "rgba(0,0,0,0.70)" }]} />
-          ) : (
-            <BlurView intensity={20} tint="dark" style={StyleSheet.absoluteFill} />
-          )}
-          <View style={styles.paywallOverlay}>
-            <Ionicons name="cart" size={48} color={colors.primary} style={{ marginBottom: 16 }} />
-            <Text style={[styles.paywallTitle, { color: colors.foreground }]}>Local Health Hub is a PRO Feature</Text>
-            <Text style={[styles.paywallSub, { color: colors.mutedForeground }]}>
-              Upgrade to HEEDKEA PRO to order health supplies directly from nearby pharmacies with zero markup.
-            </Text>
-            <TouchableOpacity 
-              style={[styles.paywallBtn, { backgroundColor: colors.primary }]}
-              onPress={() => setShowPremium(true)}
-            >
-              <Text style={styles.paywallBtnText}>Unlock Local Hub</Text>
-              <Ionicons name="lock-open" size={18} color="#fff" />
-            </TouchableOpacity>
-          </View>
-        </View>
-      )}
 
       <PremiumModal visible={showPremium} onClose={() => setShowPremium(false)} />
     </View>
@@ -280,20 +349,28 @@ const styles = StyleSheet.create({
   headerTitle: { fontSize: 24, fontFamily: "Inter_700Bold", letterSpacing: -0.5 },
   locationRow: { flexDirection: "row", alignItems: "center", gap: 4, marginTop: 4 },
   headerSub: { fontSize: 13, fontFamily: "Inter_500Medium" },
-  searchBtn: { width: 40, height: 40, borderRadius: 20, alignItems: "center", justifyContent: "center" },
+  searchBtn: { width: 48, height: 48, borderRadius: 24, alignItems: "center", justifyContent: "center" },
+  searchRow: { flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 16, paddingVertical: 10, borderBottomWidth: 1 },
+  searchInput: { flex: 1, minHeight: 48, borderRadius: 12, paddingHorizontal: 14, fontSize: 15, fontFamily: "Inter_400Regular" },
+  clearBtn: { minWidth: 48, minHeight: 48, alignItems: "center", justifyContent: "center" },
+  stateBox: { alignItems: "center", gap: 8, paddingVertical: 32, paddingHorizontal: 20 },
+  stateTitle: { fontSize: 17, fontFamily: "Inter_700Bold", textAlign: "center" },
+  stateText: { fontSize: 14, fontFamily: "Inter_400Regular", lineHeight: 20, textAlign: "center" },
+  retryBtn: { marginTop: 8, minHeight: 48, paddingHorizontal: 24, borderRadius: 12, alignItems: "center", justifyContent: "center" },
+  retryBtnText: { color: "#fff", fontSize: 15, fontFamily: "Inter_600SemiBold" },
   
   scroll: { paddingTop: 16 },
   
   heroCard: { marginHorizontal: 16, marginBottom: 24, borderRadius: 20 },
   heroTop: { marginBottom: 12 },
   aiBadge: { flexDirection: "row", alignItems: "center", alignSelf: "flex-start", gap: 6, paddingHorizontal: 10, paddingVertical: 4, borderRadius: 12 },
-  aiBadgeText: { color: "#fff", fontSize: 10, fontFamily: "Inter_700Bold", letterSpacing: 0.5 },
+  aiBadgeText: { color: "#fff", fontSize: 11, fontFamily: "Inter_700Bold", letterSpacing: 0.5 },
   heroTitle: { color: "#fff", fontSize: 16, fontFamily: "Inter_600SemiBold", lineHeight: 24, marginBottom: 16 },
-  heroBtn: { backgroundColor: "#fff", alignSelf: "flex-start", flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 16, paddingVertical: 10, borderRadius: 12 },
+  heroBtn: { backgroundColor: "#fff", alignSelf: "flex-start", flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 16, minHeight: 48, borderRadius: 12 },
   heroBtnText: { color: "#111", fontSize: 14, fontFamily: "Inter_700Bold" },
 
   categoriesContainer: { marginBottom: 20 },
-  categoryPill: { paddingHorizontal: 16, paddingVertical: 8, borderRadius: 20, borderWidth: 1 },
+  categoryPill: { paddingHorizontal: 16, minHeight: 48, justifyContent: "center", borderRadius: 24, borderWidth: 1 },
   categoryText: { fontSize: 14, fontFamily: "Inter_600SemiBold" },
 
   feed: { paddingHorizontal: 16, gap: 16 },
@@ -309,7 +386,7 @@ const styles = StyleSheet.create({
   shopRow: { flexDirection: "row", alignItems: "center", padding: 12, borderRadius: 12 },
   shopName: { fontSize: 14, fontFamily: "Inter_600SemiBold", marginBottom: 2 },
   shopDistance: { fontSize: 12, fontFamily: "Inter_500Medium" },
-  whatsappBtn: { backgroundColor: "#25D366", flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 12, paddingVertical: 8, borderRadius: 10 },
+  whatsappBtn: { flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 14, minHeight: 48, borderRadius: 10 },
   whatsappText: { color: "#fff", fontSize: 13, fontFamily: "Inter_700Bold" },
 
   paywallOverlay: {
@@ -328,5 +405,5 @@ const styles = StyleSheet.create({
     marginHorizontal: 16, marginBottom: 16,
     padding: 12, borderRadius: 12, borderWidth: 1,
   },
-  otcDisclaimerText: { flex: 1, fontSize: 11, fontFamily: "Inter_400Regular", lineHeight: 16 },
+  otcDisclaimerText: { flex: 1, fontSize: 12, fontFamily: "Inter_400Regular", lineHeight: 17 },
 });

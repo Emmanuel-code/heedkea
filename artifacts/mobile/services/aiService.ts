@@ -1,5 +1,6 @@
-﻿import { ConditionType } from "@/constants/conditions";
+import { ConditionType } from "@/constants/conditions";
 import { getTreatmentGuide } from "@/constants/treatmentGuides";
+import { aiPost, AiUnavailableError } from "@/lib/aiClient";
 
 export type ApiMode = "demo" | "live";
 
@@ -23,6 +24,12 @@ export interface AIResponse {
   suggestions?: string[];
 }
 
+/**
+ * AI runs ONLY through the api-server proxy (audit #6): no provider key is
+ * read or sent by the client. The legacy `apiKey` parameters below are kept
+ * so existing callers compile, and are deliberately ignored.
+ */
+
 const GENERIC_TIPS = [
   "Consistency in logging gives the AI more accurate insights.",
   "Small daily wins compound over weeks. Keep going.",
@@ -32,15 +39,17 @@ const GENERIC_TIPS = [
 
 function classifyIntent(message: string): string {
   const m = message.toLowerCase();
-  if (/\btrend|pattern|how am i|doing\b/.test(m)) return "trend";
-  if (/\bmedication|meds|pill|adherence|dose\b/.test(m)) return "medication";
-  if (/\brisk|forecast|spike|crash\b/.test(m)) return "risk";
-  if (/\bdiet|food|eat|meal|carb|sugar|salt|sodium\b/.test(m)) return "diet";
-  if (/\bexercise|workout|walk|run|gym|move|activity\b/.test(m)) return "exercise";
-  if (/\bsymptom|feel|dizzy|tired|headache|pain|nausea\b/.test(m)) return "symptom";
-  if (/\bemergency|911|help|urgent|severe|crisis\b/.test(m)) return "emergency";
-  if (/\btip|advice|suggest|help|how do|how can\b/.test(m)) return "tip";
-  if (/\bhi|hello|hey|good morning|thanks|thank you\b/.test(m)) return "greeting";
+  // Emergency first, but only on genuinely urgent wording — plain "help"
+  // is a tip request, not a crisis.
+  if (/\b(emergency|urgent|severe|crisis|fainting|fainted|collapsed|chest pain|can'?t breathe)\b/.test(m)) return "emergency";
+  if (/\b(trend|pattern|average|readings?)\b|how am i\b|how (is|are) my\b/.test(m)) return "trend";
+  if (/\b(medication|medications|meds|pill|pills|adherence|dose|dosage)\b/.test(m)) return "medication";
+  if (/\b(risk|forecast|spike|crash)\b/.test(m)) return "risk";
+  if (/\b(diet|food|eat|eating|meal|meals|carb|carbs|sugar|salt|sodium)\b/.test(m)) return "diet";
+  if (/\b(exercise|workout|walk|walking|run|running|gym|activity)\b/.test(m)) return "exercise";
+  if (/\b(symptom|symptoms|feel|feeling|dizzy|tired|headache|pain|nausea)\b/.test(m)) return "symptom";
+  if (/\b(tip|tips|advice|suggest|help)\b|how (do|can) i\b/.test(m)) return "tip";
+  if (/\b(hi|hello|hey|thanks|thank you)\b|good (morning|afternoon|evening)\b/.test(m)) return "greeting";
   return "general";
 }
 
@@ -59,23 +68,36 @@ function localRespond(message: string, ctx: AIContext): AIResponse {
       };
 
     case "trend": {
-      if (!ctx.recentReadings.length) {
-        return { text: `${name}log a few readings and I'll spot patterns for you within 24 hours.`, source: "local" };
+      const readings = ctx.recentReadings;
+      if (!readings.length) {
+        return { text: `${name}log a few readings first — with no readings logged I cannot describe a trend.`, source: "local" };
       }
-      const recent = ctx.recentReadings.slice(0, 5);
-      const avg = Math.round(recent.reduce((s, r) => s + r.value, 0) / recent.length);
+      if (readings.length === 1) {
+        const only = readings[0];
+        const shown = isBP && only.secondary ? `${only.value}/${only.secondary} mmHg` : `${only.value} mg/dL`;
+        return {
+          text: `${name}you have only one recent reading logged (${shown}), so there is no trend to describe yet. Log a few more over the coming days and patterns will become visible.`,
+          source: "local",
+        };
+      }
+      const recent = readings.slice(0, 5);
+      const avg = Math.round(recent.reduce((sum, r) => sum + r.value, 0) / recent.length);
       const lowT = ctx.lowThreshold ?? 70;
       const highT = ctx.highThreshold ?? 180;
-      
+      const countLabel = recent.length === 2 ? "last 2" : `last ${recent.length}`;
+
       if (isBP) {
-        const avgDia = Math.round(recent.reduce((s, r) => s + (r.secondary ?? 0), 0) / recent.length);
+        const withDia = recent.filter((r) => typeof r.secondary === "number");
+        const avgDia = withDia.length
+          ? Math.round(withDia.reduce((sum, r) => sum + (r.secondary ?? 0), 0) / withDia.length)
+          : null;
         const verdict = avg > 140 ? "elevated — discuss with your doctor if it stays high." :
           avg < 90 ? "on the low side — stay hydrated and rise slowly from standing." : "in a manageable range.";
-        return { text: `${name}your last 5 BP readings average ${avg}/${avgDia} mmHg. That's ${verdict}`, source: "local" };
+        return { text: `${name}your ${countLabel} BP readings average ${avg}${avgDia !== null ? `/${avgDia}` : ""} mmHg. That's ${verdict}`, source: "local" };
       }
       const verdict = avg > highT ? `elevated (above your target of ${highT} mg/dL). Try logging a meal to check triggers.` :
-        avg < lowT ? `on the low side (below your target of ${lowT} mg/dL). Keep fast-acting sugar nearby.` : "looking good.";
-      return { text: `${name}your last 5 glucose readings average ${avg} mg/dL. That's ${verdict}`, source: "local" };
+        avg < lowT ? `on the low side (below your target of ${lowT} mg/dL). Keep fast-acting sugar nearby.` : "within your target range.";
+      return { text: `${name}your ${countLabel} glucose readings average ${avg} mg/dL. That's ${verdict}`, source: "local" };
     }
 
     case "medication": {
@@ -129,7 +151,7 @@ function localRespond(message: string, ctx: AIContext): AIResponse {
     case "emergency":
       if (!guide) return { text: "If this is a medical emergency, call your local emergency number now.", source: "local" };
       return {
-        text: `Call emergency services if you experience: ${guide.whenToCall911.slice(0, 3).join("; ")}. Please also alert your emergency contact directly for critical readings.`,
+        text: `Call emergency services if you experience: ${guide.whenToCallEmergency.slice(0, 3).join("; ")}. Please also alert your emergency contact directly for critical readings.`,
         source: "local",
       };
 
@@ -149,86 +171,31 @@ function localRespond(message: string, ctx: AIContext): AIResponse {
   }
 }
 
-async function liveRespond(message: string, ctx: AIContext, apiKey: string): Promise<AIResponse> {
-  // ── Step 1: Query HIPAA-compliant backend AI Proxy ──────────────────────────
-  const serverUrl = process.env.EXPO_PUBLIC_API_URL;
-  if (serverUrl) {
-    try {
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 12000);
-      const res = await fetch(`${serverUrl}/api/ai/chat`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          message,
-          context: ctx,
-          clientApiKey: apiKey,
-        }),
-        signal: controller.signal,
-      });
-      clearTimeout(timeoutId);
-
-      if (res.ok) {
-        const data = await res.json();
-        return {
-          text: data.text,
-          source: data.source || "cloud",
-          suggestions: data.suggestions || ["Explain my trend", "Diet tips", "Next steps"],
-        };
-      }
-    } catch (e) {
-      console.warn("[AIService] Backend AI proxy unreachable, trying direct fallback:", e);
-    }
-  }
-
-  // ── Step 2: Direct Client Fallback (if server proxy unreachable) ───────────
+async function liveRespond(message: string, ctx: AIContext): Promise<AIResponse> {
   try {
-    const isBP = ctx.condition === "hypertension" || ctx.condition === "hypotension";
-    const conditionName = ctx.condition?.replace("_", " ") || "general health";
-    
-    // System prompt tailored to the user's specific condition
-    const systemPrompt = `You are HEEDKEA, a clinical health companion.
-Condition: ${conditionName}. Adherence: ${ctx.adherence}%.
-Targets: Low = ${ctx.lowThreshold ?? 70}, High = ${ctx.highThreshold ?? 180}.
-Medications: ${ctx.medications && ctx.medications.length > 0 ? ctx.medications.map(m => `${m.name} (${m.dosage})`).join(', ') : 'None'}.
-Recent Readings: ${ctx.recentReadings.slice(0, 5).map(r => `${r.type}: ${r.value}${r.secondary ? '/' + r.secondary : ''}`).join(', ')}.
-
-MANDATORY RULES:
-- You are an informational decision support tool, NOT a doctor.
-- If readings indicate emergency (Glucose > 250 or < 70, or BP > 160/100), strongly recommend clinical evaluation.
-- Be concise, empathetic, and evidence-based.`;
-
-    const response = await fetch("https://api.groq.com/openai/v1/chat/completions", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "Authorization": `Bearer ${apiKey}`,
-      },
-      body: JSON.stringify({
-        model: "llama-3.3-70b-versatile",
-        messages: [
-          { role: "system", content: systemPrompt },
-          { role: "user", content: message }
-        ],
-        temperature: 0.6,
-        max_tokens: 1024,
-      }),
-    });
-
-    const data = await response.json();
-    
-    if (data.choices && data.choices[0]) {
-      return { 
-        text: data.choices[0].message.content, 
-        source: "cloud",
-        suggestions: ["Explain my trend", "Diet tips", "Next steps"]
-      };
+    // Name/weight/height stay on the device; the server re-sanitizes too.
+    const { userName: _userName, weight: _weight, height: _height, ...safeContext } = ctx;
+    const data = await aiPost<{ text?: unknown; suggestions?: unknown }>(
+      "/api/ai/chat",
+      { message, context: safeContext },
+      25_000,
+    );
+    if (typeof data.text !== "string" || !data.text.trim()) {
+      throw new AiUnavailableError("AI returned an empty response. Please try again.", "ai_bad_response");
     }
-    
-    throw new Error("Invalid API response");
+    return {
+      text: data.text,
+      source: "cloud",
+      suggestions: Array.isArray(data.suggestions)
+        ? data.suggestions.filter((s): s is string => typeof s === "string").slice(0, 4)
+        : ["Explain my trend", "Diet tips", "Next steps"],
+    };
   } catch (err) {
-    console.error("Groq AI Error:", err);
-    return { ...localRespond(message, ctx), source: "error" };
+    // Honest error — never dress canned local text up as an AI answer.
+    return {
+      text: err instanceof Error ? err.message : "AI unavailable right now. Please try again.",
+      source: "error",
+    };
   }
 }
 
@@ -236,46 +203,40 @@ export async function askAI(
   message: string,
   ctx: AIContext,
   mode: ApiMode,
-  apiKey?: string
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  _legacyApiKeyIgnored?: string
 ): Promise<AIResponse> {
-  if (mode === "live" && apiKey) {
-    const res = await liveRespond(message, ctx, apiKey);
-    return { ...res, source: "cloud" };
-  }
-  return { ...localRespond(message, ctx), source: "local" };
+  if (mode === "demo") return localRespond(message, ctx);
+  return liveRespond(message, ctx);
 }
 
-export async function transcribeAudio(uri: string, apiKey: string): Promise<string> {
-  try {
-    const formData = new FormData();
-    // @ts-ignore - FormData expects a Blob or File, but RN works with this object
-    formData.append("file", {
-      uri,
-      type: "audio/m4a",
-      name: "recording.m4a",
-    });
-    formData.append("model", "distil-whisper-large-v3-en");
-    formData.append("response_format", "text");
-
-    const response = await fetch("https://api.groq.com/openai/v1/audio/transcriptions", {
-      method: "POST",
-      headers: {
-        "Authorization": `Bearer ${apiKey}`,
-      },
-      body: formData,
-    });
-
-    if (!response.ok) {
-      const err = await response.text();
-      console.error("Transcription API Error:", err);
-      throw new Error("Failed to transcribe audio");
-    }
-
-    return await response.text();
-  } catch (err) {
-    console.error("Transcription Error:", err);
-    throw err;
+export async function transcribeAudio(
+  uri: string,
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  _legacyApiKeyIgnored?: string
+): Promise<string> {
+  // Read the recording and send it to the server proxy; the Groq key never
+  // touches the client.
+  const FileSystem = await import("expo-file-system");
+  const audioBase64 = await FileSystem.readAsStringAsync(uri, {
+    encoding: FileSystem.EncodingType.Base64,
+  });
+  if (!audioBase64) throw new AiUnavailableError("Recording is empty. Please try again.", "empty_recording");
+  const lower = uri.toLowerCase();
+  const mimeType = lower.endsWith(".wav")
+    ? "audio/wav"
+    : lower.endsWith(".mp3")
+      ? "audio/mpeg"
+      : lower.endsWith(".webm")
+        ? "audio/webm"
+        : lower.endsWith(".ogg")
+          ? "audio/ogg"
+          : "audio/m4a";
+  const data = await aiPost<{ text?: unknown }>("/api/ai/transcribe", { audioBase64, mimeType }, 45_000);
+  if (typeof data.text !== "string") {
+    throw new AiUnavailableError("Transcription returned no text. Please try again.", "ai_bad_response");
   }
+  return data.text;
 }
 
 export interface ParsedLog {
@@ -285,46 +246,94 @@ export interface ParsedLog {
   food?: string;
   notes?: string;
   success: boolean;
+  errorMessage?: string;
 }
 
-export async function parseVoiceLog(transcript: string, apiKey: string): Promise<ParsedLog> {
+const MMOL_TO_MGDL = 18.0182;
+
+function plausibleGlucoseMgDl(value: number): boolean {
+  return Number.isFinite(value) && value >= 20 && value <= 600;
+}
+
+/**
+ * Local fallback parser: only accepts numbers that are clearly labelled as
+ * glucose/BP (the old version took the first number in the sentence, so
+ * "I ate 2 apples" logged glucose 2). mmol/L is converted to mg/dL.
+ */
+function parseVoiceLogLocally(transcript: string): ParsedLog {
+  const m = transcript.toLowerCase();
+  const result: ParsedLog = { success: false };
+
+  const bp = m.match(/\b(?:bp|blood pressure)\D{0,20}?(\d{2,3})\s*(?:\/|over)\s*(\d{2,3})\b/);
+  if (bp) {
+    const systolic = parseInt(bp[1], 10);
+    const diastolic = parseInt(bp[2], 10);
+    if (systolic >= 60 && systolic <= 260 && diastolic >= 30 && diastolic <= 160 && systolic > diastolic) {
+      result.systolic = systolic;
+      result.diastolic = diastolic;
+      result.success = true;
+    }
+  }
+
+  const glucose =
+    m.match(/\b(?:glucose|sugar|reading)\D{0,20}?(\d+(?:\.\d+)?)\s*(mmol\/l|mmol|mg\/dl|mg)?\b/) ??
+    m.match(/\b(\d+(?:\.\d+)?)\s*(mmol\/l|mg\/dl)\b/);
+  if (glucose) {
+    const raw = parseFloat(glucose[1]);
+    const unit = glucose[2] ?? "";
+    // A bare small decimal with no unit is ambiguous — refuse to guess.
+    if (unit.startsWith("mmol")) {
+      const converted = Math.round(raw * MMOL_TO_MGDL);
+      if (plausibleGlucoseMgDl(converted)) {
+        result.glucose = converted;
+        result.success = true;
+      }
+    } else if (unit.startsWith("mg") || Number.isInteger(raw)) {
+      if (plausibleGlucoseMgDl(raw)) {
+        result.glucose = Math.round(raw);
+        result.success = true;
+      }
+    }
+  }
+  return result;
+}
+
+export async function parseVoiceLog(
+  transcript: string,
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  _legacyApiKeyIgnored?: string
+): Promise<ParsedLog> {
   try {
-    const systemPrompt = `You are a medical data extractor. 
-Extract values from the text: glucose (mg/dL), blood pressure (systolic/diastolic), and food/notes.
-Respond ONLY in JSON format: {"glucose": 120, "systolic": 120, "diastolic": 80, "food": "apple", "notes": "snack"}.
-If a value is missing, use null.`;
-
-    const response = await fetch("https://api.groq.com/openai/v1/chat/completions", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "Authorization": `Bearer ${apiKey}`,
-      },
-      body: JSON.stringify({
-        model: "llama-3.3-70b-versatile",
-        messages: [
-          { role: "system", content: systemPrompt },
-          { role: "user", content: transcript }
-        ],
-        temperature: 0,
-        response_format: { type: "json_object" }
-      }),
-    });
-
-    const data = await response.json();
-    if (!data.choices || !data.choices[0]) throw new Error("No choices in response");
-    
-    const content = JSON.parse(data.choices[0].message.content);
-    return { ...content, success: true };
-  } catch (err) {
-    console.warn("AI Voice parsing failed, falling back to local heuristic:", err);
-    // Local fallback heuristic
-    const m = transcript.toLowerCase();
-    const glucoseMatch = m.match(/(\d+)\s*(mg\/dl|mg dl|mmol\/l|mmol l)?/);
-    return { 
-      glucose: glucoseMatch ? parseInt(glucoseMatch[1]) : undefined,
-      success: !!glucoseMatch 
-    };
+    const data = await aiPost<Record<string, unknown>>("/api/ai/parse-voice", { transcript }, 20_000);
+    const result: ParsedLog = { success: false };
+    const glucose = typeof data.glucose === "number" ? data.glucose : null;
+    const unit = typeof data.glucoseUnit === "string" ? data.glucoseUnit : null;
+    if (glucose !== null) {
+      const mgDl = unit === "mmol/L" ? Math.round(glucose * MMOL_TO_MGDL) : Math.round(glucose);
+      if (plausibleGlucoseMgDl(mgDl)) {
+        result.glucose = mgDl;
+        result.success = true;
+      }
+    }
+    const systolic = typeof data.systolic === "number" ? Math.round(data.systolic) : null;
+    const diastolic = typeof data.diastolic === "number" ? Math.round(data.diastolic) : null;
+    if (
+      systolic !== null &&
+      diastolic !== null &&
+      systolic >= 60 && systolic <= 260 &&
+      diastolic >= 30 && diastolic <= 160 &&
+      systolic > diastolic
+    ) {
+      result.systolic = systolic;
+      result.diastolic = diastolic;
+      result.success = true;
+    }
+    if (typeof data.food === "string" && data.food) result.food = data.food;
+    if (typeof data.notes === "string" && data.notes) result.notes = data.notes;
+    return result;
+  } catch {
+    // Server unavailable: labelled local parsing only, no invented values.
+    return parseVoiceLogLocally(transcript);
   }
 }
 
@@ -335,36 +344,53 @@ export interface FoodAnalysis {
   sodiumMg: number;
   portionSize: string;
   success: boolean;
+  errorMessage?: string;
 }
 
-export async function analyzeFoodImage(base64Image: string, apiKey: string): Promise<FoodAnalysis> {
+export async function analyzeFoodImage(
+  base64Image: string,
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  _legacyApiKeyIgnored?: string
+): Promise<FoodAnalysis> {
   try {
-    const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${apiKey}`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        contents: [{
-          parts: [
-            { text: "You are a professional nutritionist. Analyze this meal image. Estimate the food items, total calories, total carbohydrates in grams, total sodium in milligrams, and a brief portion size description. Respond ONLY in JSON format: {\"food\": \"string\", \"calories\": number, \"carbsGrams\": number, \"sodiumMg\": number, \"portionSize\": \"string\"}. Be accurate but conservative with estimates." },
-            { inline_data: { mime_type: "image/jpeg", data: base64Image } }
-          ]
-        }]
-      }),
-    });
-
-    const data = await response.json();
-    if (!data.candidates || !data.candidates[0]) throw new Error("No analysis from Gemini");
-    
-    const text = data.candidates[0].content.parts[0].text;
-    // Clean potential markdown code blocks
-    const cleanJson = text.replace(/```json|```/g, "").trim();
-    const content = JSON.parse(cleanJson);
-    return { ...content, success: true };
+    const data = await aiPost<Record<string, unknown>>(
+      "/api/ai/vision",
+      { kind: "food", base64Data: base64Image, mimeType: "image/jpeg" },
+      40_000,
+    );
+    const food = typeof data.food === "string" && data.food ? data.food : null;
+    const calories = typeof data.calories === "number" ? data.calories : NaN;
+    const carbsGrams = typeof data.carbsGrams === "number" ? data.carbsGrams : NaN;
+    const sodiumMg = typeof data.sodiumMg === "number" ? data.sodiumMg : NaN;
+    if (!food || !Number.isFinite(calories) || !Number.isFinite(carbsGrams)) {
+      return {
+        food: "Unknown meal",
+        calories: 0,
+        carbsGrams: 0,
+        sodiumMg: 0,
+        portionSize: "Unknown",
+        success: false,
+        errorMessage: "Could not read the meal from that photo. Try a clearer shot or enter it manually.",
+      };
+    }
+    return {
+      food,
+      calories: Math.max(0, Math.round(calories)),
+      carbsGrams: Math.max(0, Math.round(carbsGrams)),
+      sodiumMg: Number.isFinite(sodiumMg) ? Math.max(0, Math.round(sodiumMg)) : 0,
+      portionSize: typeof data.portionSize === "string" && data.portionSize ? data.portionSize : "1 portion",
+      success: true,
+    };
   } catch (err) {
-    console.error("Gemini Vision Error:", err);
-    return { food: "Unknown meal", calories: 0, carbsGrams: 0, sodiumMg: 0, portionSize: "Unknown", success: false };
+    return {
+      food: "Unknown meal",
+      calories: 0,
+      carbsGrams: 0,
+      sodiumMg: 0,
+      portionSize: "Unknown",
+      success: false,
+      errorMessage: err instanceof Error ? err.message : "Meal scan unavailable right now.",
+    };
   }
 }
 

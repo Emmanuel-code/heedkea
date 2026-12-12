@@ -2,11 +2,25 @@ import React, { useEffect, useRef } from "react";
 import { Animated, StyleSheet, Text, View } from "react-native";
 import { useColors } from "@/hooks/useColors";
 
+export type RiskMetric = "glucose" | "bp" | "wellness";
+
 interface RiskGaugeProps {
   riskLevel: number;
   compact?: boolean;
   accentColor?: string;
+  /**
+   * Which metric this score describes. Callers should pass it so the
+   * label matches the number (previously every gauge claimed to be a
+   * glucose-spike prediction, including BP/wellness gauges).
+   */
+  metric?: RiskMetric;
 }
+
+const METRIC_LABELS: Record<RiskMetric, string> = {
+  glucose: "Glucose risk score from your recent readings — not a prediction",
+  bp: "Blood pressure risk score from your recent readings — not a prediction",
+  wellness: "Wellness score from your recent readings — not a prediction",
+};
 
 function getRiskLabel(level: number): { label: string; colorKey: string } {
   if (level < 25) return { label: "Low Risk", colorKey: "success" };
@@ -15,24 +29,29 @@ function getRiskLabel(level: number): { label: string; colorKey: string } {
   return { label: "High Risk", colorKey: "critical" };
 }
 
-export function RiskGauge({ riskLevel, compact = false, accentColor }: RiskGaugeProps) {
+export function RiskGauge({ riskLevel: rawRiskLevel, compact = false, accentColor, metric }: RiskGaugeProps) {
+  const riskLevel = Math.min(100, Math.max(0, Math.round(rawRiskLevel) || 0));
   const colors = useColors();
   const animatedWidth = useRef(new Animated.Value(0)).current;
   const { label, colorKey } = getRiskLabel(riskLevel);
   const barColor = accentColor && riskLevel < 25 ? accentColor : (colors as any)[colorKey];
 
   useEffect(() => {
-    Animated.spring(animatedWidth, {
+    const anim = Animated.spring(animatedWidth, {
       toValue: riskLevel,
       tension: 80,
       friction: 12,
       useNativeDriver: false,
-    }).start();
-  }, [riskLevel]);
+    });
+    anim.start();
+    return () => anim.stop();
+  }, [riskLevel, animatedWidth]);
+
+  const a11yLabel = `${metric ? METRIC_LABELS[metric] : "Risk score from your recent readings — not a prediction"}: ${riskLevel} percent, ${label}`;
 
   if (compact) {
     return (
-      <View style={styles.compactContainer}>
+      <View style={styles.compactContainer} accessible accessibilityRole="progressbar" accessibilityLabel={a11yLabel} accessibilityValue={{ min: 0, max: 100, now: riskLevel }}>
         <View style={[styles.compactBar, { backgroundColor: colors.muted }]}>
           <Animated.View
             style={[
@@ -53,7 +72,7 @@ export function RiskGauge({ riskLevel, compact = false, accentColor }: RiskGauge
   }
 
   return (
-    <View style={styles.container}>
+    <View style={styles.container} accessible accessibilityRole="progressbar" accessibilityLabel={a11yLabel} accessibilityValue={{ min: 0, max: 100, now: riskLevel }}>
       <View style={styles.header}>
         <Text style={[styles.riskLabel, { color: barColor }]}>{label}</Text>
         <Text style={[styles.riskPercent, { color: barColor }]}>{riskLevel}%</Text>
@@ -73,7 +92,7 @@ export function RiskGauge({ riskLevel, compact = false, accentColor }: RiskGauge
         />
       </View>
       <Text style={[styles.sublabel, { color: colors.mutedForeground }]}>
-        Glucose spike likelihood in next 2 hours
+        {metric ? METRIC_LABELS[metric] : "Risk score from your recent readings — not a prediction"}
       </Text>
     </View>
   );
@@ -107,6 +126,7 @@ const styles = StyleSheet.create({
   },
   sublabel: {
     fontSize: 12,
+    lineHeight: 17,
     fontFamily: "Inter_400Regular",
   },
   compactContainer: {

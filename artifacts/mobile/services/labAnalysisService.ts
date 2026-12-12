@@ -1,8 +1,10 @@
+import { aiPost } from "@/lib/aiClient";
+
 export interface LabMarker {
   name: string;
   value: string;
   unit: string;
-  flag: 'normal' | 'low' | 'high' | 'critical';
+  flag: "normal" | "low" | "high" | "critical";
   explanation: string;
 }
 
@@ -12,51 +14,73 @@ export interface LabAnalysis {
   physicianNote: string;
   recommendation: string;
   success: boolean;
+  errorMessage?: string;
 }
 
+const FLAGS = new Set(["normal", "low", "high", "critical"]);
+
+/**
+ * Lab analysis via the api-server Gemini proxy (audit #6) — no provider key
+ * on the client. The legacy apiKey parameter is ignored. Failures are
+ * honest errors; no markers are ever invented.
+ */
 export async function analyzeLabResult(
   base64Data: string,
   mimeType: string,
-  apiKey: string
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  _legacyApiKeyIgnored?: string
 ): Promise<LabAnalysis> {
   try {
-    const prompt = `You are an expert laboratory technician. Analyze this lab result document.
-Extract the key biomarkers (like HbA1c, Cholesterol, Glucose, Creatinine, etc.).
-For each marker, provide the name, value, unit, and a flag (normal/low/high/critical) based on typical reference ranges.
-Also provide a simple explanation for each and a general summary for the user.
-Respond ONLY in JSON format: {
-  "summary": "string",
-  "markers": [{"name": "string", "value": "string", "unit": "string", "flag": "normal|low|high|critical", "explanation": "string"}],
-  "physicianNote": "string (what to ask their doctor)",
-  "recommendation": "string"
-}`;
-
-    const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${apiKey}`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        contents: [{
-          parts: [
-            { text: prompt },
-            { inline_data: { mime_type: mimeType, data: base64Data } }
-          ]
-        }]
-      }),
-    });
-
-    const data = await response.json();
-    const text = data.candidates[0].content.parts[0].text;
-    const cleanJson = text.replace(/```json|```/g, "").trim();
-    const content = JSON.parse(cleanJson);
-    return { ...content, success: true };
+    const data = await aiPost<Record<string, unknown>>(
+      "/api/ai/lab",
+      { base64Data, mimeType },
+      60_000,
+    );
+    const markers: LabMarker[] = Array.isArray(data.markers)
+      ? data.markers
+          .filter((m): m is Record<string, unknown> => Boolean(m) && typeof m === "object")
+          .map((m) => ({
+            name: typeof m.name === "string" ? m.name : "Marker",
+            value: typeof m.value === "string" || typeof m.value === "number" ? String(m.value) : "",
+            unit: typeof m.unit === "string" ? m.unit : "",
+            flag: (FLAGS.has(String(m.flag)) ? String(m.flag) : "normal") as LabMarker["flag"],
+            explanation: typeof m.explanation === "string" ? m.explanation : "",
+          }))
+          .filter((m) => m.value !== "")
+      : [];
+    const summary = typeof data.summary === "string" ? data.summary : "";
+    if (!summary && markers.length === 0) {
+      return {
+        summary: "Could not analyze the document.",
+        markers: [],
+        physicianNote: "Please review the document manually with your doctor.",
+        recommendation: "Ensure the document is clear and readable, then try again.",
+        success: false,
+        errorMessage: "The lab document could not be read. Try a clearer photo or PDF.",
+      };
+    }
+    return {
+      summary: summary || "Lab markers extracted below.",
+      markers,
+      physicianNote:
+        typeof data.physicianNote === "string" && data.physicianNote
+          ? data.physicianNote
+          : "Review these results with your doctor.",
+      recommendation:
+        typeof data.recommendation === "string" && data.recommendation
+          ? data.recommendation
+          : "Keep this result for your next appointment.",
+      success: true,
+    };
   } catch (err) {
-    console.error("Lab Analysis Error:", err);
+    const message = err instanceof Error ? err.message : "Lab analysis unavailable right now.";
     return {
       summary: "Could not analyze the document.",
       markers: [],
       physicianNote: "Please review the document manually with your doctor.",
-      recommendation: "Ensure the document is clear and readable.",
-      success: false
+      recommendation: "Ensure the document is clear and readable, then try again.",
+      success: false,
+      errorMessage: message,
     };
   }
 }

@@ -1,7 +1,172 @@
-﻿import { Router } from "express";
+import { Router, type Response } from "express";
 import { logger } from "../lib/logger.js";
+import {
+  asyncHandler,
+  boundedString,
+  fetchWithTimeout,
+  optionalAuth,
+  rateLimit,
+} from "../lib/security.js";
 
 const router = Router();
+
+/**
+ * AI proxy (audit #5/#6). Provider keys live ONLY on the server:
+ * GROQ_API_KEY for chat/voice/drug/burnout, GEMINI_API_KEY for vision —
+ * separate slots, never accepted from the client (any clientApiKey field
+ * sent by old builds is ignored). When a key is missing the route returns
+ * an honest 503 "AI unavailable — server not configured" instead of a
+ * canned answer dressed up as AI. The two deterministic features (drug
+ * formulary, digital-twin heuristic) still run and label themselves.
+ *
+ * Auth: JWT preferred (higher per-user limits). Local mode has no account,
+ * so anonymous calls are allowed under strict per-IP caps — documented in
+ * lib/security.ts. Payloads are size-capped and validated so bad input
+ * returns 400, never a crash.
+ */
+
+const GROQ_CHAT_MODEL = process.env.GROQ_CHAT_MODEL || "llama-3.3-70b-versatile";
+const GROQ_TRANSCRIBE_MODEL = process.env.GROQ_TRANSCRIBE_MODEL || "whisper-large-v3-turbo";
+const GEMINI_MODEL = process.env.GEMINI_MODEL || "gemini-2.0-flash";
+
+const aiLimit = rateLimit({
+  windowMs: 60 * 60 * 1000,
+  maxAuthed: 120,
+  maxAnonymous: 20,
+  message: "AI request limit reached for this hour. Please wait and try again.",
+});
+const visionLimit = rateLimit({
+  windowMs: 60 * 60 * 1000,
+  maxAuthed: 40,
+  maxAnonymous: 8,
+  message: "Scan limit reached for this hour. Please wait and try again.",
+});
+const transcribeLimit = rateLimit({
+  windowMs: 60 * 60 * 1000,
+  maxAuthed: 60,
+  maxAnonymous: 10,
+  message: "Voice transcription limit reached for this hour. Please wait and try again.",
+});
+
+function aiNotConfigured(res: Response, provider: "Groq" | "Gemini") {
+  return res.status(503).json({
+    ok: false,
+    success: false,
+    error: "ai_not_configured",
+    message: `AI unavailable — server not configured (${provider} key missing on the server).`,
+  });
+}
+
+function badPayload(res: Response, message: string) {
+  return res.status(400).json({ ok: false, success: false, error: "invalid_payload", message });
+}
+
+class UpstreamError extends Error {}
+
+async function groqChat(args: {
+  system: string;
+  user: string;
+  temperature?: number;
+  maxTokens?: number;
+  json?: boolean;
+}): Promise<string> {
+  const apiKey = process.env.GROQ_API_KEY;
+  if (!apiKey) throw new UpstreamError("not_configured");
+  const resp = await fetchWithTimeout(
+    "https://api.groq.com/openai/v1/chat/completions",
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
+      body: JSON.stringify({
+        model: GROQ_CHAT_MODEL,
+        messages: [
+          { role: "system", content: args.system },
+          { role: "user", content: args.user },
+        ],
+        temperature: args.temperature ?? 0.5,
+        max_tokens: args.maxTokens ?? 1024,
+        ...(args.json ? { response_format: { type: "json_object" } } : {}),
+      }),
+    },
+    20_000,
+  );
+  if (!resp.ok) {
+    logger.warn({ status: resp.status }, "Groq chat request rejected");
+    throw new UpstreamError(`groq_http_${resp.status}`);
+  }
+  const data: unknown = await resp.json().catch(() => null);
+  const text = (data as { choices?: Array<{ message?: { content?: unknown } }> })?.choices?.[0]?.message
+    ?.content;
+  if (typeof text !== "string" || text.trim().length === 0) {
+    throw new UpstreamError("groq_empty_response");
+  }
+  return text;
+}
+
+async function geminiVision(args: {
+  prompt: string;
+  base64Data: string;
+  mimeType: string;
+  maxTokens?: number;
+}): Promise<string> {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey) throw new UpstreamError("not_configured");
+  const resp = await fetchWithTimeout(
+    `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(GEMINI_MODEL)}:generateContent`,
+    {
+      method: "POST",
+      // Key in header, not the URL query string (URLs end up in logs).
+      headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
+      body: JSON.stringify({
+        contents: [
+          {
+            parts: [
+              { text: args.prompt },
+              { inline_data: { mime_type: args.mimeType, data: args.base64Data } },
+            ],
+          },
+        ],
+        generationConfig: { temperature: 0.2, maxOutputTokens: args.maxTokens ?? 1024 },
+      }),
+    },
+    30_000,
+  );
+  if (!resp.ok) {
+    logger.warn({ status: resp.status }, "Gemini vision request rejected");
+    throw new UpstreamError(`gemini_http_${resp.status}`);
+  }
+  const data: unknown = await resp.json().catch(() => null);
+  const text = (
+    data as { candidates?: Array<{ content?: { parts?: Array<{ text?: unknown }> } }> }
+  )?.candidates?.[0]?.content?.parts?.[0]?.text;
+  if (typeof text !== "string" || text.trim().length === 0) {
+    throw new UpstreamError("gemini_empty_response");
+  }
+  return text;
+}
+
+function parseJsonObject(text: string): Record<string, unknown> | null {
+  try {
+    const parsed: unknown = JSON.parse(text.replace(/```json|```/g, "").trim());
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+function upstreamFailure(res: Response, err: unknown, what: string) {
+  logger.warn({ err: err instanceof Error ? err.message : String(err) }, `${what} failed`);
+  return res.status(502).json({
+    ok: false,
+    success: false,
+    error: "ai_upstream_failed",
+    message: "AI unavailable right now. Please try again in a moment.",
+  });
+}
+
+// ─── Chat ────────────────────────────────────────────────────────────────────
 
 export interface ClinicalContext {
   condition?: string | null;
@@ -17,159 +182,84 @@ export interface ClinicalContext {
   medications?: Array<{ name: string; dosage: string; frequency: string }>;
 }
 
-/**
- * Sanitizes and de-identifies protected health information (PHI) before LLM egress.
- */
-function sanitizeContext(ctx: ClinicalContext) {
+function num(value: unknown, fallback: number, min: number, max: number): number {
+  const n = typeof value === "number" && Number.isFinite(value) ? value : fallback;
+  return Math.min(max, Math.max(min, n));
+}
+
+/** Validate/coerce client context; name/weight/height are never forwarded. */
+function sanitizeContext(raw: unknown): Required<Omit<ClinicalContext, "userName" | "weight" | "height">> {
+  const ctx = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
+  const readings = Array.isArray(ctx.recentReadings) ? ctx.recentReadings.slice(0, 10) : [];
+  const medications = Array.isArray(ctx.medications) ? ctx.medications.slice(0, 30) : [];
   return {
-    condition: ctx.condition || "chronic health management",
-    adherence: ctx.adherence ?? 100,
-    riskLevel: ctx.riskLevel ?? 0,
-    age: ctx.age ? `${ctx.age}yo` : "Adult",
-    lowThreshold: ctx.lowThreshold ?? 70,
-    highThreshold: ctx.highThreshold ?? 180,
-    medications: (ctx.medications || []).map((m) => `${m.name} (${m.dosage})`),
-    recentVitals: (ctx.recentReadings || []).slice(0, 5).map((r) =>
-      `${r.type}: ${r.value}${r.secondary ? `/${r.secondary}` : ""} mmHg/mgdL`
-    ),
+    condition: boundedString(ctx.condition, 60),
+    recentReadings: readings
+      .filter((r): r is Record<string, unknown> => Boolean(r) && typeof r === "object")
+      .map((r) => ({
+        value: num(r.value, 0, 0, 2000),
+        timestamp: num(r.timestamp, 0, 0, Number.MAX_SAFE_INTEGER),
+        type: r.type === "bp" ? ("bp" as const) : ("glucose" as const),
+        secondary: typeof r.secondary === "number" ? num(r.secondary, 0, 0, 500) : undefined,
+      })),
+    adherence: num(ctx.adherence, 100, 0, 100),
+    riskLevel: num(ctx.riskLevel, 0, 0, 100),
+    age: num(ctx.age, 0, 0, 130),
+    lowThreshold: num(ctx.lowThreshold, 70, 20, 400),
+    highThreshold: num(ctx.highThreshold, 180, 50, 600),
+    medications: medications
+      .filter((m): m is Record<string, unknown> => Boolean(m) && typeof m === "object")
+      .map((m) => ({
+        name: boundedString(m.name, 80) ?? "medication",
+        dosage: boundedString(m.dosage, 40) ?? "",
+        frequency: boundedString(m.frequency, 40) ?? "",
+      })),
   };
 }
 
-/**
- * Deterministic clinical fallback when external LLM is offline or unconfigured.
- */
-function getDeterministicResponse(message: string, ctx: ClinicalContext): { text: string; suggestions: string[] } {
-  const m = message.toLowerCase();
-  const cond = ctx.condition?.replace("_", " ") || "general wellness";
+router.post(
+  "/ai/chat",
+  optionalAuth(),
+  aiLimit,
+  asyncHandler(async (req, res) => {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const message = boundedString(body.message, 4000);
+    if (!message) return badPayload(res, "message is required.");
+    if (!process.env.GROQ_API_KEY) return aiNotConfigured(res, "Groq");
 
-  if (/\bmed|medication|pill|dose\b/.test(m)) {
-    return {
-      text: `For ${cond}, adherence to scheduled times is critical. Your logged adherence is ${ctx.adherence ?? 100}%. Always take doses with plenty of water and discuss any side effects with your prescribing clinician.`,
-      suggestions: ["Side effects?", "When to take?", "Log my dose"],
-    };
-  }
+    const ctx = sanitizeContext(body.context);
+    const condition = (ctx.condition ?? "chronic health management").replace(/_/g, " ");
+    const systemPrompt = `You are HEEDKEA, a health companion for ${condition}.
+Profile: ${ctx.age ? `${Math.round(ctx.age)} years old` : "adult"}; targets low=${ctx.lowThreshold}, high=${ctx.highThreshold}; adherence ${Math.round(ctx.adherence)}%.
+Medications: ${ctx.medications.map((m) => `${m.name} (${m.dosage})`).join(", ") || "none documented"}.
+Recent readings: ${
+      ctx.recentReadings
+        .slice(0, 5)
+        .map((r) => `${r.type}: ${r.value}${r.secondary ? `/${r.secondary}` : ""}`)
+        .join(", ") || "none logged"
+    }.
 
-  if (/\btrend|pattern|how am i\b/.test(m)) {
-    const readings = ctx.recentReadings || [];
-    if (!readings.length) {
-      return {
-        text: "Please log 2-3 readings so I can calculate your baseline trend and provide clinically relevant insights.",
-        suggestions: ["Log glucose", "Log blood pressure"],
-      };
+RULES:
+1. Informational only. Do NOT diagnose or change medication doses.
+2. If glucose is below 70 mg/dL or above 250 mg/dL, or BP above 180/120 mmHg, advise urgent clinical contact or the local emergency number (112 in Ghana).
+3. Be concise, empathetic and evidence-based. Do not claim to predict future readings.`;
+
+    try {
+      const text = await groqChat({ system: systemPrompt, user: message, temperature: 0.5 });
+      return res.json({
+        ok: true,
+        text,
+        source: "cloud",
+        suggestions: ["Explain my trend", "Diet advice", "Medication tips"],
+      });
+    } catch (err) {
+      return upstreamFailure(res, err, "AI chat");
     }
-    const avg = Math.round(readings.reduce((s, r) => s + r.value, 0) / readings.length);
-    return {
-      text: `Your recent readings average ${avg}. For ${cond}, staying within your targets (Low: ${ctx.lowThreshold ?? 70}, High: ${ctx.highThreshold ?? 180}) helps avoid long-term complications.`,
-      suggestions: ["Diet tips", "Exercise recommendations"],
-    };
-  }
+  }),
+);
 
-  if (/\bdiet|food|eat|carb|sugar|sodium\b/.test(m)) {
-    return {
-      text: "Prioritize low-glycemic complex carbohydrates, lean proteins, and fiber. Staying hydrated significantly blunts post-meal glucose spikes and supports vascular elasticity.",
-      suggestions: ["What carbs are best?", "Meal planning tips"],
-    };
-  }
+// ─── Drug interactions ───────────────────────────────────────────────────────
 
-  return {
-    text: `Hello! I'm your HEEDKEA health companion for ${cond}. I can explain vital trends, medication schedules, and lifestyle support. How can I assist you today?`,
-    suggestions: ["How's my trend?", "Medication review", "Diet guidelines"],
-  };
-}
-
-/**
- * POST /api/ai/chat
- * HIPAA-Compliant LLM Proxy with De-identification & Clinical Guardrails
- */
-router.post("/ai/chat", async (req, res) => {
-  const { message, context, clientApiKey } = req.body as {
-    message?: string;
-    context?: ClinicalContext;
-    clientApiKey?: string;
-  };
-
-  if (!message) {
-    return res.status(400).json({ error: "message is required" });
-  }
-
-  const apiKey = clientApiKey || process.env.GROQ_API_KEY || process.env.EXPO_PUBLIC_GROQ_API_KEY;
-  const ctx = context || {};
-  const sanitized = sanitizeContext(ctx);
-
-  if (!apiKey || apiKey === "your_groq_key_here") {
-    const fallback = getDeterministicResponse(message, ctx);
-    return res.json({
-      text: fallback.text,
-      source: "local",
-      suggestions: fallback.suggestions,
-    });
-  }
-
-  const systemPrompt = `You are HEEDKEA, an institutional-grade Clinical Decision Support (CDS) companion.
-Patient De-identified Profile:
-- Age: ${sanitized.age}
-- Clinical Condition: ${sanitized.condition}
-- Targets: Low Target = ${sanitized.lowThreshold}, High Target = ${sanitized.highThreshold}
-- Active Medications: ${sanitized.medications.join(", ") || "None documented"}
-- Recent Observations: ${sanitized.recentVitals.join(", ") || "No recent vitals"}
-- Current Adherence: ${sanitized.adherence}%
-
-MANDATORY CLINICAL GUARDRAILS:
-1. You are a non-diagnostic informational tool. Do NOT formulate diagnoses or prescribe medication dose changes.
-2. If glucose is dangerously low (<70 mg/dL) or critically high (>250 mg/dL), or BP is hypertensive crisis (>180/120 mmHg), immediately advise emergency care or urgent clinical contact.
-3. Be concise, empathetic, medically precise, and evidence-based (ADA/AHA guidelines).`;
-
-  try {
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 12000);
-
-    const groqRes = await fetch("https://api.groq.com/openai/v1/chat/completions", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${apiKey}`,
-      },
-      body: JSON.stringify({
-        model: "llama-3.3-70b-versatile",
-        messages: [
-          { role: "system", content: systemPrompt },
-          { role: "user", content: message },
-        ],
-        temperature: 0.5,
-        max_tokens: 1024,
-      }),
-      signal: controller.signal,
-    });
-    clearTimeout(timeoutId);
-
-    if (!groqRes.ok) {
-      throw new Error(`Groq API returned HTTP ${groqRes.status}`);
-    }
-
-    const data: any = await groqRes.json();
-    const text = data?.choices?.[0]?.message?.content;
-
-    if (!text) throw new Error("Empty response from AI engine");
-
-    return res.json({
-      text,
-      source: "cloud",
-      suggestions: ["Explain my trend", "Diet advice", "Medication tips"],
-    });
-  } catch (err: any) {
-    logger.warn({ error: err?.message }, "Groq AI Proxy failed, returning deterministic response");
-    const fallback = getDeterministicResponse(message, ctx);
-    return res.json({
-      text: fallback.text,
-      source: "local",
-      suggestions: fallback.suggestions,
-    });
-  }
-});
-
-/**
- * Standard formulary interaction database for instant, deterministic safety cross-checks
- */
 const FORMULARY_INTERACTIONS = [
   { drugs: ["warfarin", "aspirin"], severity: "major", description: "Both increase bleeding risk. Combined use significantly elevates risk of serious hemorrhage.", recommendation: "Avoid combination unless prescribed by a specialist. Monitor INR closely." },
   { drugs: ["metformin", "alcohol"], severity: "moderate", description: "Alcohol combined with metformin increases risk of lactic acidosis.", recommendation: "Limit alcohol consumption significantly while taking metformin." },
@@ -178,41 +268,39 @@ const FORMULARY_INTERACTIONS = [
   { drugs: ["spironolactone", "lisinopril"], severity: "major", description: "Dual blockade of aldosterone pathway carries elevated risk of severe hyperkalemia.", recommendation: "Frequent potassium and creatinine monitoring is mandatory." },
   { drugs: ["metformin", "iodinated contrast"], severity: "major", description: "Contrast-induced nephropathy can lead to severe metformin accumulation and lactic acidosis.", recommendation: "Hold metformin 48 hours prior to contrast imaging; verify baseline renal labs before resumption." },
   { drugs: ["insulin", "alcohol"], severity: "major", description: "Alcohol blocks hepatic gluconeogenesis, producing prolonged and unpredictable hypoglycemia.", recommendation: "Do not consume alcohol on an empty stomach. Ensure carbohydrate ingestion." },
-  { drugs: ["glipizide", "fluconazole"], severity: "major", description: "CYP2C9 inhibition by fluconazole markedly increases sulfonylurea levels, causing profound hypoglycemia.", recommendation: "Reduce sulfonylurea dosage and monitor glucose closely." },
+  { drugs: ["glipizide", "fluconazole"], severity: "major", description: "CYP2C9 inhibition by fluconazole markedly increases sulfonylurea levels, causing profound hypoglycemia.", recommendation: "Monitor glucose closely; dose reduction is typically required." },
   { drugs: ["empagliflozin", "furosemide"], severity: "moderate", description: "Combined osmotic and loop diuresis elevates dehydration and acute orthostatic hypotension risk.", recommendation: "Ensure adequate fluid intake and monitor daily sitting/standing BP." },
-  { drugs: ["metoprolol", "insulin"], severity: "moderate", description: "Beta-blockers blunt autonomic signs of hypoglycemia (tremor, palpitations), masking acute lows.", recommendation: "Rely on continuous CGM alarms or scheduled fingersticks rather than symptoms." },
+  { drugs: ["metoprolol", "insulin"], severity: "moderate", description: "Beta-blockers blunt autonomic signs of hypoglycemia (tremor, palpitations), masking acute lows.", recommendation: "Rely on scheduled fingersticks rather than symptoms." },
   { drugs: ["clopidogrel", "omeprazole"], severity: "major", description: "Omeprazole inhibits CYP2C19 activation of clopidogrel, increasing thrombotic risk.", recommendation: "Switch to pantoprazole or famotidine per physician consultation." },
   { drugs: ["amlodipine", "simvastatin"], severity: "moderate", description: "Amlodipine increases systemic simvastatin exposure, elevating myopathy risk.", recommendation: "Limit simvastatin to 20mg daily or switch to atorvastatin/rosuvastatin." },
-];
+] as const;
 
-/**
- * POST /api/ai/drug-interactions
- * Formulary + LLM Drug-Drug Interaction Safety Verification
- */
-router.post("/ai/drug-interactions", async (req, res) => {
-  const { newDrug, existingDrugs, clientApiKey } = req.body as {
-    newDrug?: string;
-    existingDrugs?: string[];
-    clientApiKey?: string;
-  };
+const DRUG_DISCLAIMER =
+  "Non-diagnostic information only. This check cannot confirm a combination is safe — always consult your prescribing physician or pharmacist before starting, adjusting, or stopping medications.";
 
-  if (!newDrug) {
-    return res.status(400).json({ error: "newDrug is required" });
-  }
+/** Whole-word/phrase match — "aspirin" must not match inside another word. */
+export function mentionsDrug(text: string, drug: string): boolean {
+  const escaped = drug.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`\\b${escaped}\\b`, "i").test(text);
+}
 
-  const existing = Array.isArray(existingDrugs) ? existingDrugs : [];
-  const n = newDrug.toLowerCase();
-  const existingLower = existing.map((d) => d.toLowerCase());
-  const foundInteractions: any[] = [];
-
-  // 1. Run deterministic formulary scan
+export function formularyCheck(newDrug: string, existingDrugs: string[]) {
+  const interactions: Array<{
+    drug1: string;
+    drug2: string;
+    severity: string;
+    description: string;
+    recommendation: string;
+  }> = [];
   for (const known of FORMULARY_INTERACTIONS) {
     const [d1, d2] = known.drugs;
-    const matchesNew = n.includes(d1) || n.includes(d2);
-    const matchesExisting = existingLower.some((e) => e.includes(d1) || e.includes(d2));
-    if (matchesNew && matchesExisting) {
-      const matchedExisting = existing.find((e) => e.toLowerCase().includes(d1) || e.toLowerCase().includes(d2)) ?? existing[0];
-      foundInteractions.push({
+    // The pair must actually cross new ↔ existing, in either order. The old
+    // substring version matched e.g. new=warfarin against existing=warfarin.
+    const matchedExisting =
+      (mentionsDrug(newDrug, d1) && existingDrugs.find((e) => mentionsDrug(e, d2))) ||
+      (mentionsDrug(newDrug, d2) && existingDrugs.find((e) => mentionsDrug(e, d1)));
+    if (matchedExisting) {
+      interactions.push({
         drug1: newDrug,
         drug2: matchedExisting,
         severity: known.severity,
@@ -221,172 +309,406 @@ router.post("/ai/drug-interactions", async (req, res) => {
       });
     }
   }
+  return interactions;
+}
 
-  const disclaimer = "⚠️ Non-diagnostic clinical decision support. Always consult your prescribing physician or pharmacist before initiating, adjusting, or discontinuing medications.";
+const LIMITED_SUMMARY =
+  "This check only covers a small built-in list of well-known interactions. Finding nothing here does NOT mean the combination is safe — ask your pharmacist or prescriber before starting it.";
 
-  // If deterministic formulary caught interactions or no API key, return immediately
-  const apiKey = clientApiKey || process.env.GROQ_API_KEY || process.env.EXPO_PUBLIC_GROQ_API_KEY;
-  if (foundInteractions.length > 0 || !apiKey || apiKey === "your_groq_key_here") {
-    const hasSerious = foundInteractions.some((i) => i.severity === "major" || i.severity === "contraindicated");
-    return res.json({
-      success: true,
-      newDrug,
-      existingDrugs: existing,
-      interactions: foundInteractions,
-      hasSeriousInteractions: hasSerious,
-      disclaimer,
-      summary: foundInteractions.length === 0
-        ? `No standard high-risk interactions identified between ${newDrug} and your documented medications.`
-        : `${foundInteractions.length} interaction(s) detected for ${newDrug}. ${hasSerious ? "⚠️ Severe interaction identified — consult your physician promptly." : "Review recommendations below."}`,
-    });
-  }
+router.post(
+  "/ai/drug-interactions",
+  optionalAuth(),
+  aiLimit,
+  asyncHandler(async (req, res) => {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const newDrug = boundedString(body.newDrug, 120);
+    if (!newDrug) return badPayload(res, "newDrug is required.");
+    const existingDrugs = Array.isArray(body.existingDrugs)
+      ? body.existingDrugs
+          .map((d) => boundedString(d, 120))
+          .filter((d): d is string => Boolean(d))
+          .slice(0, 30)
+      : [];
 
-  // 2. Query cloud LLM for novel or uncached combinations
-  try {
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 10000);
-
-    const groqRes = await fetch("https://api.groq.com/openai/v1/chat/completions", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${apiKey}`,
-      },
-      body: JSON.stringify({
-        model: "llama-3.3-70b-versatile",
-        messages: [
-          {
-            role: "system",
-            content: `You are an institutional clinical pharmacist AI. Analyze drug-drug interactions between a new drug and current medications.
-Return ONLY valid JSON with this shape:
-{
-  "interactions": [
-    {
-      "drug1": string,
-      "drug2": string,
-      "severity": "none" | "minor" | "moderate" | "major" | "contraindicated",
-      "description": string,
-      "recommendation": string
-    }
-  ],
-  "summary": string
-}`
-          },
-          {
-            role: "user",
-            content: `New Medication: ${newDrug}\nCurrent Medications: ${existing.join(", ")}`
-          }
-        ],
-        temperature: 0.1,
-        max_tokens: 1024,
-      }),
-      signal: controller.signal,
-    });
-    clearTimeout(timeoutId);
-
-    if (groqRes.ok) {
-      const data: any = await groqRes.json();
-      const content = data?.choices?.[0]?.message?.content || "";
-      const cleanJson = content.replace(/```json|```/g, "").trim();
-      const parsed = JSON.parse(cleanJson);
-      const llmInteractions = Array.isArray(parsed.interactions) ? parsed.interactions : [];
-      const hasSerious = llmInteractions.some((i: any) => i.severity === "major" || i.severity === "contraindicated");
-
-      return res.json({
+    const formulary = formularyCheck(newDrug, existingDrugs);
+    const respond = (interactions: typeof formulary, source: string, summary: string) =>
+      res.json({
+        ok: true,
         success: true,
         newDrug,
-        existingDrugs: existing,
-        interactions: llmInteractions,
-        hasSeriousInteractions: hasSerious,
-        disclaimer,
-        summary: parsed.summary || (llmInteractions.length === 0 ? "No significant interactions detected." : "Potential interactions found."),
+        existingDrugs,
+        interactions,
+        hasSeriousInteractions: interactions.some(
+          (i) => i.severity === "major" || i.severity === "contraindicated",
+        ),
+        disclaimer: DRUG_DISCLAIMER,
+        summary,
+        source,
+      });
+
+    if (formulary.length > 0) {
+      return respond(
+        formulary,
+        "formulary",
+        `${formulary.length} known interaction(s) detected for ${newDrug}. Review the warnings below and talk to your prescriber or pharmacist before starting it.`,
+      );
+    }
+    if (!process.env.GROQ_API_KEY || existingDrugs.length === 0) {
+      return respond([], "formulary", LIMITED_SUMMARY);
+    }
+
+    try {
+      const text = await groqChat({
+        system: `You are a clinical pharmacist assistant. Analyze drug-drug interactions between a new drug and current medications.
+Return ONLY valid JSON: {"interactions":[{"drug1":string,"drug2":string,"severity":"minor"|"moderate"|"major"|"contraindicated","description":string,"recommendation":string}]}
+Only list interactions you are confident about. An empty list means none found, not that the combination is proven safe.`,
+        user: `New medication: ${newDrug}\nCurrent medications: ${existingDrugs.join(", ")}`,
+        temperature: 0.1,
+        json: true,
+      });
+      const parsed = parseJsonObject(text);
+      const rawList = Array.isArray(parsed?.interactions) ? parsed.interactions : [];
+      const severities = new Set(["minor", "moderate", "major", "contraindicated"]);
+      const interactions = rawList
+        .filter((i): i is Record<string, unknown> => Boolean(i) && typeof i === "object")
+        .map((i) => ({
+          drug1: boundedString(i.drug1, 120) ?? newDrug,
+          drug2: boundedString(i.drug2, 120) ?? "",
+          severity: severities.has(String(i.severity)) ? String(i.severity) : "moderate",
+          description: boundedString(i.description, 600) ?? "",
+          recommendation: boundedString(i.recommendation, 600) ?? "",
+        }))
+        .filter((i) => i.drug2 && i.description)
+        .slice(0, 20);
+      return respond(
+        interactions,
+        "cloud",
+        interactions.length > 0
+          ? `${interactions.length} possible interaction(s) found for ${newDrug}. Review below and confirm with your prescriber or pharmacist.`
+          : LIMITED_SUMMARY,
+      );
+    } catch (err) {
+      logger.warn({ err: err instanceof Error ? err.message : String(err) }, "AI drug check failed; formulary only");
+      return respond([], "formulary", `The AI check is unavailable right now. ${LIMITED_SUMMARY}`);
+    }
+  }),
+);
+
+// ─── Digital twin (deterministic heuristic — labelled as such) ──────────────
+
+router.post(
+  "/ai/digital-twin",
+  optionalAuth(),
+  aiLimit,
+  asyncHandler(async (req, res) => {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const scenarioRaw =
+      body.scenario && typeof body.scenario === "object" ? (body.scenario as Record<string, unknown>) : {};
+    const scenario = {
+      carbsGrams: num(scenarioRaw.carbsGrams, 45, 0, 300),
+      exerciseMinutes: num(scenarioRaw.exerciseMinutes, 20, 0, 300),
+      sleepHours: num(scenarioRaw.sleepHours, 7, 0, 16),
+      medicationTaken: scenarioRaw.medicationTaken !== false,
+      stressLevel: num(scenarioRaw.stressLevel, 2, 1, 5),
+      mealType: boundedString(scenarioRaw.mealType, 30) ?? "medium",
+      timeOfDay: boundedString(scenarioRaw.timeOfDay, 30) ?? "afternoon",
+    };
+    const condition = boundedString(body.condition, 60) ?? "type_2_diabetes";
+    const baseline = num(body.baselineValue, 120, 30, 600);
+
+    const disclaimer =
+      "Educational simulation only — a simple heuristic, not a prediction of your actual readings. Do not use for medication or insulin dosing.";
+    const carbEffect = scenario.carbsGrams * 1.2;
+    const exerciseEffect = -(scenario.exerciseMinutes * 1.5);
+    const medicationEffect = scenario.medicationTaken ? -15 : 10;
+    const stressEffect = (scenario.stressLevel - 1) * 8;
+
+    const predictions: Array<{ hourOffset: number; predictedValue: number; confidence: number }> = [];
+    let peakOffset = 0;
+    for (let h = 0; h <= 8; h++) {
+      let offset = 0;
+      if (h === 1) offset = carbEffect * 0.6;
+      else if (h === 2) offset = carbEffect * 0.4 + exerciseEffect * 0.3;
+      else if (h === 3) offset = medicationEffect + exerciseEffect * 0.4 + carbEffect * 0.2;
+      else if (h === 4) offset = stressEffect * 0.5 + exerciseEffect * 0.3;
+      else if (h >= 5) offset = peakOffset * (1 - (h - 4) * 0.2);
+      if (h <= 4) peakOffset = offset;
+      const val = Math.max(50, Math.min(400, Math.round(baseline + offset)));
+      predictions.push({ hourOffset: h, predictedValue: val, confidence: h < 3 ? 0.6 : 0.4 });
+    }
+    const values = predictions.map((p) => p.predictedValue);
+    const peak = Math.max(...values);
+    const trough = Math.min(...values);
+    const peakHour = predictions.findIndex((p) => p.predictedValue === peak);
+    const troughHour = predictions.findIndex((p) => p.predictedValue === trough);
+    const overallRisk: "safe" | "caution" | "danger" =
+      peak > 250 || trough < 60 ? "danger" : peak > 180 || trough < 80 ? "caution" : "safe";
+
+    return res.json({
+      ok: true,
+      success: true,
+      source: "local-heuristic",
+      scenario,
+      condition,
+      baselineValue: baseline,
+      predictions,
+      peakValue: peak,
+      peakHour,
+      troughValue: trough,
+      troughHour,
+      overallRisk,
+      disclaimer,
+      narrative:
+        overallRisk === "safe"
+          ? "This rough simulation stays in a stable range. It is not a prediction — keep checking with your meter."
+          : overallRisk === "caution"
+            ? `This rough simulation ${peak > 180 ? "rises above 180" : "dips below 80"} around hour ${peak > 180 ? peakHour : troughHour}. Check with your meter rather than trusting the simulation.`
+            : `This rough simulation reaches extreme values (${peak > 250 ? "high spike" : "low crash"}). Treat it as a prompt to check your real reading and talk to your clinician.`,
+      actionTips:
+        overallRisk === "safe"
+          ? ["Continue your daily routine.", "Maintain adequate hydration."]
+          : peak > 180
+            ? ["Consider smaller carb portions or higher fiber.", "A 15-minute post-meal walk can help."]
+            : ["Keep fast-acting carbohydrates on hand.", "Re-check glucose with a meter."],
+    });
+  }),
+);
+
+// ─── Vision: meal scan / lab analysis / glucometer OCR ──────────────────────
+
+const VISION_PROMPTS: Record<string, { prompt: string; maxTokens: number }> = {
+  food: {
+    prompt:
+      'You are a nutritionist. Analyze this meal image. Estimate the food items, total calories, total carbohydrates in grams, total sodium in milligrams, and a brief portion size. Respond ONLY in JSON: {"food":"string","calories":number,"carbsGrams":number,"sodiumMg":number,"portionSize":"string"}. Be conservative with estimates.',
+    maxTokens: 512,
+  },
+  lab: {
+    prompt: `You are an expert laboratory technician. Analyze this lab result document.
+Extract the key biomarkers (like HbA1c, Cholesterol, Glucose, Creatinine, etc.).
+For each marker, provide the name, value, unit, and a flag (normal/low/high/critical) based on typical reference ranges, with a simple explanation.
+Respond ONLY in JSON: {"summary":"string","markers":[{"name":"string","value":"string","unit":"string","flag":"normal|low|high|critical","explanation":"string"}],"physicianNote":"string (what to ask their doctor)","recommendation":"string"}`,
+    maxTokens: 2048,
+  },
+  glucometer: {
+    prompt: `You are a medical device OCR specialist. Analyze this photo of a medical device display.
+Identify the device (glucometer, bp_monitor, or unknown), read the exact numeric value(s) shown, and report the unit printed on screen (mg/dL, mmol/L, or mmHg; null if not visible). For BP monitors read systolic/diastolic.
+Respond ONLY in JSON: {"deviceType":"glucometer|bp_monitor|unknown","primaryValue":number|null,"secondaryValue":number|null,"unit":"mg/dL|mmol/L|mmHg"|null,"confidence":"high|medium|low","rawText":"string"}`,
+    maxTokens: 512,
+  },
+};
+
+const VISION_MIME_TYPES = new Set(["image/jpeg", "image/png", "image/webp", "application/pdf"]);
+const MAX_BASE64_CHARS = 9_500_000; // ~7 MB decoded; JSON body cap is the outer bound
+
+async function handleVision(kind: string, reqBody: unknown, res: Response) {
+  const spec = VISION_PROMPTS[kind];
+  if (!spec) return badPayload(res, "kind must be one of: food, lab, glucometer.");
+  const body = (reqBody ?? {}) as Record<string, unknown>;
+  const base64Data = typeof body.base64Data === "string" ? body.base64Data : "";
+  const mimeType = boundedString(body.mimeType, 60) ?? "image/jpeg";
+  if (!base64Data) return badPayload(res, "base64Data is required.");
+  if (base64Data.length > MAX_BASE64_CHARS) {
+    return res.status(413).json({
+      ok: false,
+      success: false,
+      error: "payload_too_large",
+      message: "Image is too large. Try a smaller or lower-resolution photo.",
+    });
+  }
+  if (!/^[A-Za-z0-9+/=\s]+$/.test(base64Data.slice(0, 4096))) {
+    return badPayload(res, "base64Data is not valid base64.");
+  }
+  if (!VISION_MIME_TYPES.has(mimeType)) return badPayload(res, "Unsupported file type.");
+  if (mimeType === "application/pdf" && kind !== "lab") {
+    return badPayload(res, "PDF documents are only supported for lab analysis.");
+  }
+  if (!process.env.GEMINI_API_KEY) return aiNotConfigured(res, "Gemini");
+
+  try {
+    const text = await geminiVision({
+      prompt: spec.prompt,
+      base64Data,
+      mimeType,
+      maxTokens: spec.maxTokens,
+    });
+    const parsed = parseJsonObject(text);
+    if (!parsed) return upstreamFailure(res, new Error("vision_unparseable"), "AI vision");
+    return res.json({ ok: true, success: true, source: "cloud", ...parsed });
+  } catch (err) {
+    return upstreamFailure(res, err, "AI vision");
+  }
+}
+
+router.post(
+  "/ai/vision",
+  optionalAuth(),
+  visionLimit,
+  asyncHandler(async (req, res) => {
+    const kind = boundedString((req.body as Record<string, unknown>)?.kind, 30) ?? "";
+    return handleVision(kind, req.body, res);
+  }),
+);
+
+// Lab alias — same handler, kind fixed server-side.
+router.post(
+  "/ai/lab",
+  optionalAuth(),
+  visionLimit,
+  asyncHandler(async (req, res) => handleVision("lab", req.body, res)),
+);
+
+// ─── Voice: transcription, voice-log parsing, burnout journal ───────────────
+
+const AUDIO_MIME_TYPES = new Set([
+  "audio/m4a",
+  "audio/mp4",
+  "audio/x-m4a",
+  "audio/mpeg",
+  "audio/wav",
+  "audio/x-wav",
+  "audio/webm",
+  "audio/ogg",
+]);
+
+router.post(
+  "/ai/transcribe",
+  optionalAuth(),
+  transcribeLimit,
+  asyncHandler(async (req, res) => {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const audioBase64 = typeof body.audioBase64 === "string" ? body.audioBase64 : "";
+    const mimeType = boundedString(body.mimeType, 60) ?? "audio/m4a";
+    if (!audioBase64) return badPayload(res, "audioBase64 is required.");
+    if (audioBase64.length > MAX_BASE64_CHARS) {
+      return res.status(413).json({
+        ok: false,
+        success: false,
+        error: "payload_too_large",
+        message: "Recording is too large. Try a shorter recording.",
       });
     }
-  } catch (err: any) {
-    logger.warn({ error: err?.message }, "Groq drug interaction check failed, falling back to formulary");
-  }
+    if (!AUDIO_MIME_TYPES.has(mimeType)) return badPayload(res, "Unsupported audio type.");
+    if (!process.env.GROQ_API_KEY) return aiNotConfigured(res, "Groq");
 
-  return res.json({
-    success: true,
-    newDrug,
-    existingDrugs: existing,
-    interactions: foundInteractions,
-    hasSeriousInteractions: false,
-    disclaimer,
-    summary: `Formulary check completed. No known critical interactions detected between ${newDrug} and your documented medications.`,
-  });
-});
+    let bytes: Buffer;
+    try {
+      bytes = Buffer.from(audioBase64, "base64");
+    } catch {
+      return badPayload(res, "audioBase64 is not valid base64.");
+    }
+    if (bytes.length === 0) return badPayload(res, "Recording is empty.");
 
-/**
- * POST /api/ai/digital-twin
- * Digital Twin Simulation Proxy with physiological bounds
- */
-router.post("/ai/digital-twin", async (req, res) => {
-  const { scenario, condition, baselineValue, recentReadings, clientApiKey } = req.body as {
-    scenario?: any;
-    condition?: string;
-    baselineValue?: number;
-    recentReadings?: number[];
-    clientApiKey?: string;
-  };
+    const extension = mimeType.includes("wav")
+      ? "wav"
+      : mimeType.includes("mpeg")
+        ? "mp3"
+        : mimeType.includes("webm")
+          ? "webm"
+          : mimeType.includes("ogg")
+            ? "ogg"
+            : "m4a";
+    const form = new FormData();
+    form.append("file", new Blob([new Uint8Array(bytes)], { type: mimeType }), `recording.${extension}`);
+    form.append("model", GROQ_TRANSCRIBE_MODEL);
+    form.append("response_format", "json");
 
-  const cond = condition || "type_2_diabetes";
-  const baseline = typeof baselineValue === "number" ? baselineValue : 120;
-  const sc = scenario || { carbsGrams: 45, exerciseMinutes: 20, sleepHours: 7, medicationTaken: true, stressLevel: 2, mealType: "medium", timeOfDay: "afternoon" };
-  const values = Array.isArray(recentReadings) ? recentReadings : [baseline];
+    try {
+      const resp = await fetchWithTimeout(
+        "https://api.groq.com/openai/v1/audio/transcriptions",
+        {
+          method: "POST",
+          headers: { Authorization: `Bearer ${process.env.GROQ_API_KEY}` },
+          body: form,
+        },
+        30_000,
+      );
+      if (!resp.ok) {
+        logger.warn({ status: resp.status }, "Groq transcription rejected");
+        return upstreamFailure(res, new Error(`groq_http_${resp.status}`), "Transcription");
+      }
+      const data: unknown = await resp.json().catch(() => null);
+      const text = (data as { text?: unknown })?.text;
+      if (typeof text !== "string") return upstreamFailure(res, new Error("empty_transcript"), "Transcription");
+      return res.json({ ok: true, success: true, text });
+    } catch (err) {
+      return upstreamFailure(res, err, "Transcription");
+    }
+  }),
+);
 
-  const disclaimer = "⚠️ Educational simulation only. Not a medical device or predictive calculator of actual metabolic outcomes. Do not use for medication or insulin dosing.";
+router.post(
+  "/ai/parse-voice",
+  optionalAuth(),
+  aiLimit,
+  asyncHandler(async (req, res) => {
+    const transcript = boundedString((req.body as Record<string, unknown>)?.transcript, 2000);
+    if (!transcript) return badPayload(res, "transcript is required.");
+    if (!process.env.GROQ_API_KEY) return aiNotConfigured(res, "Groq");
+    try {
+      const text = await groqChat({
+        system: `You extract health-log values from spoken text.
+Return ONLY JSON: {"glucose":number|null,"glucoseUnit":"mg/dL"|"mmol/L"|null,"systolic":number|null,"diastolic":number|null,"food":string|null,"notes":string|null}
+Glucose: report the number exactly as spoken and its unit if stated; do not convert. Blood pressure is systolic/diastolic. Use null for anything not clearly stated — never guess a number from unrelated context.`,
+        user: transcript,
+        temperature: 0,
+        maxTokens: 256,
+        json: true,
+      });
+      const parsed = parseJsonObject(text);
+      if (!parsed) return upstreamFailure(res, new Error("parse_unparseable"), "Voice parsing");
+      return res.json({ ok: true, success: true, ...parsed });
+    } catch (err) {
+      return upstreamFailure(res, err, "Voice parsing");
+    }
+  }),
+);
 
-  // Local physiological heuristic model
-  const carbEffect = (sc.carbsGrams || 0) * 1.2;
-  const exerciseEffect = -((sc.exerciseMinutes || 0) * 1.5);
-  const medicationEffect = sc.medicationTaken ? -15 : 10;
-  const stressEffect = ((sc.stressLevel || 2) - 1) * 8;
+const SENTIMENTS = new Set(["positive", "neutral", "negative", "distressed"]);
 
-  const pts: Array<{ hourOffset: number; predictedValue: number; confidence: number }> = [];
-  for (let h = 0; h <= 8; h++) {
-    let val = baseline;
-    if (h === 1) val += carbEffect * 0.6;
-    if (h === 2) val += carbEffect * 0.4 + exerciseEffect * 0.3;
-    if (h === 3) val += medicationEffect + exerciseEffect * 0.4;
-    if (h === 4) val += stressEffect * 0.5 + exerciseEffect * 0.3;
-    if (h >= 5) val = baseline + (val - baseline) * (1 - (h - 4) * 0.15);
-    val = Math.max(50, Math.min(400, Math.round(val)));
-    pts.push({ hourOffset: h, predictedValue: val, confidence: h < 3 ? 0.75 : 0.55 });
-  }
-
-  const predValues = pts.map((p) => p.predictedValue);
-  const peak = Math.max(...predValues);
-  const trough = Math.min(...predValues);
-  const peakHour = pts.findIndex((p) => p.predictedValue === peak);
-  const troughHour = pts.findIndex((p) => p.predictedValue === trough);
-  const overallRisk: "safe" | "caution" | "danger" =
-    peak > 250 || trough < 60 ? "danger" : peak > 180 || trough < 80 ? "caution" : "safe";
-
-  return res.json({
-    success: true,
-    scenario: sc,
-    condition: cond,
-    baselineValue: baseline,
-    predictions: pts,
-    peakValue: peak,
-    peakHour,
-    troughValue: trough,
-    troughHour,
-    overallRisk,
-    disclaimer,
-    narrative: overallRisk === "safe"
-      ? "Your simulated scenario looks stable based on your parameters."
-      : overallRisk === "caution"
-      ? `Watch out — your glucose may ${peak > 180 ? "spike above 180" : "dip below 80"} around hour ${peak > 180 ? peakHour : troughHour}.`
-      : `High risk scenario. Glucose is projected to reach extreme values (${peak > 250 ? "high spike" : "low crash"}).`,
-    actionTips: overallRisk === "safe"
-      ? ["Continue your daily routine.", "Maintain adequate hydration."]
-      : peak > 180
-      ? ["Consider smaller carb portions or higher fiber.", "A 15-minute post-meal walk helps blunt insulin resistance."]
-      : ["Keep fast-acting carbohydrates on hand.", "Re-check glucose with a meter."],
-  });
-});
+router.post(
+  "/ai/burnout",
+  optionalAuth(),
+  aiLimit,
+  asyncHandler(async (req, res) => {
+    const transcript = boundedString((req.body as Record<string, unknown>)?.transcript, 4000);
+    if (!transcript) return badPayload(res, "transcript is required.");
+    if (!process.env.GROQ_API_KEY) return aiNotConfigured(res, "Groq");
+    try {
+      const text = await groqChat({
+        system: `You analyze the emotional state in a chronic-disease patient's voice journal entry.
+Burnout score: 1 (thriving) to 10 (severe burnout/crisis).
+Return ONLY JSON: {"burnoutScore":number,"sentiment":"positive"|"neutral"|"negative"|"distressed","themes":[string],"insight":"1-2 warm, empathetic sentences"}`,
+        user: `Journal entry: "${transcript}"`,
+        temperature: 0.3,
+        maxTokens: 512,
+        json: true,
+      });
+      const parsed = parseJsonObject(text);
+      if (!parsed) return upstreamFailure(res, new Error("burnout_unparseable"), "Burnout analysis");
+      // Validate every field — an unvalidated sentiment crashed the client.
+      const burnoutScore = Math.round(num(parsed.burnoutScore, 4, 1, 10));
+      const sentiment = SENTIMENTS.has(String(parsed.sentiment)) ? String(parsed.sentiment) : "neutral";
+      const themes = Array.isArray(parsed.themes)
+        ? parsed.themes
+            .map((t) => boundedString(t, 40))
+            .filter((t): t is string => Boolean(t))
+            .slice(0, 6)
+        : [];
+      const insight =
+        boundedString(parsed.insight, 600) ??
+        "Thanks for checking in. Consistency in journaling builds resilience over time.";
+      return res.json({
+        ok: true,
+        success: true,
+        burnoutScore,
+        sentiment,
+        themes: themes.length > 0 ? themes : ["general"],
+        insight,
+      });
+    } catch (err) {
+      return upstreamFailure(res, err, "Burnout analysis");
+    }
+  }),
+);
 
 export default router;
-

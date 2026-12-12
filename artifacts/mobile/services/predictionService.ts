@@ -1,4 +1,5 @@
 import { ConditionType } from "@/constants/conditions";
+import { aiPost } from "@/lib/aiClient";
 
 export interface Prediction {
   forecast: string;
@@ -6,49 +7,56 @@ export interface Prediction {
   confidence: number;
   patternFound?: string;
   actionTip: string;
+  disclaimer: string;
 }
+
+export const PREDICTION_DISCLAIMER =
+  "This is an estimate based on your logged readings, not a prediction or medical advice. It can be wrong. Always confirm with a real measurement and follow your clinician's plan.";
 
 export async function generatePrediction(
   condition: ConditionType,
   readings: any[],
-  apiKey: string
+  _legacyApiKeyIgnored?: string
 ): Promise<Prediction> {
+  readings = (readings ?? []).filter((r: any) => r && Number.isFinite(r.value) && r.value > 0);
   if (readings.length < 5) {
     return {
-      forecast: "Insufficient data to predict. Keep logging!",
+      forecast: "Not enough data for an estimate yet. Keep logging!",
       riskLevel: 'low',
       confidence: 0,
-      actionTip: "Log at least 5 readings to unlock AI forecasting."
+      actionTip: "Log at least 5 readings to see pattern estimates.",
+      disclaimer: PREDICTION_DISCLAIMER
     };
   }
 
   try {
-    const prompt = `You are a medical predictive analyst. Analyze these recent readings for a ${condition.replace('_', ' ')} patient:
+    const prompt = `You summarise patterns in self-logged readings. You are not a medical device and must not present estimates as facts or give dosing advice. Analyze these recent readings for a ${condition.replace('_', ' ')} patient:
 ${JSON.stringify(readings.slice(0, 20))}
 
-Predict the most likely challenge for the next 24 hours. 
+Describe patterns that might be worth watching over the next 24 hours, phrased as possibilities (e.g. 'you may notice...'), never as certainties or percentages of risk. 
 Consider time of day patterns and value stability.
 Respond ONLY in JSON: {"forecast": "string", "riskLevel": "low|moderate|elevated|critical", "confidence": 0-1, "patternFound": "string", "actionTip": "string"}`;
 
-    const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${apiKey}`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        contents: [{ parts: [{ text: prompt }] }]
-      }),
-    });
-
-    const data = await response.json();
-    const text = data.candidates[0].content.parts[0].text;
+    const data = await aiPost<{ text?: string }>("/api/ai/chat", { message: prompt.slice(0, 3900), context: { condition } }, 30_000);
+    const text = data.text ?? "";
     const cleanJson = text.replace(/```json|```/g, "").trim();
-    return JSON.parse(cleanJson);
+    const parsed = JSON.parse(cleanJson);
+    return {
+      forecast: typeof parsed.forecast === 'string' ? parsed.forecast : 'No clear pattern in recent readings.',
+      riskLevel: ['low','moderate','elevated','critical'].includes(parsed.riskLevel) ? parsed.riskLevel : 'low',
+      confidence: typeof parsed.confidence === 'number' ? Math.min(0.8, Math.max(0, parsed.confidence)) : 0,
+      patternFound: typeof parsed.patternFound === 'string' ? parsed.patternFound : undefined,
+      actionTip: typeof parsed.actionTip === 'string' ? parsed.actionTip : 'Keep logging and confirm with real measurements.',
+      disclaimer: PREDICTION_DISCLAIMER,
+    };
   } catch (err) {
     console.error("Prediction Error:", err);
     return {
-      forecast: "AI forecasting is temporarily unavailable.",
+      forecast: "Pattern estimates are temporarily unavailable.",
       riskLevel: 'low',
       confidence: 0,
-      actionTip: "Check your internet connection or API key."
+      actionTip: "Check your internet connection, or try again later.",
+      disclaimer: PREDICTION_DISCLAIMER
     };
   }
 }

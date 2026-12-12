@@ -22,6 +22,9 @@ import { getConditionConfig, SetupQuestion } from "@/constants/conditions";
 const YEAR_NOW = new Date().getFullYear();
 const YEARS = Array.from({ length: 60 }, (_, i) => YEAR_NOW - i);
 
+// Only ask what the app actually uses. Height/doctor details live in
+// Settings; unused condition questions (complications, exercise, family
+// history...) are not collected here.
 const PERSONAL_QUESTIONS: SetupQuestion[] = [
   {
     id: "name",
@@ -35,29 +38,19 @@ const PERSONAL_QUESTIONS: SetupQuestion[] = [
   {
     id: "age",
     question: "How old are you?",
-    subtitle: "Helps calibrate risk predictions for your age group",
+    subtitle: "HEEDKEA is for adults aged 18 and over",
     type: "number_input",
     key: "age",
     unit: "years",
-    min: 1,
+    min: 18,
     max: 120,
     placeholder: "45",
     required: true,
   },
   {
-    id: "height",
-    question: "What's your height?",
-    type: "number_input",
-    key: "height",
-    unit: "cm",
-    min: 50,
-    max: 250,
-    placeholder: "170",
-  },
-  {
     id: "caregiver_name",
     question: "Who should we contact in an emergency?",
-    subtitle: "A trusted person we can notify on your behalf",
+    subtitle: "Optional. Only add someone who has agreed to receive alerts about your readings.",
     type: "text_input",
     key: "caregiverName",
     placeholder: "Their name (optional)",
@@ -65,41 +58,40 @@ const PERSONAL_QUESTIONS: SetupQuestion[] = [
   {
     id: "caregiver_phone",
     question: "Their phone number",
-    subtitle: "Critical alerts will reach them. Optional but recommended.",
+    subtitle: "Critical alerts may include your reading, and SOS may include your location. Optional but recommended.",
     type: "text_input",
     key: "caregiverPhone",
-    placeholder: "+1 555 000 0000",
-  },
-  {
-    id: "doctor_name",
-    question: "What is your doctor's name?",
-    subtitle: "Your physician's name for your profile",
-    type: "text_input",
-    key: "doctorName",
-    placeholder: "Dr. Smith (optional)",
-  },
-  {
-    id: "doctor_phone",
-    question: "What is your doctor's phone number?",
-    subtitle: "Used to call them quickly from the dashboard",
-    type: "text_input",
-    key: "doctorPhone",
-    placeholder: "+1 555 000 0000 (optional)",
+    placeholder: "+233 24 000 0000 (optional)",
   },
   {
     id: "caregiver_method",
     question: "How should we contact them?",
-    subtitle: "Choose what feels right for your loved one",
+    subtitle: "Your preferred way to reach them in an emergency",
     type: "single_choice",
     key: "caregiverContactMethod",
     options: [
-      { value: "sms", label: "Text message (SMS)", subtitle: "Most reliable for quick alerts", icon: "chatbox" },
-      { value: "call", label: "Phone call", subtitle: "Auto-dial for critical alerts", icon: "call" },
-      { value: "both", label: "Both — text & call", subtitle: "Maximum coverage", icon: "alert-circle" },
+      { value: "sms", label: "Text message (SMS)", subtitle: "Alert by SMS/email where configured", icon: "chatbox" },
+      { value: "call", label: "Phone call", subtitle: "HEEDKEA prompts you to call — it does not auto-dial", icon: "call" },
+      { value: "both", label: "Both — text & call", subtitle: "Text alert plus a prompt to call", icon: "alert-circle" },
       { value: "in_app", label: "In-app only", subtitle: "Don't notify externally", icon: "phone-portrait" },
     ],
   },
 ];
+
+const GLUCOSE_UNIT_QUESTION: SetupQuestion = {
+  id: "glucose_unit",
+  question: "Which unit does your meter or lab use?",
+  subtitle: "Ghana labs usually report mmol/L. You can change this later in Settings.",
+  type: "single_choice",
+  key: "glucoseUnit",
+  options: [
+    { value: "mmol/L", label: "mmol/L", subtitle: "Common in Ghana (e.g. 5.5)", icon: "water" },
+    { value: "mg/dL", label: "mg/dL", subtitle: "Common on some meters (e.g. 99)", icon: "water-outline" },
+  ],
+};
+
+// Condition questions whose answers the app actually reads.
+const USED_CONDITION_KEYS = new Set(["diagnosisYear", "weight", "bpTarget"]);
 
 export default function SetupScreen() {
   const colors = useColors();
@@ -107,9 +99,16 @@ export default function SetupScreen() {
   const { condition, updateProfile } = useApp();
   const config = getConditionConfig(condition ?? "type2_diabetes");
 
-  const allQuestions = [...PERSONAL_QUESTIONS, ...config.setupQuestions];
+  const isDiabetes = condition === "type1_diabetes" || condition === "type2_diabetes";
+  const allQuestions = [
+    ...PERSONAL_QUESTIONS.slice(0, 2),
+    ...(isDiabetes ? [GLUCOSE_UNIT_QUESTION] : []),
+    ...config.setupQuestions.filter((q) => USED_CONDITION_KEYS.has(q.key)),
+    ...PERSONAL_QUESTIONS.slice(2),
+  ];
   const [currentIndex, setCurrentIndex] = useState(0);
-  const [answers, setAnswers] = useState<Record<string, string | string[]>>({});
+  const [answers, setAnswers] = useState<Record<string, string | string[]>>({ glucoseUnit: "mmol/L" });
+  const [error, setError] = useState("");
   const [textVal, setTextVal] = useState("");
   const [numberVal, setNumberVal] = useState("");
   const [selectedYear, setSelectedYear] = useState(YEAR_NOW - 5);
@@ -140,7 +139,11 @@ export default function SetupScreen() {
   const canProceed = () => {
     if (!current.required) return true;
     if (current.type === "text_input") return textVal.trim().length > 0;
-    if (current.type === "number_input") return numberVal.length > 0;
+    if (current.type === "number_input") {
+      const n = parseInt(numberVal, 10);
+      if (current.key === "age") return n >= 18 && n <= 120;
+      return numberVal.length > 0 && (current.min == null || n >= current.min) && (current.max == null || n <= current.max);
+    }
     if (current.type === "single_choice") return !!answers[current.key];
     if (current.type === "multiple_choice") return multiSel.length > 0;
     return true;
@@ -165,6 +168,15 @@ export default function SetupScreen() {
   };
 
   const handleNext = (overrideVal?: string) => {
+    if (current.key === "age" && overrideVal === undefined) {
+      const n = parseInt(numberVal, 10);
+      if (!(n >= 18 && n <= 120)) {
+        setError("HEEDKEA is for adults aged 18 and over. Please check the age you entered.");
+        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
+        return;
+      }
+    }
+    setError("");
     const val = overrideVal !== undefined ? overrideVal : collectAnswer();
     if (!val && current.required && current.type !== "single_choice") {
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
@@ -229,6 +241,7 @@ export default function SetupScreen() {
     if (finalAnswers.doctorPhone) u.doctorPhone = finalAnswers.doctorPhone as string;
     if (finalAnswers.doctorName) u.doctorName = finalAnswers.doctorName as string;
     if (finalAnswers.caregiverContactMethod) u.caregiverContactMethod = finalAnswers.caregiverContactMethod as string;
+    if (finalAnswers.glucoseUnit) u.glucoseUnit = finalAnswers.glucoseUnit as string;
     if (finalAnswers.diagnosisYear) u.diagnosisYear = parseInt(finalAnswers.diagnosisYear as string);
     if (finalAnswers.bpTarget === "130_80") { u.bpSystolicTarget = 130; u.bpDiastolicTarget = 80; }
     else if (finalAnswers.bpTarget === "140_90") { u.bpSystolicTarget = 140; u.bpDiastolicTarget = 90; }
@@ -292,6 +305,11 @@ export default function SetupScreen() {
           {current.subtitle && (
             <Text style={[styles.subtitle, { color: colors.mutedForeground }]}>{current.subtitle}</Text>
           )}
+          {error ? (
+            <Text style={{ fontSize: 14, fontFamily: "Inter_500Medium", color: colors.destructive }} accessibilityLiveRegion="polite">
+              {error}
+            </Text>
+          ) : null}
 
           {/* Single choice */}
           {current.type === "single_choice" && (
@@ -371,7 +389,10 @@ export default function SetupScreen() {
                 placeholderTextColor={colors.mutedForeground}
                 returnKeyType="done"
                 onSubmitEditing={() => handleNext()}
-                autoCapitalize="words"
+                autoCapitalize={current.key === "caregiverPhone" ? "none" : "words"}
+                keyboardType={current.key === "caregiverPhone" ? "phone-pad" : "default"}
+                autoComplete={current.key === "caregiverPhone" ? "tel" : current.key === "name" ? "name" : "off"}
+                accessibilityLabel={current.question}
               />
             </View>
           )}

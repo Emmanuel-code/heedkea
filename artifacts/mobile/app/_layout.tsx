@@ -7,7 +7,6 @@ import {
   Inter_800ExtraBold,
   useFonts,
 } from "@expo-google-fonts/inter";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Stack, router } from "expo-router";
 import * as SplashScreen from "expo-splash-screen";
 import React, { useEffect, useRef } from "react";
@@ -22,8 +21,6 @@ import LockScreen from "./lock";
 import { NotificationBanner } from "@/components/NotificationBanner";
 
 SplashScreen.preventAutoHideAsync();
-
-const queryClient = new QueryClient();
 
 function RootLayoutNav() {
   const { isOnboarded, isAuthenticated, condition, isLoading, isLocked, lock, profile } = useApp();
@@ -130,11 +127,9 @@ export default function RootLayout() {
   return (
     <SafeAreaProvider>
       <ErrorBoundary>
-        <QueryClientProvider client={queryClient}>
-          <AppProvider>
-            <AppContent />
-          </AppProvider>
-        </QueryClientProvider>
+        <AppProvider>
+          <AppContent />
+        </AppProvider>
       </ErrorBoundary>
     </SafeAreaProvider>
   );

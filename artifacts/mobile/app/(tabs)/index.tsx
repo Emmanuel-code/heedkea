@@ -3,7 +3,7 @@ import * as Haptics from "expo-haptics";
 import { LinearGradient } from "expo-linear-gradient";
 import { router, useFocusEffect } from "expo-router";
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   Animated,
   Platform,
@@ -58,7 +58,7 @@ function getGlucoseCategory(value: number, low: number, high: number) {
   if (value < low) return { label: "Low", color: "#EF4444" };
   if (value > high + 40) return { label: "Very High", color: "#DC2626" };
   if (value > high) return { label: "High", color: "#F59E0B" };
-  return { label: "In Range", color: "#10B981" };
+  return { label: "In Range (all)", color: "#10B981" };
 }
 
 function DisplayGlucose({ value, unit }: { value?: number; unit: any }) {
@@ -93,7 +93,7 @@ function GlucoseHeroCard({
         <View style={styles.heroTop}>
           <View>
             <Text style={styles.heroLabel}>
-              {config.id === "type1_diabetes" ? "Blood Glucose" : "Current Glucose"}
+              {config.id === "type1_diabetes" ? "Latest Blood Glucose" : "Latest Glucose"}
             </Text>
             <View style={styles.heroValueRow}>
               <Text style={styles.heroValue}>
@@ -124,8 +124,8 @@ function GlucoseHeroCard({
         </View>
         <View style={styles.heroFooter}>
           {[
-            { val: `${inRangePct}%`, label: "In Range" },
-            { val: avgGlucose ? `${convertToDisplay(avgGlucose, profile.glucoseUnit)}` : "--", label: config.id === "type1_diabetes" ? `Avg ${profile.glucoseUnit}` : "Avg Today" },
+            { val: `${inRangePct}%`, label: "In Range (all)" },
+            { val: avgGlucose ? `${convertToDisplay(avgGlucose, profile.glucoseUnit)}` : "--", label: `Avg last 10 (${profile.glucoseUnit})` },
             { val: `${readingCount}`, label: "Readings" },
           ].map((stat, i) => (
             <React.Fragment key={stat.label}>
@@ -286,9 +286,14 @@ function HypotensionHeroCard({ config, latestBP, bpTrend, readingCount, pulseAni
 
 /* ─── Wellness Hero (General Wellness) ─── */
 function WellnessHeroCard({ config, adherence, hydrationCount, symptomCount, pulseAnim }: any) {
+  // Weights sum to 100: medication adherence 40 + hydration 40 + symptoms 20.
   const hydrationPoints = Math.min(Math.round((hydrationCount / 8) * 40), 40);
   const symptomPoints = symptomCount === 0 ? 20 : symptomCount <= 1 ? 10 : 0;
-  const score = Math.round((adherence || 0) * 0.4 + hydrationPoints + symptomPoints + 40); // Base score of 40 + factors
+  // No medications set up (adherence null) rescales the other components
+  // instead of scoring 0 for one that does not apply.
+  const score = adherence == null
+    ? Math.min(100, Math.round(((hydrationPoints + symptomPoints) / 60) * 100))
+    : Math.min(100, Math.round(adherence * 0.4 + hydrationPoints + symptomPoints));
 
   return (
     <Animated.View style={{ transform: [{ scale: pulseAnim }] }}>
@@ -392,7 +397,7 @@ function MindfulnessCard() {
   };
 
   return (
-    <GradientCard glass padding={20}>
+    <GradientCard padding={20}>
       <View style={styles.cardHeaderRow}>
         <View style={[styles.cardIcon, { backgroundColor: "#8B5CF6" + "20" }]}>
           <Ionicons name="leaf" size={20} color="#8B5CF6" />
@@ -438,49 +443,61 @@ function MindfulnessCard() {
 function InsulinReminderCard({ accentColor }: { accentColor: string }) {
   const colors = useColors();
   const { medications, toggleMedicationTaken } = useApp();
-  // ISSUE-008: Find an insulin medication to log against
   const insulinMed = medications.find((m) =>
     m.name.toLowerCase().includes("insulin") || m.type?.toLowerCase().includes("insulin")
   );
   const todayDate = new Date().toISOString().split("T")[0];
-  const [dosed, setDosed] = useState(insulinMed?.taken?.[todayDate]?.[0] ?? false);
+  const doseCount = insulinMed?.times?.length || 1;
+  const takenToday = insulinMed?.taken?.[todayDate] ?? [];
+  const nextDoseIndex = insulinMed
+    ? Array.from({ length: doseCount }, (_, i) => i).find((i) => !takenToday[i])
+    : undefined;
+  const allDosed = !!insulinMed && nextDoseIndex === undefined;
 
   const handleLogDose = () => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-    if (insulinMed) {
-      toggleMedicationTaken(insulinMed.id, todayDate, 0);
-      setDosed(!dosed);
-    } else {
-      setDosed(!dosed);
+    if (!insulinMed) {
+      router.push("/(tabs)/medication");
+      return;
+    }
+    if (nextDoseIndex !== undefined) {
+      toggleMedicationTaken(insulinMed.id, todayDate, nextDoseIndex);
     }
   };
 
   return (
-    <GradientCard glass padding={20}>
+    <GradientCard padding={20}>
       <View style={styles.cardHeaderRow}>
         <View style={[styles.cardIcon, { backgroundColor: "#6366F1" + "20" }]}>
           <Ionicons name="medical" size={20} color="#6366F1" />
         </View>
         <View style={{ flex: 1 }}>
-          <Text style={[styles.cardTitle, { color: colors.foreground }]}>Insulin Reminder</Text>
+          <Text style={[styles.cardTitle, { color: colors.foreground }]}>Insulin</Text>
           <Text style={[styles.cardSub, { color: colors.mutedForeground }]}>
-            {dosed ? "Bolus logged ✓" : "Bolus due if eating soon"}
+            {!insulinMed
+              ? "No insulin medication set up yet"
+              : allDosed
+              ? `All ${doseCount} scheduled dose${doseCount === 1 ? "" : "s"} marked taken today`
+              : `Dose ${(nextDoseIndex ?? 0) + 1} of ${doseCount} not yet marked taken`}
           </Text>
         </View>
         <TouchableOpacity
-          style={[styles.insulinBtn, { backgroundColor: dosed ? "#10B981" + "20" : "#6366F1" + "20", borderColor: dosed ? "#10B981" : "#6366F1" }]}
+          style={[styles.insulinBtn, { backgroundColor: allDosed ? "#10B981" + "20" : "#6366F1" + "20", borderColor: allDosed ? "#10B981" : "#6366F1", minHeight: 48 }]}
           onPress={handleLogDose}
+          disabled={allDosed}
+          accessibilityRole="button"
+          accessibilityLabel={!insulinMed ? "Add insulin in Medications" : allDosed ? "All insulin doses marked taken" : "Mark next insulin dose taken"}
         >
-          <Ionicons name={dosed ? "checkmark-circle" : "add-circle"} size={20} color={dosed ? "#10B981" : "#6366F1"} />
-          <Text style={[styles.insulinBtnText, { color: dosed ? "#10B981" : "#6366F1" }]}>
-            {dosed ? "Done" : "Log Dose"}
+          <Ionicons name={allDosed ? "checkmark-circle" : "add-circle"} size={20} color={allDosed ? "#10B981" : "#6366F1"} />
+          <Text style={[styles.insulinBtnText, { color: allDosed ? "#10B981" : "#6366F1" }]}>
+            {!insulinMed ? "Set Up" : allDosed ? "Done" : "Mark Taken"}
           </Text>
         </TouchableOpacity>
       </View>
       <View style={[styles.insulinTips, { backgroundColor: colors.muted }]}>
         {[
-          { icon: "time", text: "Rapid-acting insulin peaks in 1–3 hours" },
-          { icon: "restaurant", text: "Log meals to calibrate carb-to-insulin ratio" },
+          { icon: "time", text: "Rapid-acting insulin typically peaks in 1–3 hours" },
+          { icon: "restaurant", text: "Follow the dosing plan agreed with your clinician" },
         ].map((tip) => (
           <View key={tip.text} style={styles.insulinTipRow}>
             <Ionicons name={tip.icon as any} size={13} color={accentColor} />
@@ -525,12 +542,12 @@ function SymptomLogCard({ condition, accentColor }: { condition: string; accentC
     };
     
     const tips = selected.map(s => plans[s]).filter(Boolean);
-    if (tips.length === 0) return "Select symptoms to generate a customized AI nursing care plan.";
+    if (tips.length === 0) return "Select symptoms to see general self-care tips.";
     return tips.join(" ");
   };
 
   return (
-    <GradientCard glass padding={20}>
+    <GradientCard padding={20}>
       <View style={styles.cardHeaderRow}>
         <View style={[styles.cardIcon, { backgroundColor: accentColor + "20" }]}>
           <Ionicons name="body" size={20} color={accentColor} />
@@ -569,10 +586,10 @@ function SymptomLogCard({ condition, accentColor }: { condition: string; accentC
         <View style={[styles.nursingPlanBox, { backgroundColor: colors.muted, borderColor: colors.border }]}>
           <View style={{ flexDirection: "row", alignItems: "center", gap: 6, marginBottom: 6 }}>
             <Ionicons name="medical-outline" size={16} color={accentColor} />
-            <Text style={{ fontSize: 13, fontFamily: "Inter_700Bold", color: colors.foreground }}>AI Nursing Care Plan</Text>
+            <Text style={{ fontSize: 13, fontFamily: "Inter_700Bold", color: colors.foreground }}>General Self-Care Tips</Text>
           </View>
           <Text style={{ fontSize: 13, color: colors.mutedForeground, lineHeight: 18 }}>
-            {getAINursingPlan(logged)}
+            {getAINursingPlan(logged)} These are general tips, not medical advice. Seek care if symptoms are severe or new.
           </Text>
         </View>
       )}
@@ -645,7 +662,7 @@ function HydrationCard({ accentColor }: { accentColor: string }) {
   };
 
   return (
-    <GradientCard glass padding={20}>
+    <GradientCard padding={20}>
       <View style={styles.cardHeaderRow}>
         <View style={[styles.cardIcon, { backgroundColor: "#06B6D4" + "20" }]}>
           <Ionicons name="water" size={20} color="#06B6D4" />
@@ -693,13 +710,14 @@ function A1CTrackerCard({ condition, accentColor }: { condition: string; accentC
   useFocusEffect(
     React.useCallback(() => {
       AsyncStorage.getItem("latestA1C").then((data) => {
-        if (data) setA1c(JSON.parse(data));
-      });
+        if (!data) { setA1c(null); return; }
+        try { setA1c(JSON.parse(data)); } catch { setA1c(null); }
+      }).catch(() => setA1c(null));
     }, [])
   );
 
   return (
-    <GradientCard glass padding={20}>
+    <GradientCard padding={20}>
       <View style={styles.cardHeaderRow}>
         <View style={[styles.cardIcon, { backgroundColor: accentColor + "20" }]}>
           <Ionicons name="stats-chart" size={20} color={accentColor} />
@@ -743,16 +761,16 @@ function RiskCard({ condition, riskLevel, accentColor }: { condition: string; ri
   const colors = useColors();
 
   const riskLabels: Record<string, { title: string; subtitle: string }> = {
-    type1_diabetes: { title: "Hypoglycemia Risk", subtitle: "Next 2 hours · Based on recent readings" },
-    type2_diabetes: { title: "Glucose Spike Risk", subtitle: "Next 2 hours · Post-meal risk" },
-    hypertension: { title: "BP Spike Risk", subtitle: "Next 4 hours · Readings to discuss with your doctor" },
-    hypotension: { title: "Fainting / Dip Risk", subtitle: "Based on recent trends & symptoms" },
-    other: { title: "Health Risk Index", subtitle: "Combined vitals assessment" },
+    type1_diabetes: { title: "Low-Glucose Pattern", subtitle: "Based on readings you logged — not a prediction" },
+    type2_diabetes: { title: "High-Glucose Pattern", subtitle: "Based on readings you logged — not a prediction" },
+    hypertension: { title: "High-BP Pattern", subtitle: "Based on readings you logged — discuss with your doctor" },
+    hypotension: { title: "Low-BP Pattern", subtitle: "Based on readings you logged — not a prediction" },
+    other: { title: "Logged Vitals Summary", subtitle: "Based on readings you logged" },
   };
   const info = riskLabels[condition] ?? riskLabels.other;
 
   return (
-    <GradientCard glass padding={20}>
+    <GradientCard padding={20}>
       <View style={styles.riskHeader}>
         <View>
           <Text style={[styles.cardTitle, { color: colors.foreground }]}>{info.title}</Text>
@@ -762,43 +780,51 @@ function RiskCard({ condition, riskLevel, accentColor }: { condition: string; ri
           <Ionicons name="analytics" size={18} color={accentColor} />
         </View>
       </View>
-      <RiskGauge riskLevel={riskLevel} accentColor={accentColor} />
+      <RiskGauge riskLevel={riskLevel} accentColor={accentColor} metric={condition.includes("tension") ? "bp" : condition === "other" ? "wellness" : "glucose"} />
     </GradientCard>
   );
 }
 
 /* ─── Medication Adherence ─── */
-function MedicationCard({ adherence, accentColor }: { adherence: number; accentColor: string }) {
+function MedicationCard({ adherence, accentColor }: { adherence: number | null; accentColor: string }) {
   const colors = useColors();
 
   return (
-    <GradientCard glass padding={20}>
+    <GradientCard padding={20}>
       <View style={styles.adherenceHeader}>
         <View>
           <Text style={[styles.cardTitle, { color: colors.foreground }]}>Today's Medications</Text>
-          <Text style={[styles.cardSub, { color: colors.mutedForeground }]}>Adherence this session</Text>
+          <Text style={[styles.cardSub, { color: colors.mutedForeground }]}>Doses marked taken today</Text>
         </View>
         <TouchableOpacity onPress={() => router.push("/(tabs)/medication")}>
           <Text style={[styles.viewAll, { color: accentColor }]}>View All</Text>
         </TouchableOpacity>
       </View>
-      <View style={[styles.adherenceBar, { backgroundColor: colors.border }]}>
-        <View
-          style={[
-            styles.adherenceFill,
-            {
-              width: `${adherence}%` as any,
-              backgroundColor: adherence >= 80 ? "#10B981" : adherence >= 50 ? "#F59E0B" : "#EF4444",
-            },
-          ]}
-        />
-      </View>
-      <Text style={[styles.adherencePct, { color: colors.foreground }]}>
-        {adherence}%{" "}
-        <Text style={{ color: colors.mutedForeground, fontSize: 13, fontFamily: "Inter_400Regular" }}>
-          {adherence >= 80 ? "— on track" : adherence >= 50 ? "— needs attention" : "— missed doses"}
+      {adherence == null ? (
+        <Text style={{ fontSize: 14, fontFamily: "Inter_400Regular", color: colors.mutedForeground }}>
+          No medications set up yet. Add them in the Meds tab to track doses.
         </Text>
-      </Text>
+      ) : (
+        <>
+          <View style={[styles.adherenceBar, { backgroundColor: colors.border }]}>
+            <View
+              style={[
+                styles.adherenceFill,
+                {
+                  width: `${adherence}%` as any,
+                  backgroundColor: adherence >= 80 ? "#10B981" : adherence >= 50 ? "#F59E0B" : "#EF4444",
+                },
+              ]}
+            />
+          </View>
+          <Text style={[styles.adherencePct, { color: colors.foreground }]}>
+            {adherence}%{" "}
+            <Text style={{ color: colors.mutedForeground, fontSize: 13, fontFamily: "Inter_400Regular" }}>
+              {adherence >= 80 ? "— on track" : adherence >= 50 ? "— needs attention" : "— missed doses"}
+            </Text>
+          </Text>
+        </>
+      )}
     </GradientCard>
   );
 }
@@ -833,7 +859,7 @@ function DailyStatsCard({
     stats.push({ label: "BP Logs", value: `${bpReadings.length}`, icon: "list", color: "#6366F1" });
   }
 
-  stats.push({ label: "Medication", value: `${adherence}%`, icon: "medkit", color: "#14B8A6" });
+  stats.push({ label: "Medication", value: adherence == null ? "—" : `${adherence}%`, icon: "medkit", color: "#14B8A6" });
 
   if (!config.features.glucoseTracking && !config.features.bpTracking) {
     stats.push({ label: "Vitals Logged", value: `${glucoseReadings.length + bpReadings.length}`, icon: "analytics", color: accentColor });
@@ -843,7 +869,7 @@ function DailyStatsCard({
   const displayStats = stats.slice(0, 4);
 
   return (
-    <GradientCard glass padding={20}>
+    <GradientCard padding={20}>
       <Text style={[styles.cardTitle, { color: colors.foreground, marginBottom: 12 }]}>Daily Summary</Text>
       <View style={styles.statsGrid}>
         {displayStats.map((stat) => (
@@ -871,7 +897,7 @@ function RecentReadingsCard({ condition, bpReadings, glucoseReadings, profile, a
 
   if (!hasData) {
     return (
-      <GradientCard glass padding={24}>
+      <GradientCard padding={24}>
         <View style={{ alignItems: 'center', justifyContent: 'center', paddingVertical: 12 }}>
           <Ionicons name="folder-open-outline" size={48} color={colors.mutedForeground} style={{ opacity: 0.5, marginBottom: 12 }} />
           <Text style={[styles.cardTitle, { color: colors.foreground, textAlign: 'center', marginBottom: 6 }]}>No Readings Yet</Text>
@@ -890,7 +916,7 @@ function RecentReadingsCard({ condition, bpReadings, glucoseReadings, profile, a
   }
 
   return (
-    <GradientCard glass padding={16}>
+    <GradientCard padding={16}>
       <View style={styles.recentHeader}>
         <Text style={[styles.cardTitle, { color: colors.foreground }]}>Recent Readings</Text>
         <TouchableOpacity onPress={() => router.push("/(tabs)/history")}>
@@ -950,12 +976,14 @@ function SkeletonDashboard() {
   const pulseAnim = useRef(new Animated.Value(0.4)).current;
 
   useEffect(() => {
-    Animated.loop(
+    const loop = Animated.loop(
       Animated.sequence([
         Animated.timing(pulseAnim, { toValue: 1, duration: 1000, useNativeDriver: true }),
         Animated.timing(pulseAnim, { toValue: 0.4, duration: 1000, useNativeDriver: true })
       ])
-    ).start();
+    );
+    loop.start();
+    return () => loop.stop();
   }, [pulseAnim]);
 
   return (
@@ -1007,12 +1035,17 @@ export default function DashboardScreen() {
   } = useApp();
 
   const condConfig = getConditionConfig();
-  
-  if (!condConfig) {
-    return <SkeletonDashboard />;
-  }
 
-  const accentColor = condConfig.accentColor;
+  // All hooks run unconditionally, before any early return below.
+  const [showPremium, setShowPremium] = useState(false);
+  const [showVoiceLog, setShowVoiceLog] = useState(false);
+  const [showVisualFood, setShowVisualFood] = useState(false);
+  const [streakData, setStreakData] = useState<StreakData | null>(null);
+  const [dawnResult, setDawnResult] = useState<DawnPhenomenonResult | null>(null);
+  const [hydrationCount, setHydrationCount] = useState(0);
+  const [focusTick, setFocusTick] = useState(0);
+  const pulseAnim = useRef(new Animated.Value(1)).current;
+  const dawnKeyRef = useRef<string>("");
 
   const latestGlucose = getLatestGlucose();
   const latestBP = getLatestBP();
@@ -1020,116 +1053,124 @@ export default function DashboardScreen() {
   const bpTrend = getBPTrend();
   const riskLevel = getPrimaryRiskLevel();
   const adherence = getMedicationAdherence();
-  const unreadAlerts = alerts.filter((a) => !a.read);
 
-  const [showPremium, setShowPremium] = useState(false);
-  const [showVoiceLog, setShowVoiceLog] = useState(false);
-  const [showVisualFood, setShowVisualFood] = useState(false);
-  const [streakData, setStreakData] = useState<StreakData | null>(null);
-  const [dawnResult, setDawnResult] = useState<DawnPhenomenonResult | null>(null);
-  const [hydrationCount, setHydrationCount] = useState(0);
-  const [symptomCount, setSymptomCount] = useState(0);
-  const pulseAnim = useRef(new Animated.Value(1)).current;
+  const unreadAlerts = useMemo(() => alerts.filter((a) => !a.read), [alerts]);
+
+  // Symptom count for today, derived (not stale state set on focus).
+  const symptomCount = useMemo(() => {
+    const todayStart = new Date().setHours(0, 0, 0, 0);
+    let n = 0;
+    for (const entry of symptomEntries) {
+      if (entry.timestamp >= todayStart) n += entry.symptoms.length;
+    }
+    return n;
+  }, [symptomEntries, focusTick]);
+
+  // Derived stats in one memoized pass; no full-array scans per render.
+  const stats = useMemo(() => {
+    let inRangeCount = 0;
+    for (const r of glucoseReadings) {
+      if (r.value >= profile.lowThreshold && r.value <= profile.highThreshold) inRangeCount++;
+    }
+    const inRangePct = glucoseReadings.length > 0
+      ? Math.round((inRangeCount / glucoseReadings.length) * 100)
+      : 0;
+    const recentGlucose = glucoseReadings.slice(0, 10);
+    const avgGlucose = recentGlucose.length > 0
+      ? Math.round(recentGlucose.reduce((sum, r) => sum + r.value, 0) / recentGlucose.length)
+      : 0;
+    const recentBPs = bpReadings.slice(0, 10);
+    const avgSystolic = recentBPs.length > 0
+      ? Math.round(recentBPs.reduce((sum, r) => sum + r.systolic, 0) / recentBPs.length)
+      : 0;
+    const avgDiastolic = recentBPs.length > 0
+      ? Math.round(recentBPs.reduce((sum, r) => sum + r.diastolic, 0) / recentBPs.length)
+      : 0;
+    let inBPTarget = 0;
+    for (const r of recentBPs) {
+      if (r.systolic < profile.bpSystolicTarget && r.diastolic < profile.bpDiastolicTarget) inBPTarget++;
+    }
+    const inBPPct = recentBPs.length > 0 ? Math.round((inBPTarget / recentBPs.length) * 100) : 0;
+    return { inRangePct, avgGlucose, avgSystolic, avgDiastolic, inBPPct };
+  }, [glucoseReadings, bpReadings, profile.lowThreshold, profile.highThreshold, profile.bpSystolicTarget, profile.bpDiastolicTarget]);
+  const { inRangePct, avgGlucose, avgSystolic, avgDiastolic, inBPPct } = stats;
 
   useFocusEffect(
     React.useCallback(() => {
-      loadStreakData().then(setStreakData);
-      
+      setFocusTick((t) => t + 1); // refresh greeting/date/symptom window
+      loadStreakData().then(setStreakData).catch(() => {});
       const todayKey = `hydration_${new Date().toISOString().split("T")[0]}`;
-      AsyncStorage.getItem(todayKey).then((val) => {
-        if (val) setHydrationCount(parseInt(val, 10));
-        else setHydrationCount(0);
-      });
-
-      // Count symptoms logged today
-      const todayStart = new Date().setHours(0, 0, 0, 0);
-      const todaySympt = symptomEntries.filter(entry => entry.timestamp >= todayStart);
-      setSymptomCount(todaySympt.reduce((acc, curr) => acc + curr.symptoms.length, 0));
-
-      if (condConfig.features.glucoseTracking) {
-        if (glucoseReadings.length > 0) {
+      AsyncStorage.getItem(todayKey)
+        .then((val) => setHydrationCount(val ? parseInt(val, 10) || 0 : 0))
+        .catch(() => setHydrationCount(0));
+      if (condConfig?.features.glucoseTracking && glucoseReadings.length > 0) {
+        // Only re-run the dawn scan when the data actually changed.
+        const key = `${glucoseReadings.length}:${glucoseReadings[0]?.id ?? ""}`;
+        if (key !== dawnKeyRef.current) {
+          dawnKeyRef.current = key;
           setDawnResult(analyzeDawnPhenomenon(glucoseReadings));
         }
       } else {
         setDawnResult(null);
       }
-    }, [glucoseReadings, condConfig.features.glucoseTracking])
+    }, [glucoseReadings, condConfig?.features.glucoseTracking])
   );
 
   const isAbnormal =
     condition === "hypertension"
-      ? latestBP && latestBP.systolic >= 140
+      ? !!latestBP && latestBP.systolic >= 140
       : condition === "hypotension"
-      ? latestBP && latestBP.systolic < 90
-      : latestGlucose &&
+      ? !!latestBP && latestBP.systolic < 90
+      : !!latestGlucose &&
         (latestGlucose.value < profile.lowThreshold || latestGlucose.value > profile.highThreshold);
 
   useEffect(() => {
-    if (isAbnormal) {
-      const loop = Animated.loop(
-        Animated.sequence([
-          Animated.timing(pulseAnim, { toValue: 1.03, duration: 700, useNativeDriver: true }),
-          Animated.timing(pulseAnim, { toValue: 1, duration: 700, useNativeDriver: true }),
-        ])
-      );
-      loop.start();
-      return () => loop.stop();
+    if (!isAbnormal) {
+      pulseAnim.setValue(1);
+      return;
     }
-    pulseAnim.setValue(1);
-  }, [isAbnormal]);
+    const loop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(pulseAnim, { toValue: 1.03, duration: 700, useNativeDriver: true }),
+        Animated.timing(pulseAnim, { toValue: 1, duration: 700, useNativeDriver: true }),
+      ])
+    );
+    loop.start();
+    return () => loop.stop();
+  }, [isAbnormal, pulseAnim]);
 
-  const today = new Date().toLocaleDateString("en-US", { weekday: "long", month: "short", day: "numeric" });
-  const hour = new Date().getHours();
+  if (!condConfig) {
+    return <SkeletonDashboard />;
+  }
+
+  const accentColor = condConfig.accentColor;
+  // focusTick dependency keeps greeting/date fresh when returning to Home.
+  void focusTick;
+  const now = new Date();
+  const today = now.toLocaleDateString([], { weekday: "long", month: "short", day: "numeric" });
+  const hour = now.getHours();
   const greeting = hour < 12 ? "morning" : hour < 18 ? "afternoon" : "evening";
-
-  const inRangeCount = glucoseReadings.filter(
-    (r) => r.value >= profile.lowThreshold && r.value <= profile.highThreshold
-  ).length;
-  const inRangePct = glucoseReadings.length > 0
-    ? Math.round((inRangeCount / glucoseReadings.length) * 100)
-    : 0;
-  const avgGlucose = glucoseReadings.length > 0
-    ? Math.round(glucoseReadings.slice(0, 10).reduce((s, r) => s + r.value, 0) / Math.min(glucoseReadings.length, 10))
-    : 0;
-
-  const recentBPs = bpReadings.slice(0, 10);
-  const avgSystolic = recentBPs.length > 0
-    ? Math.round(recentBPs.reduce((s, r) => s + r.systolic, 0) / recentBPs.length)
-    : 0;
-  const avgDiastolic = recentBPs.length > 0
-    ? Math.round(recentBPs.reduce((s, r) => s + r.diastolic, 0) / recentBPs.length)
-    : 0;
-  const inBPTarget = recentBPs.filter(
-    (r) => r.systolic < profile.bpSystolicTarget && r.diastolic < profile.bpDiastolicTarget
-  ).length;
-  const inBPPct = recentBPs.length > 0 ? Math.round((inBPTarget / recentBPs.length) * 100) : 0;
 
   const cards = condConfig.dashboardCards.filter(card => {
     if (card === "insulin_reminder" || card === "glucose_hero") return condConfig.features.insulinTracking || condConfig.features.glucoseTracking;
     if (card === "bp_hero") return condConfig.features.bpTracking;
-    if (card === "hydration") return condConfig.features.bpTracking; // Simplified for now
+    if (card === "hydration") return condConfig.features.bpTracking;
     return true;
   });
 
   const activeQuickActions = condConfig.quickActions.filter(action => {
     if (!action.featureKey) return true;
-    
-    // Check if the feature is enabled in the config
     const featureEnabled = condConfig.features[action.featureKey];
     if (!featureEnabled) return false;
-
-    // Additional check based on user setup answers
     if (action.featureKey === "insulinTracking") {
       const usesInsulin = profile.conditionAnswers?.["uses_insulin"] !== "no";
       return usesInsulin;
     }
-    
     return true;
   });
 
   return (
     <View style={[styles.container, { backgroundColor: colors.background }]}>
-      <PremiumModal visible={showPremium} onClose={() => setShowPremium(false)} />
       {isOffline && (
         <View style={[styles.offlineBanner, { backgroundColor: colors.warning }]}>
           <Ionicons name="cloud-offline" size={14} color="#fff" />
@@ -1338,7 +1379,7 @@ export default function DashboardScreen() {
         {/* ── Feature Widgets ── */}
         {streakData && (
           <TouchableOpacity onPress={() => router.push("/(tabs)/streaks" as any)} style={{ marginTop: 8 }}>
-            <GradientCard glass padding={16}>
+            <GradientCard padding={16}>
               <View style={{ flexDirection: "row", alignItems: "center", gap: 14 }}>
                 <View style={{ width: 48, height: 48, borderRadius: 24, backgroundColor: streakData.currentStreak >= 3 ? "#F59E0B20" : colors.primary + "20", alignItems: "center", justifyContent: "center" }}>
                   <Ionicons name="flame" size={24} color={streakData.currentStreak >= 3 ? "#F59E0B" : colors.primary} />

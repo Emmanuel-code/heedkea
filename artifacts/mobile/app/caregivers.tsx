@@ -7,10 +7,11 @@ import {
   TouchableOpacity,
   TextInput,
   Alert,
-  FlatList,
-  Switch,
   Share,
   Linking,
+  Modal,
+  KeyboardAvoidingView,
+  Platform,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { router } from "expo-router";
@@ -23,7 +24,7 @@ import * as Haptics from "expo-haptics";
 export default function CaregiversScreen() {
   const colors = useColors();
   const insets = useSafeAreaInsets();
-  const { profile, updateProfile, isPro } = useApp();
+  const { profile, updateProfile, isPro, glucoseReadings, bpReadings } = useApp();
 
   const [isAdding, setIsAdding] = useState(false);
   const [newName, setNewName] = useState("");
@@ -31,8 +32,16 @@ export default function CaregiversScreen() {
   const [newEmail, setNewEmail] = useState("");
 
   const handleAdd = () => {
-    if (!newName || (!newPhone && !newEmail)) {
-      Alert.alert("Error", "Please provide a name and at least one contact method.");
+    if (!newName.trim() || (!newPhone.trim() && !newEmail.trim())) {
+      Alert.alert("Missing details", "Please provide a name and at least one contact method (email or phone).");
+      return;
+    }
+    if (newEmail.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(newEmail.trim())) {
+      Alert.alert("Check the email", "That email address does not look complete. Please check it and try again.");
+      return;
+    }
+    if (newPhone.trim() && newPhone.replace(/[^0-9]/g, "").length < 7) {
+      Alert.alert("Check the phone number", "That phone number looks too short. Include the country code, for example +233...");
       return;
     }
 
@@ -50,9 +59,9 @@ export default function CaregiversScreen() {
 
     const newCaregiver = {
       id: Date.now().toString(),
-      name: newName,
-      phone: newPhone,
-      email: newEmail,
+      name: newName.trim(),
+      phone: newPhone.trim(),
+      email: newEmail.trim(),
     };
 
     updateProfile({
@@ -64,6 +73,57 @@ export default function CaregiversScreen() {
     setNewEmail("");
     setIsAdding(false);
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+  };
+
+  // Build a real 30-day summary from the user's own readings. Nothing is
+  // sent by this function; it only produces the text the user then sends
+  // themselves from their email/SMS app.
+  const buildSummary = () => {
+    const cutoff = Date.now() - 30 * 24 * 60 * 60 * 1000;
+    const g = glucoseReadings.filter((r) => r.timestamp >= cutoff && r.value > 0);
+    const b = bpReadings.filter((r) => r.timestamp >= cutoff);
+    const lines = [
+      `HEEDKEA 30-day health summary${profile.name ? ` for ${profile.name}` : ""}`,
+      `Period: ${new Date(cutoff).toLocaleDateString()} - ${new Date().toLocaleDateString()}`,
+      "",
+    ];
+    if (g.length) {
+      const avg = Math.round(g.reduce((s, r) => s + r.value, 0) / g.length);
+      lines.push(`Glucose: ${g.length} readings, average ${avg} mg/dL, lowest ${Math.min(...g.map((r) => r.value))}, highest ${Math.max(...g.map((r) => r.value))}.`);
+    } else {
+      lines.push("Glucose: no readings logged in the last 30 days.");
+    }
+    if (b.length) {
+      const avgS = Math.round(b.reduce((s, r) => s + r.systolic, 0) / b.length);
+      const avgD = Math.round(b.reduce((s, r) => s + r.diastolic, 0) / b.length);
+      lines.push(`Blood pressure: ${b.length} readings, average ${avgS}/${avgD} mmHg.`);
+    } else {
+      lines.push("Blood pressure: no readings logged in the last 30 days.");
+    }
+    lines.push("", "Sent by the HEEDKEA user from their own device. This is a summary of self-logged readings, not a medical report.");
+    return lines.join("\n");
+  };
+
+  const handleSendSummary = async (item: { name: string; email?: string; phone?: string }) => {
+    const body = buildSummary();
+    const subject = "HEEDKEA 30-day health summary";
+    try {
+      if (item.email) {
+        const url = `mailto:${item.email}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+        if (!(await Linking.canOpenURL(url))) throw new Error("no-mail-app");
+        await Linking.openURL(url);
+        Alert.alert("Email app opened", `Your summary to ${item.name} is ready in your email app. Nothing has been sent yet — press Send there to send it.`);
+      } else if (item.phone) {
+        const url = `sms:${item.phone}${Platform.OS === "ios" ? "&" : "?"}body=${encodeURIComponent(body)}`;
+        if (!(await Linking.canOpenURL(url))) throw new Error("no-sms-app");
+        await Linking.openURL(url);
+        Alert.alert("Messages app opened", `Your summary to ${item.name} is ready in your messages app. Nothing has been sent yet — press Send there to send it.`);
+      } else {
+        Alert.alert("No contact details", `${item.name} has no email or phone number saved, so a summary cannot be sent to them.`);
+      }
+    } catch {
+      Alert.alert("Could not open sending app", "No email or messages app could be opened, so nothing was sent. You can copy your readings from History instead.");
+    }
   };
 
   const handleRemove = (id: string) => {
@@ -86,13 +146,15 @@ export default function CaregiversScreen() {
     <View style={[styles.container, { backgroundColor: colors.background }]}>
       {/* Header */}
       <View style={[styles.header, { paddingTop: insets.top + 8, borderBottomColor: colors.border }]}>
-        <TouchableOpacity onPress={() => router.back()} style={styles.backBtn}>
+        <TouchableOpacity onPress={() => router.back()} style={styles.backBtn} accessibilityRole="button" accessibilityLabel="Go back">
           <Ionicons name="arrow-back" size={24} color={colors.foreground} />
         </TouchableOpacity>
         <Text style={[styles.headerTitle, { color: colors.foreground }]}>Circle of Care</Text>
         <TouchableOpacity
           onPress={() => setIsAdding(true)}
           style={[styles.addBtn, { backgroundColor: colors.accent + '15' }]}
+          accessibilityRole="button"
+          accessibilityLabel="Add a caregiver"
         >
           <Ionicons name="add" size={22} color={colors.accent} />
         </TouchableOpacity>
@@ -102,7 +164,7 @@ export default function CaregiversScreen() {
         <View style={styles.introCard}>
           <Text style={[styles.introTitle, { color: colors.foreground }]}>Emergency Notifications</Text>
           <Text style={[styles.introSub, { color: colors.mutedForeground }]}>
-            These contacts will be notified instantly if we detect a critical health event.
+            When you log a critical reading, HEEDKEA can alert these contacts. Delivery depends on their phone, network, and the contact details you save — it is not guaranteed or instant.
           </Text>
         </View>
 
@@ -111,8 +173,10 @@ export default function CaregiversScreen() {
             <Ionicons name="people-outline" size={64} color={colors.muted} />
             <Text style={[styles.emptyText, { color: colors.mutedForeground }]}>No caregivers added yet.</Text>
             <TouchableOpacity
-              style={[styles.emptyAddBtn, { backgroundColor: colors.primary }]}
+              style={[styles.emptyAddBtn, { backgroundColor: "#0369A1" }]}
               onPress={() => setIsAdding(true)}
+              accessibilityRole="button"
+              accessibilityLabel="Add your first caregiver contact"
             >
               <Text style={styles.emptyAddBtnText}>Add Your First Contact</Text>
             </TouchableOpacity>
@@ -130,7 +194,7 @@ export default function CaregiversScreen() {
                     {item.email ? <Text style={[styles.cardDetail, { color: colors.mutedForeground }]}>{item.email}</Text> : null}
                     {item.phone ? <Text style={[styles.cardDetail, { color: colors.mutedForeground }]}>{item.phone}</Text> : null}
                   </View>
-                  <TouchableOpacity onPress={() => handleRemove(item.id)}>
+                  <TouchableOpacity onPress={() => handleRemove(item.id)} accessibilityRole="button" accessibilityLabel={`Remove ${item.name} from your care circle`} style={styles.iconBtn}>
                     <Ionicons name="trash-outline" size={20} color={colors.destructive} />
                   </TouchableOpacity>
                 </View>
@@ -138,10 +202,12 @@ export default function CaregiversScreen() {
                 <View style={{ marginTop: 16, borderTopWidth: 1, borderTopColor: colors.border, paddingTop: 16, gap: 12 }}>
                   {/* Viral Guardian Invite */}
                   <TouchableOpacity
-                    style={{ flexDirection: "row", alignItems: "center", gap: 10, backgroundColor: colors.accent + "12", padding: 10, borderRadius: 12 }}
+                    style={{ flexDirection: "row", alignItems: "center", gap: 10, backgroundColor: colors.accent + "12", padding: 10, borderRadius: 12, minHeight: 56 }}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Invite ${item.name} using your share sheet`}
                     onPress={async () => {
                       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-                      const inviteMessage = `Hi ${item.name}, I've added you to my Circle of Care on HEEDKEA. You can view my real-time vitals and receive emergency alerts if my glucose or BP enters a critical zone.\n\nDownload HEEDKEA: https://play.google.com/store/apps/details?id=com.heedkea.app`;
+                      const inviteMessage = `Hi ${item.name}, I've added you to my Circle of Care on HEEDKEA, the app I use to track my glucose and blood pressure. If I log a critical reading, HEEDKEA may alert you using the contact details I saved.\n\nDownload HEEDKEA: https://play.google.com/store/apps/details?id=com.heedkea.app`;
 
                       try {
                         await Share.share({
@@ -157,39 +223,36 @@ export default function CaregiversScreen() {
                       <Ionicons name="paper-plane" size={16} color={colors.accent} />
                     </View>
                     <View style={{ flex: 1 }}>
-                      <Text style={{ fontSize: 13, fontFamily: "Inter_700Bold", color: colors.foreground }}>Send Guardian Invite</Text>
-                      <Text style={{ fontSize: 11, fontFamily: "Inter_400Regular", color: colors.mutedForeground }}>Share magic link via WhatsApp or SMS</Text>
+                      <Text style={{ fontSize: 14, fontFamily: "Inter_700Bold", color: colors.foreground }}>Invite via Share Sheet</Text>
+                      <Text style={{ fontSize: 12, fontFamily: "Inter_400Regular", color: colors.mutedForeground }}>Opens your share sheet — nothing is sent until you choose an app and send it</Text>
                     </View>
                     <Ionicons name="share-social" size={16} color={colors.accent} />
                   </TouchableOpacity>
 
                   <TouchableOpacity
-                    style={{ flexDirection: "row", alignItems: "center", gap: 8 }}
-                    onPress={() => {
-                      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-                      Alert.alert("Report Sent", `A comprehensive 30-day health report has been sent to ${item.name}'s email.`);
-                    }}
+                    style={{ flexDirection: "row", alignItems: "center", gap: 8, minHeight: 48 }}
+                    onPress={() => handleSendSummary(item)}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Send a 30-day health summary to ${item.name} using your email or messages app`}
                   >
                     <View style={{ width: 32, height: 32, borderRadius: 16, backgroundColor: colors.primary + "20", alignItems: "center", justifyContent: "center" }}>
                       <Ionicons name="document-text" size={16} color={colors.primary} />
                     </View>
-                    <Text style={{ flex: 1, fontSize: 14, fontFamily: "Inter_600SemiBold", color: colors.foreground }}>Send 30-Day Health Report</Text>
+                    <Text style={{ flex: 1, fontSize: 14, fontFamily: "Inter_600SemiBold", color: colors.foreground }}>Send 30-Day Summary{item.email ? " by Email" : item.phone ? " by SMS" : ""}</Text>
                     <Ionicons name="chevron-forward" size={16} color={colors.mutedForeground} />
                   </TouchableOpacity>
 
-                  <TouchableOpacity
-                    style={{ flexDirection: "row", alignItems: "center", gap: 8 }}
-                    onPress={() => {
-                      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-                      Alert.alert("Live View", `${item.name} now has permission to view your real-time glucose and BP data via the Care Portal.`);
-                    }}
-                  >
-                    <View style={{ width: 32, height: 32, borderRadius: 16, backgroundColor: "#10B98120", alignItems: "center", justifyContent: "center" }}>
-                      <Ionicons name="pulse" size={16} color="#10B981" />
+                  <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 8 }}>
+                    <View style={{ width: 32, height: 32, borderRadius: 16, backgroundColor: colors.muted, alignItems: "center", justifyContent: "center" }}>
+                      <Ionicons name="pulse-outline" size={16} color={colors.mutedForeground} />
                     </View>
-                    <Text style={{ flex: 1, fontSize: 14, fontFamily: "Inter_600SemiBold", color: colors.foreground }}>Enable Live Data View</Text>
-                    <Switch value={true} onValueChange={() => { }} trackColor={{ false: colors.muted, true: "#10B98180" }} thumbColor={"#10B981"} />
-                  </TouchableOpacity>
+                    <View style={{ flex: 1 }}>
+                      <Text style={{ fontSize: 14, fontFamily: "Inter_600SemiBold", color: colors.foreground }}>Live view is not available</Text>
+                      <Text style={{ fontSize: 12, fontFamily: "Inter_400Regular", color: colors.mutedForeground, lineHeight: 17 }}>
+                        {item.name} cannot watch your readings live. They can receive critical-reading alerts and summaries you send.
+                      </Text>
+                    </View>
+                  </View>
                 </View>
               </GradientCard>
             ))}
@@ -198,8 +261,12 @@ export default function CaregiversScreen() {
       </ScrollView>
 
       {/* Add Modal */}
-      {isAdding && (
-        <View style={[StyleSheet.absoluteFill, styles.modalOverlay, { backgroundColor: 'rgba(0,0,0,0.5)' }]}>
+      <Modal visible={isAdding} transparent animationType="slide" onRequestClose={() => setIsAdding(false)}>
+        <KeyboardAvoidingView
+          behavior={Platform.OS === "ios" ? "padding" : "height"}
+          style={[styles.modalOverlay, { backgroundColor: 'rgba(0,0,0,0.5)' }]}
+        >
+          <ScrollView contentContainerStyle={styles.modalScroll} keyboardShouldPersistTaps="handled">
           <View style={[styles.modalContent, { backgroundColor: colors.card }]}>
             <Text style={[styles.modalTitle, { color: colors.foreground }]}>Add Caregiver</Text>
 
@@ -207,7 +274,8 @@ export default function CaregiversScreen() {
               <Text style={[styles.inputLabel, { color: colors.mutedForeground }]}>FULL NAME</Text>
               <TextInput
                 style={[styles.input, { backgroundColor: colors.muted, color: colors.foreground, borderColor: colors.border }]}
-                placeholder="e.g. Sarah Jenkins"
+                placeholder="e.g. Ama Mensah"
+                accessibilityLabel="Caregiver full name"
                 placeholderTextColor={colors.mutedForeground}
                 value={newName}
                 onChangeText={setNewName}
@@ -218,7 +286,8 @@ export default function CaregiversScreen() {
               <Text style={[styles.inputLabel, { color: colors.mutedForeground }]}>EMAIL ADDRESS (REPORTS)</Text>
               <TextInput
                 style={[styles.input, { backgroundColor: colors.muted, color: colors.foreground, borderColor: colors.border }]}
-                placeholder="sarah@example.com"
+                placeholder="ama@example.com"
+                accessibilityLabel="Caregiver email address"
                 placeholderTextColor={colors.mutedForeground}
                 value={newEmail}
                 onChangeText={setNewEmail}
@@ -231,7 +300,8 @@ export default function CaregiversScreen() {
               <Text style={[styles.inputLabel, { color: colors.mutedForeground }]}>PHONE NUMBER (ALERTS)</Text>
               <TextInput
                 style={[styles.input, { backgroundColor: colors.muted, color: colors.foreground, borderColor: colors.border }]}
-                placeholder="+1 (555) 000-0000"
+                placeholder="+233 24 000 0000"
+                accessibilityLabel="Caregiver phone number with country code"
                 placeholderTextColor={colors.mutedForeground}
                 value={newPhone}
                 onChangeText={setNewPhone}
@@ -243,19 +313,24 @@ export default function CaregiversScreen() {
               <TouchableOpacity
                 style={[styles.modalBtn, { backgroundColor: colors.muted }]}
                 onPress={() => setIsAdding(false)}
+                accessibilityRole="button"
+                accessibilityLabel="Cancel adding caregiver"
               >
                 <Text style={[styles.modalBtnText, { color: colors.foreground }]}>Cancel</Text>
               </TouchableOpacity>
               <TouchableOpacity
-                style={[styles.modalBtn, { backgroundColor: colors.primary }]}
+                style={[styles.modalBtn, { backgroundColor: "#0369A1" }]}
                 onPress={handleAdd}
+                accessibilityRole="button"
+                accessibilityLabel="Save caregiver contact"
               >
                 <Text style={styles.modalBtnText}>Add Contact</Text>
               </TouchableOpacity>
             </View>
           </View>
-        </View>
-      )}
+          </ScrollView>
+        </KeyboardAvoidingView>
+      </Modal>
     </View>
   );
 }
@@ -266,9 +341,10 @@ const styles = StyleSheet.create({
     flexDirection: "row", alignItems: "center", justifyContent: "space-between",
     paddingHorizontal: 16, paddingBottom: 12, borderBottomWidth: 1,
   },
-  backBtn: { width: 40, height: 40, justifyContent: "center", alignItems: "center" },
+  backBtn: { width: 48, height: 48, justifyContent: "center", alignItems: "center" },
+  iconBtn: { minWidth: 48, minHeight: 48, alignItems: "center", justifyContent: "center" },
   headerTitle: { fontSize: 18, fontFamily: "Inter_700Bold" },
-  addBtn: { width: 40, height: 40, borderRadius: 20, alignItems: "center", justifyContent: "center" },
+  addBtn: { width: 48, height: 48, borderRadius: 24, alignItems: "center", justifyContent: "center" },
   scroll: { padding: 20 },
   introCard: { marginBottom: 24 },
   introTitle: { fontSize: 22, fontFamily: "Inter_700Bold", marginBottom: 6 },
@@ -285,13 +361,14 @@ const styles = StyleSheet.create({
   emptyText: { fontSize: 15, fontFamily: "Inter_400Regular" },
   emptyAddBtn: { paddingHorizontal: 24, paddingVertical: 14, borderRadius: 12 },
   emptyAddBtnText: { color: "#fff", fontSize: 15, fontFamily: "Inter_600SemiBold" },
-  modalOverlay: { justifyContent: "center", alignItems: "center", padding: 20, zIndex: 100 },
+  modalOverlay: { flex: 1, justifyContent: "center" },
+  modalScroll: { flexGrow: 1, justifyContent: "center", padding: 20 },
   modalContent: { width: "100%", borderRadius: 24, padding: 24, gap: 20 },
   modalTitle: { fontSize: 20, fontFamily: "Inter_700Bold", textAlign: "center" },
   inputGroup: { gap: 8 },
-  inputLabel: { fontSize: 11, fontFamily: "Inter_700Bold", letterSpacing: 0.5 },
-  input: { height: 50, borderRadius: 12, borderWidth: 1, paddingHorizontal: 16, fontSize: 15 },
+  inputLabel: { fontSize: 12, fontFamily: "Inter_700Bold", letterSpacing: 0.5 },
+  input: { minHeight: 52, borderRadius: 12, borderWidth: 1, paddingHorizontal: 16, fontSize: 16 },
   modalButtons: { flexDirection: "row", gap: 12, marginTop: 10 },
-  modalBtn: { flex: 1, height: 50, borderRadius: 12, alignItems: "center", justifyContent: "center" },
+  modalBtn: { flex: 1, minHeight: 52, borderRadius: 12, alignItems: "center", justifyContent: "center" },
   modalBtnText: { fontSize: 15, fontFamily: "Inter_600SemiBold", color: "#fff" },
 });

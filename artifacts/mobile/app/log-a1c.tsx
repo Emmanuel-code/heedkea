@@ -16,6 +16,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { useColors } from "@/hooks/useColors";
 import * as Haptics from "expo-haptics";
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import { isPlausibleA1C } from "@/lib/clinical";
 
 export default function LogA1CScreen() {
   const colors = useColors();
@@ -26,20 +27,21 @@ export default function LogA1CScreen() {
 
   const handleSave = async () => {
     const numVal = parseFloat(value);
-    if (!numVal || isNaN(numVal) || numVal < 3 || numVal > 20) {
-      Alert.alert("Invalid Value", "Please enter a valid A1C percentage (e.g. 5.7).");
+    if (!isPlausibleA1C(numVal)) {
+      Alert.alert("Invalid Value", "Please enter a valid A1C percentage between 3 and 20 (e.g. 5.7).");
       return;
     }
-
     setSubmitting(true);
-    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-
     try {
       const a1cData = { value: numVal, timestamp: Date.now() };
       await AsyncStorage.setItem("latestA1C", JSON.stringify(a1cData));
-    } catch (e) {
-      console.warn("Failed to save A1C", e);
+    } catch {
+      // Failure must never look like success.
+      setSubmitting(false);
+      Alert.alert("Not saved", "Your A1C could not be saved on this device. Please try again.");
+      return;
     }
+    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
 
     setTimeout(() => {
       router.back();
@@ -59,7 +61,7 @@ export default function LogA1CScreen() {
         <View style={{ width: 40 }} />
       </View>
 
-      <ScrollView contentContainerStyle={styles.scroll}>
+      <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
         <View style={styles.inputSection}>
           <Text style={[styles.label, { color: colors.mutedForeground }]}>A1C PERCENTAGE</Text>
           <View style={styles.valueRow}>
@@ -69,7 +71,8 @@ export default function LogA1CScreen() {
               onChangeText={setValue}
               keyboardType="decimal-pad"
               placeholder="0.0"
-              placeholderTextColor={colors.muted}
+              placeholderTextColor={colors.mutedForeground}
+              accessibilityLabel="A1C percentage"
               autoFocus
             />
             <Text style={[styles.unitText, { color: colors.primary }]}>%</Text>

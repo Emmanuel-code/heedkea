@@ -18,13 +18,14 @@ import { useColors } from "@/hooks/useColors";
 import { useApp } from "@/context/AppContext";
 import { GradientCard } from "@/components/GradientCard";
 import { convertToStore, convertToDisplay } from "@/lib/units";
+import { isCriticalGlucose, isPlausibleGlucoseMgDl, localDateKey } from "@/lib/clinical";
 import * as Haptics from "expo-haptics";
 import * as Linking from "expo-linking";
 
 export default function LogGlucoseScreen() {
   const colors = useColors();
   const insets = useSafeAreaInsets();
-  const { profile, addGlucoseReading, isPro, broadcastEmergency, medications, toggleMedicationTaken } = useApp();
+  const { profile, addGlucoseReading, broadcastEmergency, medications, toggleMedicationTaken } = useApp();
   
   const [value, setValue] = useState("");
   const [mealContext, setMealContext] = useState<any>("before_meal");
@@ -36,48 +37,42 @@ export default function LogGlucoseScreen() {
   const [safetyAns1, setSafetyAns1] = useState<boolean | null>(null);
   const [safetyAns2, setSafetyAns2] = useState<boolean | null>(null);
 
-  const displayUnit = profile.glucoseUnit || "mg/dL";
+  const displayUnit = profile.glucoseUnit || "mmol/L";
+  const [emergencyStatus, setEmergencyStatus] = useState<string | null>(null);
 
   const handleSave = async () => {
     const numVal = parseFloat(value);
-    if (!numVal || isNaN(numVal)) {
-      Alert.alert("Invalid Value", "Please enter a valid glucose number.");
+    const storedValue = Number.isFinite(numVal) ? convertToStore(numVal, displayUnit) : NaN;
+    if (!isPlausibleGlucoseMgDl(storedValue)) {
+      Alert.alert(
+        "Check the value",
+        displayUnit === "mmol/L"
+          ? "Please enter a glucose value between 1.1 and 33.3 mmol/L. Check the unit on your meter."
+          : "Please enter a glucose value between 20 and 600 mg/dL. Check the unit on your meter."
+      );
       return;
     }
-
     setSubmitting(true);
+    const saved = addGlucoseReading(storedValue, mealContext, notes);
+    if (!saved) {
+      setSubmitting(false);
+      Alert.alert("Not saved", "That reading did not look plausible, so nothing was logged.");
+      return;
+    }
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
 
-    // Convert display value back to mg/dL for standardized storage
-    const storedValue = convertToStore(numVal, displayUnit);
-
-    addGlucoseReading(storedValue, mealContext, notes);
-
-    // Emergency automation for PRO users
-    if (isPro) {
-      if (storedValue < profile.lowThreshold - 20) {
-        await broadcastEmergency(
-          `Critical Low Glucose detected (${numVal} ${displayUnit})`,
-          `${numVal} ${displayUnit}`
-        );
-      } else if (storedValue > profile.highThreshold + 100) {
-        await broadcastEmergency(
-          `Critical High Glucose detected (${numVal} ${displayUnit})`,
-          `${numVal} ${displayUnit}`
-        );
-      }
-    }
-
-    if (storedValue < 70) {
-      setCriticalType("low");
+    // One critical definition, emergency alert for everyone (never PRO-gated),
+    // with the real dispatch status shown — never "dispatched" by assumption.
+    if (isCriticalGlucose(storedValue)) {
+      setCriticalType(storedValue < 70 ? "low" : "high");
       setShowCriticalModal(true);
-    } else if (storedValue > 250) {
-      setCriticalType("high");
-      setShowCriticalModal(true);
+      const result = await broadcastEmergency(
+        `Critical ${storedValue < 70 ? "low" : "high"} glucose detected (${numVal} ${displayUnit})`,
+        `${numVal} ${displayUnit}`
+      );
+      setEmergencyStatus(result.message);
     } else {
-      setTimeout(() => {
-        router.back();
-      }, 500);
+      setTimeout(() => router.back(), 500);
     }
   };
 
@@ -94,24 +89,24 @@ export default function LogGlucoseScreen() {
       style={[styles.container, { backgroundColor: colors.background }]}
     >
       <View style={[styles.header, { paddingTop: insets.top + 8 }]}>
-        <TouchableOpacity onPress={() => router.back()} style={styles.backBtn}>
+        <TouchableOpacity onPress={() => router.back()} style={styles.backBtn} accessibilityLabel="Go back" accessibilityRole="button">
           <Ionicons name="arrow-back" size={24} color={colors.foreground} />
         </TouchableOpacity>
         {/* ISSUE-030: Prevent title font scaling to avoid header overflow */}
-        <Text style={[styles.headerTitle, { color: colors.foreground }]} allowFontScaling={false}>Log Glucose</Text>
+        <Text style={[styles.headerTitle, { color: colors.foreground }]}>Log Glucose</Text>
         <View style={{ width: 40 }} />
       </View>
 
-      <ScrollView contentContainerStyle={styles.scroll}>
+      <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
         <View style={styles.inputSection}>
-          <Text style={[styles.label, { color: colors.mutedForeground }]} allowFontScaling={false}>BLOOD GLUCOSE LEVEL</Text>
+          <Text style={[styles.label, { color: colors.mutedForeground }]}>BLOOD GLUCOSE LEVEL</Text>
           <View style={styles.valueRow}>
             <View style={{ flex: 1 }}>
-              <Text style={[styles.valueInput, { color: value ? colors.foreground : colors.muted }]} allowFontScaling={false}>
+              <Text style={[styles.valueInput, { color: value ? colors.foreground : colors.muted }]}>
                 {value || "0.0"}
               </Text>
             </View>
-            <Text style={[styles.unitText, { color: colors.primary }]} allowFontScaling={false}>{displayUnit}</Text>
+            <Text style={[styles.unitText, { color: colors.primary }]}>{displayUnit}</Text>
           </View>
         </View>
 
@@ -126,6 +121,8 @@ export default function LogGlucoseScreen() {
               {row.map((key) => (
                 <TouchableOpacity
                   key={key}
+                  accessibilityLabel={key === 'del' ? 'Delete digit' : `Digit ${key}`}
+                  accessibilityRole="button"
                   style={[styles.numpadKey, { backgroundColor: colors.card, borderColor: colors.border }]}
                   onPress={() => {
                     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
@@ -155,6 +152,9 @@ export default function LogGlucoseScreen() {
             {contexts.map((ctx) => (
               <TouchableOpacity
                 key={ctx.id}
+                accessibilityLabel={`Meal context: ${ctx.label}`}
+                accessibilityRole="radio"
+                accessibilityState={{ checked: mealContext === ctx.id }}
                 style={[
                   styles.contextBtn,
                   { 
@@ -187,23 +187,22 @@ export default function LogGlucoseScreen() {
             value={notes}
             onChangeText={setNotes}
             placeholder="How are you feeling? Did you eat something specific?"
-            placeholderTextColor={colors.muted}
+            placeholderTextColor={colors.mutedForeground}
             multiline
             numberOfLines={3}
+            accessibilityLabel="Glucose notes"
           />
         </View>
 
-        {isPro && (
-          <GradientCard padding={16} style={styles.proCard}>
-            <View style={styles.proHeader}>
-              <Ionicons name="shield-checkmark" size={20} color="#fff" />
-              <Text style={styles.proTitle}>PRO Safety Enabled</Text>
-            </View>
-            <Text style={styles.proDesc}>
-              For critical readings, seek emergency care first. You can then alert your emergency contacts via WhatsApp/SMS from the app.
-            </Text>
-          </GradientCard>
-        )}
+        <GradientCard padding={16} style={{ ...styles.proCard, backgroundColor: colors.primary }}>
+          <View style={styles.proHeader}>
+            <Ionicons name="shield-checkmark" size={20} color="#fff" />
+            <Text style={styles.proTitle}>Critical-reading alerts are free</Text>
+          </View>
+          <Text style={styles.proDesc}>
+            For critical readings, seek emergency care first (call 112). The app will also try to alert your emergency contacts and will tell you honestly whether the alert was sent or only prepared for you to send.
+          </Text>
+        </GradientCard>
       </ScrollView>
 
       <View style={[styles.footer, { paddingBottom: insets.bottom + 16 }]}>
@@ -211,6 +210,8 @@ export default function LogGlucoseScreen() {
           style={[styles.saveBtn, { backgroundColor: colors.primary, opacity: submitting ? 0.7 : 1 }]}
           onPress={handleSave}
           disabled={submitting}
+          accessibilityLabel="Save glucose reading"
+          accessibilityRole="button"
         >
           <Text style={styles.saveBtnText}>{submitting ? "Saving..." : "Save Reading"}</Text>
         </TouchableOpacity>
@@ -238,8 +239,17 @@ export default function LogGlucoseScreen() {
                     Critical {criticalType === "low" ? "Low" : "High"} Blood Sugar!
                   </Text>
                   <Text style={{ fontSize: 14, fontFamily: "Inter_400Regular", color: colors.mutedForeground, textAlign: "center" }}>
-                    You logged {value} {displayUnit}. Please take immediate action.
+                    You logged {value} {displayUnit}. Please take immediate action. Call 112 if you feel unsafe.
                   </Text>
+                  {emergencyStatus ? (
+                    <Text style={{ fontSize: 13, fontFamily: "Inter_600SemiBold", color: colors.foreground, textAlign: "center" }}>
+                      {emergencyStatus}
+                    </Text>
+                  ) : (
+                    <Text style={{ fontSize: 13, fontFamily: "Inter_400Regular", color: colors.mutedForeground, textAlign: "center" }}>
+                      Alerting your emergency contacts…
+                    </Text>
+                  )}
                 </View>
 
                 <View style={{ backgroundColor: colors.card, padding: 16, borderRadius: 16, borderWidth: 1, borderColor: colors.border, gap: 8 }}>
@@ -248,7 +258,7 @@ export default function LogGlucoseScreen() {
                   </Text>
                   <Text style={{ fontSize: 13, fontFamily: "Inter_400Regular", color: colors.foreground, lineHeight: 18 }}>
                     {criticalType === "low"
-                      ? "Rule of 15: Consume 15g of fast-acting sugar (e.g. 4oz fruit juice, half can of regular soda, or 3-4 glucose tablets). Wait 15 minutes and test again."
+                      ? "Rule of 15: Consume 15g of fast-acting sugar (e.g. about 120 ml fruit juice, half a can of regular soda, or 3-4 glucose tablets). Wait 15 minutes and test again."
                       : "Drink plenty of water, monitor ketones if possible, and take your corrective insulin dose if directed by your doctor. Avoid intense exercise."}
                   </Text>
                 </View>
@@ -263,8 +273,10 @@ export default function LogGlucoseScreen() {
                     </Text>
                   ) : (
                     <ScrollView style={{ maxHeight: 150 }} contentContainerStyle={{ gap: 8 }}>
-                      {medications.map((med) => {
-                        const todayDate = new Date().toISOString().split("T")[0];
+                      {medications
+                        .filter((med) => !(criticalType === "low" && med.type === "insulin"))
+                        .map((med) => {
+                        const todayDate = localDateKey();
                         const takenArray = med.taken[todayDate] ?? [];
                         const isTaken = takenArray[0] === true;
                         return (
@@ -283,7 +295,7 @@ export default function LogGlucoseScreen() {
                             </View>
                           </TouchableOpacity>
                         );
-                      })}
+                        })}
                     </ScrollView>
                   )}
                 </View>
@@ -292,12 +304,15 @@ export default function LogGlucoseScreen() {
                   <TouchableOpacity
                     onPress={async () => {
                       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy);
-                      await broadcastEmergency(
+                      const result = await broadcastEmergency(
                         `Glucose level critical at ${value} ${displayUnit}! Need immediate assistance.`,
                         `${value} ${displayUnit}`
                       );
-                      Alert.alert("SOS Triggered", "Emergency alert message dispatched to your emergency contacts.");
+                      setEmergencyStatus(result.message);
+                      Alert.alert("Emergency alert status", result.message);
                     }}
+                    accessibilityLabel="Alert emergency contacts"
+                    accessibilityRole="button"
                     style={{ flex: 1, height: 48, borderRadius: 12, backgroundColor: colors.critical, alignItems: "center", justifyContent: "center", flexDirection: "row", gap: 6 }}
                   >
                     <Ionicons name="alert-circle" size={18} color="#fff" />
@@ -425,12 +440,14 @@ export default function LogGlucoseScreen() {
                           {
                             text: "OK",
                             onPress: async () => {
-                              await broadcastEmergency(
+                              const result = await broadcastEmergency(
                                 `EMERGENCY: User flagged high-risk symptoms during critical ${criticalType} glucose check-in (${value} ${displayUnit}).`,
-                                `${value} ${displayUnit}`
+                                `${value} ${displayUnit}`,
+                                { force: true }
                               );
-                              setShowCriticalModal(false);
-                              router.back();
+                              Alert.alert("Emergency alert status", result.message, [
+                                { text: "OK", onPress: () => { setShowCriticalModal(false); router.back(); } },
+                              ]);
                             }
                           }
                         ]

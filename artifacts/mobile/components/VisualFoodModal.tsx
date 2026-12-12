@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { StyleSheet, Text, View, Modal, TouchableOpacity, Image, ActivityIndicator } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { BlurView } from 'expo-blur';
@@ -8,13 +8,15 @@ import { useApp } from '@/context/AppContext';
 import { analyzeFoodImage, FoodAnalysis } from '@/services/aiService';
 import { scanGlucometerDisplay, GlucometerScanResult } from '@/services/glucometerScanService';
 import * as Haptics from 'expo-haptics';
+import { formatGlucose } from '@/lib/units';
 import { router } from 'expo-router';
 
 type ScanMode = 'food' | 'device';
 
 export function VisualFoodModal({ visible, onClose }: { visible: boolean; onClose: () => void }) {
   const colors = useColors();
-  const { addGlucoseReading, addBPReading, apiKey } = useApp();
+  const { addGlucoseReading, addBPReading, addHealthEvent, apiKey, profile } = useApp();
+  const closedRef = useRef(false);
   
   const [status, setStatus] = useState<'idle' | 'analyzing' | 'confirm_food' | 'confirm_device' | 'success' | 'error'>('idle');
   const [image, setImage] = useState<string | null>(null);
@@ -52,12 +54,14 @@ export function VisualFoodModal({ visible, onClose }: { visible: boolean; onClos
   };
 
   const handleAnalyze = async (base64: string, scanMode: ScanMode) => {
+    closedRef.current = false;
     setStatus('analyzing');
     setMessage(scanMode === 'food' ? "Gemini is analyzing your meal..." : "Reading medical device screen...");
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
 
     if (scanMode === 'food') {
       const result = await analyzeFoodImage(base64, apiKey);
+      if (closedRef.current) return; // closed while analysing: log nothing
       if (result.success) {
         setFoodAnalysis(result);
         setStatus('confirm_food');
@@ -69,6 +73,7 @@ export function VisualFoodModal({ visible, onClose }: { visible: boolean; onClos
       }
     } else {
       const result = await scanGlucometerDisplay(base64, apiKey);
+      if (closedRef.current) return;
       if (result.success) {
         setDeviceAnalysis(result);
         setStatus('confirm_device');
@@ -83,19 +88,32 @@ export function VisualFoodModal({ visible, onClose }: { visible: boolean; onClos
 
   const handleConfirmFood = () => {
     if (!foodAnalysis) return;
-    addGlucoseReading(0, undefined, `Meal: ${foodAnalysis.food} (${foodAnalysis.calories} kcal, ${foodAnalysis.carbsGrams}g carbs)`);
+    // A scanned meal is an event, never a 0 mg/dL glucose reading.
+    const saved = addHealthEvent({
+      kind: 'meal',
+      food: foodAnalysis.food,
+      carbsGrams: Number.isFinite(foodAnalysis.carbsGrams) ? foodAnalysis.carbsGrams : undefined,
+      notes: `Meal: ${foodAnalysis.food} (${foodAnalysis.calories} kcal, ${foodAnalysis.carbsGrams}g carbs)`,
+    });
+    if (!saved) { setStatus('error'); setMessage('That meal estimate did not look valid, so nothing was logged.'); return; }
     complete("Meal logged successfully!");
   };
 
   const handleConfirmDevice = () => {
     if (!deviceAnalysis || !deviceAnalysis.primaryValue) return;
-    
     if (deviceAnalysis.deviceType === 'bp_monitor' && deviceAnalysis.secondaryValue) {
-      addBPReading(deviceAnalysis.primaryValue, deviceAnalysis.secondaryValue, undefined, "Scanned via camera");
+      const saved = addBPReading(deviceAnalysis.primaryValue, deviceAnalysis.secondaryValue, undefined, "Scanned via camera");
+      if (!saved) { setStatus('error'); setMessage('That BP did not look plausible, so nothing was logged. Enter it manually to double-check.'); return; }
       complete("Blood pressure logged!");
     } else {
-      addGlucoseReading(deviceAnalysis.primaryValue, undefined, "Scanned via camera");
-      complete("Glucose reading logged!");
+      // valueMgDl is already converted from mmol/L by the scan service.
+      const valueMgDl = deviceAnalysis.valueMgDl;
+      if (!valueMgDl || !addGlucoseReading(valueMgDl, undefined, "Scanned via camera")) {
+        setStatus('error');
+        setMessage('That glucose value did not look plausible, so nothing was logged. Enter it manually to double-check.');
+        return;
+      }
+      complete(`Glucose reading logged: ${formatGlucose(valueMgDl, profile.glucoseUnit || 'mmol/L')}!`);
     }
   };
 
@@ -118,11 +136,11 @@ export function VisualFoodModal({ visible, onClose }: { visible: boolean; onClos
   };
 
   return (
-    <Modal visible={visible} transparent animationType="slide">
+    <Modal visible={visible} transparent animationType="slide" onRequestClose={() => { closedRef.current = true; onClose(); reset(); }}>
       <View style={styles.overlay}>
         <BlurView intensity={60} style={StyleSheet.absoluteFill} tint="dark" />
         <View style={[styles.content, { backgroundColor: colors.background }]}>
-          <TouchableOpacity style={styles.closeBtn} onPress={() => { onClose(); reset(); }}>
+          <TouchableOpacity style={styles.closeBtn} onPress={() => { closedRef.current = true; onClose(); reset(); }} accessibilityLabel="Close scanner" accessibilityRole="button">
             <Ionicons name="close" size={24} color={colors.mutedForeground} />
           </TouchableOpacity>
 
@@ -135,7 +153,7 @@ export function VisualFoodModal({ visible, onClose }: { visible: boolean; onClos
                 <Text style={[styles.instruction, { color: colors.mutedForeground }]}>
                   Scan a meal to estimate carbs, calories, and sodium.
                 </Text>
-                <TouchableOpacity style={[styles.actionBtn, { backgroundColor: colors.primary }]} onPress={() => handlePickImage(true, 'food')}>
+                <TouchableOpacity style={[styles.actionBtn, { backgroundColor: colors.primary }]} onPress={() => handlePickImage(true, 'food')} accessibilityLabel="Scan meal with camera" accessibilityRole="button">
                   <Ionicons name="camera" size={18} color="#fff" />
                   <Text style={styles.actionBtnText}>Scan Meal</Text>
                 </TouchableOpacity>
@@ -146,13 +164,13 @@ export function VisualFoodModal({ visible, onClose }: { visible: boolean; onClos
                 <Text style={[styles.instruction, { color: colors.mutedForeground }]}>
                   Scan your glucometer or BP monitor screen to log readings automatically.
                 </Text>
-                <TouchableOpacity style={[styles.actionBtn, { backgroundColor: "#10B981" }]} onPress={() => handlePickImage(true, 'device')}>
+                <TouchableOpacity style={[styles.actionBtn, { backgroundColor: "#10B981" }]} onPress={() => handlePickImage(true, 'device')} accessibilityLabel="Scan glucometer or BP monitor screen" accessibilityRole="button">
                   <Ionicons name="camera" size={18} color="#fff" />
                   <Text style={styles.actionBtnText}>Scan Device Screen</Text>
                 </TouchableOpacity>
               </View>
 
-              <TouchableOpacity style={styles.galleryBtn} onPress={() => handlePickImage(false, 'food')}>
+              <TouchableOpacity style={styles.galleryBtn} onPress={() => handlePickImage(false, 'food')} accessibilityLabel="Choose meal photo from gallery" accessibilityRole="button">
                 <Text style={{ color: colors.primary, fontWeight: '600' }}>Choose from Gallery instead</Text>
               </TouchableOpacity>
             </View>
@@ -188,7 +206,7 @@ export function VisualFoodModal({ visible, onClose }: { visible: boolean; onClos
 
               <Text style={[styles.portion, { color: colors.mutedForeground }]}>Portion: {foodAnalysis.portionSize}</Text>
 
-              <TouchableOpacity style={[styles.confirmBtn, { backgroundColor: colors.primary }]} onPress={handleConfirmFood}>
+              <TouchableOpacity style={[styles.confirmBtn, { backgroundColor: colors.primary }]} onPress={handleConfirmFood} accessibilityLabel="Confirm and log meal" accessibilityRole="button">
                 <Text style={styles.confirmBtnText}>Confirm & Log Meal</Text>
               </TouchableOpacity>
 
@@ -222,7 +240,7 @@ export function VisualFoodModal({ visible, onClose }: { visible: boolean; onClos
                 <View style={styles.statItem}>
                   <Text style={[styles.statValue, { color: "#10B981", fontSize: 32 }]}>{deviceAnalysis.primaryValue}</Text>
                   <Text style={[styles.statLabel, { color: colors.mutedForeground }]}>
-                    {deviceAnalysis.deviceType === 'bp_monitor' ? "Systolic" : deviceAnalysis.unit}
+                    {deviceAnalysis.deviceType === 'bp_monitor' ? "Systolic" : `${deviceAnalysis.unit}${deviceAnalysis.valueMgDl ? ` = ${formatGlucose(deviceAnalysis.valueMgDl, profile.glucoseUnit || 'mmol/L')}` : ''}`}
                   </Text>
                 </View>
                 {deviceAnalysis.secondaryValue && (
@@ -239,7 +257,7 @@ export function VisualFoodModal({ visible, onClose }: { visible: boolean; onClos
                 </Text>
               </View>
 
-              <TouchableOpacity style={[styles.confirmBtn, { backgroundColor: "#10B981" }]} onPress={handleConfirmDevice}>
+              <TouchableOpacity style={[styles.confirmBtn, { backgroundColor: "#10B981" }]} onPress={handleConfirmDevice} accessibilityLabel="Confirm and log scanned reading" accessibilityRole="button">
                 <Text style={styles.confirmBtnText}>Confirm & Log Reading</Text>
               </TouchableOpacity>
               

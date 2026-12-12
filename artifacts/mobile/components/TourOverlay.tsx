@@ -1,4 +1,4 @@
-﻿import { Ionicons } from "@expo/vector-icons";
+import { Ionicons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
 import { LinearGradient } from "expo-linear-gradient";
 import React, { useEffect, useRef, useState } from "react";
@@ -27,34 +27,34 @@ interface TourStep {
 const STEPS: TourStep[] = [
   {
     title: "Welcome to HEEDKEA",
-    body: "Your personal health companion adapts to your condition and learns from your readings to spot trouble early.",
+    body: "HEEDKEA shows the readings you log, organised for your condition, so patterns are easier to see and discuss with your healthcare provider.",
     icon: "shield-checkmark",
     position: "center",
   },
   {
     title: "Your hero card",
-    body: "The big card up top shows your latest reading at a glance, with a trend arrow and risk gauge tuned to your condition.",
+    body: "The big card up top shows your latest logged reading at a glance, with a trend arrow based on your recent readings.",
     icon: "pulse",
     position: "top",
     spotlightHint: "↑ At the top of your dashboard",
   },
   {
     title: "Quick log buttons",
-    body: "Log readings in seconds. Big numeric pads, smart auto-advance, and instant categorization.",
+    body: "Log readings in seconds with big numeric pads. HEEDKEA categorises each reading against your target range.",
     icon: "add-circle",
     position: "center",
     spotlightHint: "Look for the colorful action cards",
   },
   {
     title: "AI companion",
-    body: "Tap the sparkle bubble anytime — ask about your trends, medications, diet, exercise, or what your numbers mean.",
+    body: "Tap the sparkle bubble to ask the AI companion about your trends or what your numbers mean. What you type is sent to an AI provider to generate the reply, and answers can be wrong — check anything important with a clinician.",
     icon: "sparkles",
     position: "bottom",
     spotlightHint: "Bottom-right corner →",
   },
   {
     title: "You're all set!",
-    body: "Explore the History tab for charts, the Meds tab for adherence, and Settings for tutorials and live coach support.",
+    body: "Explore the History tab for charts, the Meds tab for adherence, and Settings for your profile, caregivers, and privacy controls.",
     icon: "checkmark-circle",
     position: "center",
   },
@@ -70,13 +70,14 @@ export function TourOverlay() {
   const slideAnim = useRef(new Animated.Value(20)).current;
 
   useEffect(() => {
-    if (!tourCompleted) {
-      Animated.parallel([
-        Animated.timing(fadeAnim, { toValue: 1, duration: 400, useNativeDriver: true }),
-        Animated.spring(slideAnim, { toValue: 0, tension: 100, friction: 14, useNativeDriver: true }),
-      ]).start();
-    }
-  }, [tourCompleted]);
+    if (tourCompleted) return;
+    const anim = Animated.parallel([
+      Animated.timing(fadeAnim, { toValue: 1, duration: 400, useNativeDriver: true }),
+      Animated.spring(slideAnim, { toValue: 0, tension: 100, friction: 14, useNativeDriver: true }),
+    ]);
+    anim.start();
+    return () => anim.stop();
+  }, [tourCompleted, fadeAnim, slideAnim]);
 
   const animateStep = (cb: () => void) => {
     Animated.parallel([
@@ -112,12 +113,12 @@ export function TourOverlay() {
   const isLast = step === STEPS.length - 1;
 
   return (
-    <Modal visible={!tourCompleted} transparent animationType="fade" presentationStyle="overFullScreen">
+    <Modal visible={!tourCompleted} transparent animationType="fade" presentationStyle="overFullScreen" onRequestClose={handleSkip}>
       <View style={styles.overlay}>
         <View style={styles.backdrop} />
 
         {/* Skip button (top-right) */}
-        <TouchableOpacity style={styles.skipBtn} onPress={handleSkip} activeOpacity={0.7}>
+        <TouchableOpacity style={styles.skipBtn} onPress={handleSkip} activeOpacity={0.7} accessibilityRole="button" accessibilityLabel="Skip tour">
           <Text style={styles.skipText}>Skip tour</Text>
         </TouchableOpacity>
 
@@ -186,6 +187,8 @@ export function TourOverlay() {
               style={[styles.cta, { backgroundColor: accentColor }]}
               onPress={handleNext}
               activeOpacity={0.85}
+              accessibilityRole="button"
+              accessibilityLabel={isLast ? "Finish tour" : `Next tour step, ${step + 2} of ${STEPS.length}`}
             >
               <Text style={styles.ctaText}>{isLast ? "Got it!" : "Next"}</Text>
               <Ionicons name={isLast ? "checkmark" : "arrow-forward"} size={18} color="#fff" />
@@ -205,7 +208,9 @@ const styles = StyleSheet.create({
     top: 60,
     right: 20,
     paddingHorizontal: 16,
-    paddingVertical: 10,
+    paddingVertical: 12,
+    minHeight: 48,
+    justifyContent: "center",
     borderRadius: 20,
     backgroundColor: "rgba(255,255,255,0.15)",
     zIndex: 10,

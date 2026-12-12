@@ -6,6 +6,7 @@ import React, { useEffect, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
+  KeyboardAvoidingView,
   Linking,
   Modal,
   Platform,
@@ -22,6 +23,13 @@ import { GradientCard } from "@/components/GradientCard";
 import { useApp, CaregiverContactMethod } from "@/context/AppContext";
 import { useColors } from "@/hooks/useColors";
 import { getPIN } from "@/lib/secureStorage";
+import AsyncStorage from "@react-native-async-storage/async-storage";
+import * as Notifications from "expo-notifications";
+import * as FileSystem from "expo-file-system";
+import * as Sharing from "expo-sharing";
+import { convertToDisplay, convertToStore, formatGlucose } from "@/lib/units";
+
+const BIOMETRICS_KEY = "biometricsEnabled";
 
 interface SettingRowProps {
   label: string;
@@ -71,7 +79,7 @@ export default function SettingsScreen() {
     resetTour, userRole, setUserRole, agents,
     authMode, cloudUserId, lastSyncedAt, syncEnabled, isSyncing,
     setPin, setSyncEnabled, syncToCloud, lock,
-    isPro, exportDataAsCSV, setGlucoseUnit, setEnvMode, envMode, setIsPro, clearAllData, deleteAccount,
+    isPro, setGlucoseUnit, glucoseReadings, bpReadings, symptomEntries, setEnvMode, envMode, setIsPro, clearAllData, deleteAccount,
     apiKey, setApiKey,
   } = useApp();
   const condConfig = getConditionConfig();
@@ -101,6 +109,52 @@ export default function SettingsScreen() {
   const [tempAge, setTempAge] = useState(String(profile.age));
   const [tempWeight, setTempWeight] = useState(String(profile.weight));
   const [showSensitivityPicker, setShowSensitivityPicker] = useState(false);
+  const [biometricsEnabled, setBiometricsEnabled] = useState(false);
+  const [exporting, setExporting] = useState(false);
+
+  useEffect(() => {
+    AsyncStorage.getItem(BIOMETRICS_KEY)
+      .then((v) => setBiometricsEnabled(v === "true"))
+      .catch(() => {});
+  }, []);
+
+  // Free CSV export of the user's own data (same format as History).
+  const exportCSV = async () => {
+    if (exporting) return;
+    setExporting(true);
+    try {
+      const cell = (v: unknown) => {
+        const str = v == null ? "" : String(v);
+        return /[",\n\r]/.test(str) ? `"${str.replace(/"/g, '""')}"` : str;
+      };
+      const unit = profile.glucoseUnit;
+      const lines = [["type","date_iso","value","unit","secondary_value","secondary_unit","context","notes"].map(cell).join(",")];
+      for (const r of [...glucoseReadings].sort((a,b)=>a.timestamp-b.timestamp)) {
+        lines.push(["glucose", new Date(r.timestamp).toISOString(), convertToDisplay(r.value, unit), unit, r.value, "mg/dL", r.mealContext ?? "", r.notes ?? ""].map(cell).join(","));
+      }
+      for (const r of [...bpReadings].sort((a,b)=>a.timestamp-b.timestamp)) {
+        lines.push(["blood_pressure", new Date(r.timestamp).toISOString(), r.systolic, "mmHg systolic", r.diastolic, "mmHg diastolic", r.pulse ? `pulse ${r.pulse} bpm` : "", r.notes ?? ""].map(cell).join(","));
+      }
+      for (const e of [...symptomEntries].sort((a,b)=>a.timestamp-b.timestamp)) {
+        lines.push(["symptoms", new Date(e.timestamp).toISOString(), e.severity, "severity 1-3", "", "", e.symptoms.join("; "), e.notes ?? ""].map(cell).join(","));
+      }
+      if (lines.length === 1) {
+        Alert.alert("Nothing to export", "Log a reading first, then export your data.");
+        return;
+      }
+      const uri = `${FileSystem.cacheDirectory}heedkea_export_${new Date().toISOString().split("T")[0]}.csv`;
+      await FileSystem.writeAsStringAsync(uri, lines.join("\n"), { encoding: FileSystem.EncodingType.UTF8 });
+      if (await Sharing.isAvailableAsync()) {
+        await Sharing.shareAsync(uri, { mimeType: "text/csv", dialogTitle: "Export your HEEDKEA data" });
+      } else {
+        Alert.alert("Export saved", `Your CSV was saved to:\n${uri}`);
+      }
+    } catch {
+      Alert.alert("Export failed", "HEEDKEA could not create the CSV file. Please try again.");
+    } finally {
+      setExporting(false);
+    }
+  };
 
   useEffect(() => {
     getPIN().then((p) => setHasStoredPin(!!p));
@@ -122,13 +176,13 @@ export default function SettingsScreen() {
       const next = (confirmPin + digit).slice(0, 6);
       setConfirmPin(next);
       if (next.length === 6) {
-        setTimeout(() => {
+        setTimeout(async () => {
           if (next === newPin) {
-            setPin(next);
-            setHasStoredPin(true);
-            updateProfile({ pinEnabled: true });
-            setShowPinSetup(false);
+            const ok = await setPin(next);
             setNewPin(""); setConfirmPin(""); setPinStep("enter");
+            if (!ok) return; // context already explained (weak PIN)
+            setHasStoredPin(true);
+            setShowPinSetup(false);
             Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
             Alert.alert("PIN Set", "Your new PIN is active.");
           } else {
@@ -215,7 +269,7 @@ export default function SettingsScreen() {
         },
         {
           label: "Phone",
-          value: phoneNumber ? `+1 ${phoneNumber}` : "Not set",
+          value: phoneNumber ? phoneNumber : "Not set",
           icon: "call",
           iconColor: colors.accent,
         },
@@ -250,41 +304,41 @@ export default function SettingsScreen() {
       items: [
         {
           label: "Glucose Baseline",
-          value: `${profile.glucoseBaseline} mg/dL`,
+          value: formatGlucose(profile.glucoseBaseline, profile.glucoseUnit),
           icon: "pulse",
           iconColor: colors.primary,
           // ISSUE-022: Open threshold editor
           onPress: () => {
             Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-            setTempLow(String(profile.lowThreshold));
-            setTempHigh(String(profile.highThreshold));
-            setTempBaseline(String(profile.glucoseBaseline));
+            setTempLow(String(convertToDisplay(profile.lowThreshold, profile.glucoseUnit)));
+            setTempHigh(String(convertToDisplay(profile.highThreshold, profile.glucoseUnit)));
+            setTempBaseline(String(convertToDisplay(profile.glucoseBaseline, profile.glucoseUnit)));
             setShowThresholdEditor(true);
           },
         },
         {
           label: "Low Threshold",
-          value: `${profile.lowThreshold} mg/dL`,
+          value: formatGlucose(profile.lowThreshold, profile.glucoseUnit),
           icon: "trending-down",
           iconColor: colors.critical,
           onPress: () => {
             Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-            setTempLow(String(profile.lowThreshold));
-            setTempHigh(String(profile.highThreshold));
-            setTempBaseline(String(profile.glucoseBaseline));
+            setTempLow(String(convertToDisplay(profile.lowThreshold, profile.glucoseUnit)));
+            setTempHigh(String(convertToDisplay(profile.highThreshold, profile.glucoseUnit)));
+            setTempBaseline(String(convertToDisplay(profile.glucoseBaseline, profile.glucoseUnit)));
             setShowThresholdEditor(true);
           },
         },
         {
           label: "High Threshold",
-          value: `${profile.highThreshold} mg/dL`,
+          value: formatGlucose(profile.highThreshold, profile.glucoseUnit),
           icon: "trending-up",
           iconColor: colors.warning,
           onPress: () => {
             Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-            setTempLow(String(profile.lowThreshold));
-            setTempHigh(String(profile.highThreshold));
-            setTempBaseline(String(profile.glucoseBaseline));
+            setTempLow(String(convertToDisplay(profile.lowThreshold, profile.glucoseUnit)));
+            setTempHigh(String(convertToDisplay(profile.highThreshold, profile.glucoseUnit)));
+            setTempBaseline(String(convertToDisplay(profile.glucoseBaseline, profile.glucoseUnit)));
             setShowThresholdEditor(true);
           },
         },
@@ -367,10 +421,10 @@ export default function SettingsScreen() {
       ],
     },
     {
-      title: "Clinical Medical Support",
+      title: "Your Doctor",
       items: [
         {
-          label: "Primary Care Doctor (Free)",
+          label: "Doctor Details",
           value: profile.doctorName ? `${profile.doctorName} (${profile.doctorPhone || "No Phone"})` : "Configure Doctor Details",
           icon: "medical",
           iconColor: colors.accent,
@@ -381,27 +435,6 @@ export default function SettingsScreen() {
             setEditingDoctor(true);
           }
         },
-        {
-          label: "24/7 Clinical Support Line",
-          value: isPro ? "Call Premium Nurse Coach" : "🔒 HEEDKEA PRO Feature",
-          icon: "call-outline",
-          iconColor: isPro ? colors.success : "#D1D5DB",
-          onPress: () => {
-            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-            if (isPro) {
-              Linking.openURL("tel:+18005550199");
-            } else {
-              Alert.alert(
-                "HEEDKEA PRO Feature",
-                "Unlock instant 24/7 speed-dial access to our on-call clinical nurse help desk.",
-                [
-                  { text: "Cancel", style: "cancel" },
-                  { text: "View Plans", onPress: () => router.push("/paywall") }
-                ]
-              );
-            }
-          }
-        }
       ]
     },
     {
@@ -418,8 +451,8 @@ export default function SettingsScreen() {
           },
         },
         {
-          label: "Talk to a Coach",
-          value: `${agents.filter((a) => a.online).length} online now`,
+          label: "Support Chat",
+          value: "In-app chat",
           icon: "chatbubbles",
           iconColor: "#10B981",
           onPress: () => {
@@ -453,11 +486,9 @@ export default function SettingsScreen() {
               onValueChange={(v) => {
                 if (v && !hasStoredPin) {
                   setShowPinSetup(true);
-                } else if (!v) {
-                  setPin("");
-                  setHasStoredPin(false);
-                  Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
                 } else {
+                  // Turning the lock off keeps the stored PIN so it can be
+                  // re-enabled; "Remove PIN" below erases it.
                   updateProfile({ pinEnabled: v });
                   Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
                 }
@@ -467,6 +498,25 @@ export default function SettingsScreen() {
             />
           ),
         },
+        ...(hasStoredPin ? [{
+          label: "Remove PIN",
+          value: "Erase the stored PIN",
+          icon: "trash-outline",
+          iconColor: colors.destructive,
+          danger: true,
+          onPress: () => {
+            Alert.alert("Remove PIN?", "Your stored PIN will be erased and the app lock turned off.", [
+              { text: "Cancel", style: "cancel" },
+              { text: "Remove", style: "destructive", onPress: () => {
+                setPin("");
+                setHasStoredPin(false);
+                updateProfile({ pinEnabled: false });
+                setBiometricsEnabled(false);
+                AsyncStorage.setItem(BIOMETRICS_KEY, "false").catch(() => {});
+              } },
+            ]);
+          },
+        }] : []),
         ...(profile.pinEnabled ? [{
           label: "Change PIN",
           icon: "keypad",
@@ -481,16 +531,17 @@ export default function SettingsScreen() {
           label: "Face ID / Biometrics",
           icon: "finger-print",
           iconColor: "#6366F1",
-          value: biometricAvail ? "Available" : "Not enrolled on device",
+          value: biometricAvail ? (biometricsEnabled ? "On" : "Off") : "Not enrolled on device",
           rightElement: biometricAvail ? (
             <Switch
-              value={!!profile.pinEnabled}
+              value={biometricsEnabled}
               onValueChange={(v) => {
-                // ISSUE-001: Only allow biometrics if a PIN is already set
+                // Biometrics is its own preference: toggling it never deletes
+                // the PIN or changes the PIN lock.
                 if (v && !hasStoredPin) {
                   Alert.alert(
                     "Set PIN First",
-                    "You need to set a PIN before enabling biometric unlock.",
+                    "You need a PIN as a fallback before enabling biometric unlock.",
                     [
                       { text: "Cancel", style: "cancel" },
                       { text: "Set PIN", onPress: () => { setNewPin(""); setConfirmPin(""); setPinStep("enter"); setShowPinSetup(true); } },
@@ -498,16 +549,12 @@ export default function SettingsScreen() {
                   );
                   return;
                 }
-                if (!v) {
-                  setPin("");
-                  setHasStoredPin(false);
-                } else {
-                  updateProfile({ pinEnabled: v });
-                }
+                setBiometricsEnabled(v);
+                AsyncStorage.setItem(BIOMETRICS_KEY, v ? "true" : "false").catch(() => {});
                 Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
               }}
               trackColor={{ false: colors.muted, true: colors.primary + "80" }}
-              thumbColor={profile.pinEnabled ? colors.primary : colors.mutedForeground}
+              thumbColor={biometricsEnabled ? colors.primary : colors.mutedForeground}
             />
           ) : undefined,
         },
@@ -605,9 +652,22 @@ export default function SettingsScreen() {
           rightElement: (
             <Switch
               value={profile.notificationsEnabled}
-              onValueChange={(v) => {
-                updateProfile({ notificationsEnabled: v });
+              onValueChange={async (v) => {
                 Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                if (!v) {
+                  updateProfile({ notificationsEnabled: false });
+                  try { await Notifications.cancelAllScheduledNotificationsAsync(); } catch {}
+                  return;
+                }
+                // Ask for permission only now, when the user turns this on.
+                try {
+                  const { status } = await Notifications.requestPermissionsAsync();
+                  if (status !== "granted") {
+                    Alert.alert("Notifications are off for HEEDKEA", "Allow notifications in your device Settings to receive medication and check-in reminders.");
+                    return;
+                  }
+                } catch {}
+                updateProfile({ notificationsEnabled: true });
               }}
               trackColor={{ false: colors.muted, true: colors.primary + "80" }}
               thumbColor={profile.notificationsEnabled ? colors.primary : colors.mutedForeground}
@@ -660,7 +720,7 @@ export default function SettingsScreen() {
       title: "Privacy & Data",
       items: [
         {
-          label: "Data is stored locally on your device",
+          label: authMode === "account" ? "Records sync to your cloud account" : "Readings stored on this device",
           icon: "shield-checkmark",
           iconColor: colors.success,
         },
@@ -683,19 +743,10 @@ export default function SettingsScreen() {
           },
         },
         {
-          label: "Export Health Data",
+          label: exporting ? "Exporting…" : "Export Health Data (CSV, free)",
           icon: "download",
           iconColor: colors.primary,
-          onPress: () => {
-            if (!isPro) {
-              Alert.alert("PRO Feature", "Data export (CSV) is available for PRO members. Would you like to upgrade?", [
-                { text: "Later", style: "cancel" },
-                { text: "View Plans", onPress: () => router.push("/paywall" as any) },
-              ]);
-            } else {
-              exportDataAsCSV();
-            }
-          },
+          onPress: exportCSV,
         },
         {
           label: "Delete All Health Data",
@@ -706,8 +757,12 @@ export default function SettingsScreen() {
             Alert.alert("Delete Data", "This will permanently delete all your health data. Are you sure?", [
               { text: "Cancel", style: "cancel" },
               { text: "Delete", style: "destructive", onPress: async () => {
-                await clearAllData();
-                Alert.alert("Success", "All health data has been deleted.");
+                try {
+                  await clearAllData();
+                  Alert.alert("Deleted", "Your health data on this device has been deleted, and cloud copies were requested for deletion if you have an account.");
+                } catch {
+                  Alert.alert("Delete failed", "HEEDKEA could not delete all data. Please try again, or email heedkea@gmail.com for help.");
+                }
               } },
             ]),
         },
@@ -719,16 +774,23 @@ export default function SettingsScreen() {
           onPress: () =>
             Alert.alert(
               "Delete Account Permanently",
-              "This will permanently delete your account, authentication tokens, and all recorded health logs from the cloud and this device. This action cannot be undone.",
+              "This deletes your cloud health records and all data on this device. Your sign-in identity may need a follow-up email to heedkea@gmail.com to remove completely. This action cannot be undone.",
               [
                 { text: "Cancel", style: "cancel" },
                 {
                   text: "Delete Account",
                   style: "destructive",
                   onPress: async () => {
-                    const res = await deleteAccount();
-                    Alert.alert("Account Deleted", res.message || "Your account and data have been removed.");
-                    router.replace("/(tabs)/index" as any);
+                    try {
+                      const res = await deleteAccount();
+                      if (res.ok) {
+                        Alert.alert("Account data deleted", "Your cloud health records and local data have been deleted. If you want your sign-in identity removed completely, email heedkea@gmail.com.");
+                      } else {
+                        Alert.alert("Deletion incomplete", res.message || "HEEDKEA could not finish deleting your account. Please try again or email heedkea@gmail.com.");
+                      }
+                    } catch {
+                      Alert.alert("Deletion incomplete", "HEEDKEA could not finish deleting your account. Please try again or email heedkea@gmail.com.");
+                    }
                   },
                 },
               ]
@@ -740,12 +802,14 @@ export default function SettingsScreen() {
 
   return (
     <View style={[styles.container, { backgroundColor: colors.background }]}>
+      <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === "ios" ? "padding" : "height"}>
       <ScrollView
         contentContainerStyle={[
           styles.content,
           { paddingBottom: insets.bottom + (Platform.OS === "web" ? 100 : 90), paddingTop: topPad },
         ]}
         showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
       >
         <Text style={[styles.screenTitle, { color: colors.foreground, paddingTop: insets.top + 8 }]}>
           Settings
@@ -754,14 +818,24 @@ export default function SettingsScreen() {
         <GradientCard padding={16} style={{ marginBottom: 16 }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
             <View style={{ width: 40, height: 40, borderRadius: 20, backgroundColor: colors.success + "20", alignItems: "center", justifyContent: "center" }}>
-              <Ionicons name="cloud-done" size={20} color={colors.success} />
+              <Ionicons name={authMode === "account" && syncEnabled && cloudUserId ? "cloud-done" : "phone-portrait"} size={20} color={authMode === "account" && syncEnabled && cloudUserId ? colors.success : colors.mutedForeground} />
             </View>
             <View style={{ flex: 1 }}>
               <Text style={{ fontSize: 15, fontFamily: "Inter_700Bold", color: colors.foreground }}>
-                Cloud Sync Active
+                {authMode !== "account"
+                  ? "Local Only — Cloud Sync Off"
+                  : !cloudUserId
+                  ? "Cloud Account Not Linked"
+                  : !syncEnabled
+                  ? "Cloud Sync Paused"
+                  : "Cloud Sync On"}
               </Text>
               <Text style={{ fontSize: 13, fontFamily: "Inter_400Regular", color: colors.mutedForeground }}>
-                {isSyncing ? "Syncing now..." : `Last synced: ${formatSyncTime(lastSyncedAt)}`}
+                {authMode !== "account"
+                  ? "Your readings stay on this device. Create an account below to sync."
+                  : isSyncing
+                  ? "Syncing now..."
+                  : `Last synced: ${formatSyncTime(lastSyncedAt)}`}
               </Text>
             </View>
           </View>
@@ -829,8 +903,8 @@ export default function SettingsScreen() {
                 onPress={() => {
                   const age = parseInt(tempAge, 10);
                   const weight = parseFloat(tempWeight);
-                  if (isNaN(age) || age < 1 || age > 120 || isNaN(weight) || weight < 10 || weight > 400) {
-                    Alert.alert("Invalid Values", "Please enter a valid age (1-120) and weight (10-400 kg).");
+                  if (isNaN(age) || age < 18 || age > 120 || isNaN(weight) || weight < 10 || weight > 400) {
+                    Alert.alert("Invalid Values", "HEEDKEA is for adults: enter an age from 18 to 120 and a weight from 10 to 400 kg.");
                     return;
                   }
                   updateProfile({ age, weight });
@@ -863,7 +937,7 @@ export default function SettingsScreen() {
                 value={tempCaregiverPhone}
                 onChangeText={setTempCaregiverPhone}
                 keyboardType="phone-pad"
-                placeholder="+1 555 019 2834"
+                placeholder="+233 24 000 0000"
                 placeholderTextColor={colors.mutedForeground}
               />
             </View>
@@ -933,9 +1007,9 @@ export default function SettingsScreen() {
           <GradientCard padding={16}>
             <Text style={[styles.editLabel, { color: colors.mutedForeground }]}>Edit Glucose Thresholds</Text>
             {[
-              { label: "Baseline (mg/dL)", val: tempBaseline, set: setTempBaseline },
-              { label: "Low Threshold (mg/dL)", val: tempLow, set: setTempLow },
-              { label: "High Threshold (mg/dL)", val: tempHigh, set: setTempHigh },
+              { label: `Baseline (${profile.glucoseUnit})`, val: tempBaseline, set: setTempBaseline },
+              { label: `Low Threshold (${profile.glucoseUnit})`, val: tempLow, set: setTempLow },
+              { label: `High Threshold (${profile.glucoseUnit})`, val: tempHigh, set: setTempHigh },
             ].map((field) => (
               <View key={field.label} style={{ marginBottom: 10 }}>
                 <Text style={[styles.rowValue, { color: colors.mutedForeground, marginBottom: 4 }]}>{field.label}</Text>
@@ -957,14 +1031,25 @@ export default function SettingsScreen() {
               <TouchableOpacity
                 style={[styles.editSave, { backgroundColor: colors.primary, flex: 1 }]}
                 onPress={() => {
-                  const low = parseFloat(tempLow);
-                  const high = parseFloat(tempHigh);
-                  const base = parseFloat(tempBaseline);
-                  if (isNaN(low) || isNaN(high) || isNaN(base) || low >= high) {
-                    Alert.alert("Invalid Values", "Low threshold must be less than High threshold.");
+                  const lowMg = convertToStore(parseFloat(tempLow), profile.glucoseUnit);
+                  const highMg = convertToStore(parseFloat(tempHigh), profile.glucoseUnit);
+                  const baseMg = convertToStore(parseFloat(tempBaseline), profile.glucoseUnit);
+                  // Bounds keep alerting meaningful: a low of 1 or high of
+                  // 10000 would silently disable every alert.
+                  if (
+                    isNaN(lowMg) || isNaN(highMg) || isNaN(baseMg) ||
+                    lowMg < 40 || lowMg > 120 ||
+                    highMg < 100 || highMg > 400 ||
+                    lowMg >= highMg ||
+                    baseMg < 40 || baseMg > 400
+                  ) {
+                    Alert.alert(
+                      "Check thresholds",
+                      `Enter a low threshold between ${formatGlucose(40, profile.glucoseUnit)} and ${formatGlucose(120, profile.glucoseUnit)}, a high threshold between ${formatGlucose(100, profile.glucoseUnit)} and ${formatGlucose(400, profile.glucoseUnit)}, with low below high. Discuss targets with your clinician.`
+                    );
                     return;
                   }
-                  updateProfile({ lowThreshold: low, highThreshold: high, glucoseBaseline: base });
+                  updateProfile({ lowThreshold: lowMg, highThreshold: highMg, glucoseBaseline: baseMg });
                   setShowThresholdEditor(false);
                   Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
                 }}
@@ -999,10 +1084,14 @@ export default function SettingsScreen() {
         <TouchableOpacity
           style={[styles.logoutBtn, { borderColor: colors.destructive }]}
           onPress={() => {
-            Alert.alert("Sign Out", "Are you sure you want to sign out?", [
-              { text: "Cancel", style: "cancel" },
-              { text: "Sign Out", style: "destructive", onPress: logout },
-            ]);
+            Alert.alert(
+              "Sign out?",
+              "Signing out does not delete anything: your readings, profile, and PIN stay on this device. Use Delete options above to erase data.",
+              [
+                { text: "Cancel", style: "cancel" },
+                { text: "Sign Out", style: "destructive", onPress: logout },
+              ]
+            );
           }}
         >
           <Ionicons name="log-out" size={18} color={colors.destructive} />
@@ -1010,9 +1099,10 @@ export default function SettingsScreen() {
         </TouchableOpacity>
 
         <Text style={[styles.version, { color: colors.mutedForeground }]}>
-          HEEDKEA v1.0.0 · "We don't just track — we help you stay ahead."
+          HEEDKEA v1.0.0 · Track. Notice. Stay Prepared.
         </Text>
       </ScrollView>
+      </KeyboardAvoidingView>
 
       {/* PIN Setup Modal */}
       <Modal visible={showPinSetup} animationType="slide" presentationStyle="pageSheet" onRequestClose={() => setShowPinSetup(false)}>
@@ -1059,12 +1149,12 @@ export default function SettingsScreen() {
       </Modal>
 
       {/* Contact method picker */}
-      <Modal visible={showContactPicker} transparent animationType="slide" presentationStyle="overFullScreen">
+      <Modal visible={showContactPicker} transparent animationType="slide" presentationStyle="overFullScreen" onRequestClose={() => setShowContactPicker(false)}>
         <View style={styles.modalOverlay}>
           <View style={[styles.modalCard, { backgroundColor: colors.card, paddingBottom: insets.bottom + 20 }]}>
             <Text style={[styles.modalTitle, { color: colors.foreground }]}>Contact Method</Text>
             <Text style={[styles.modalHint, { color: colors.mutedForeground }]}>
-              How should we reach your caregiver in an emergency?
+              Your preferred way to reach your caregiver. Alert delivery depends on your network and the messaging services configured; HEEDKEA cannot guarantee delivery.
             </Text>
             {(["sms", "call", "both", "in_app"] as CaregiverContactMethod[]).map((m) => (
               <TouchableOpacity
@@ -1099,17 +1189,17 @@ export default function SettingsScreen() {
       </Modal>
 
       {/* Alert Sensitivity picker */}
-      <Modal visible={showSensitivityPicker} transparent animationType="slide" presentationStyle="overFullScreen">
+      <Modal visible={showSensitivityPicker} transparent animationType="slide" presentationStyle="overFullScreen" onRequestClose={() => setShowSensitivityPicker(false)}>
         <View style={styles.modalOverlay}>
           <View style={[styles.modalCard, { backgroundColor: colors.card, paddingBottom: insets.bottom + 20 }]}>
             <Text style={[styles.modalTitle, { color: colors.foreground }]}>Alert Sensitivity</Text>
             <Text style={[styles.modalHint, { color: colors.mutedForeground }]}>
-              Choose how early you want to receive glucose and blood pressure alerts.
+              How far above your high threshold a reading must be before it is flagged medium/critical. Low readings are always flagged at your low threshold.
             </Text>
             {([
-              { key: "high", label: "High — Earliest warnings (±10 mg/dL)" },
-              { key: "medium", label: "Medium — Balanced (±15 mg/dL)" },
-              { key: "low", label: "Low — Only major spikes (±25 mg/dL)" },
+              { key: "high", label: "High — flag sooner above target" },
+              { key: "medium", label: "Medium — balanced" },
+              { key: "low", label: "Low — only larger rises" },
             ] as const).map((opt) => (
               <TouchableOpacity
                 key={opt.key}

@@ -10,6 +10,8 @@ import {
   View,
   Modal,
   Share,
+  Linking,
+  Alert,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useApp } from "@/context/AppContext";
@@ -25,8 +27,63 @@ const TABS: Array<{ id: Tab; label: string; icon: string }> = [
   { id: "diet", label: "Diet", icon: "restaurant" },
   { id: "exercise", label: "Exercise", icon: "fitness" },
   { id: "lifestyle", label: "Lifestyle", icon: "leaf" },
-  { id: "tutorials", label: "Tutorials", icon: "play-circle" },
+  { id: "tutorials", label: "Guides", icon: "book" },
 ];
+
+/**
+ * Real step-by-step text guides. There are no videos in HEEDKEA, so
+ * nothing here pretends to play one. Steps describe what the app
+ * actually does today.
+ */
+function guideSteps(title: string, description: string): string[] {
+  const t = title.toLowerCase();
+  if (t.includes("reminder")) {
+    return [
+      "Open the Meds tab and tap + to add a medication, or tap an existing one to check its dose times.",
+      "Set the dose times to match the schedule your prescriber gave you.",
+      "Allow notifications for HEEDKEA in your phone settings, otherwise reminders cannot reach you.",
+      "When you take a dose, tap it in the Meds tab to mark it taken. Only mark doses you actually took.",
+    ];
+  }
+  if (t.includes("insulin")) {
+    return [
+      "Follow the insulin plan your own clinician gave you — HEEDKEA does not calculate or recommend doses.",
+      "Log your glucose before meals and at bedtime so patterns are visible in History.",
+      "Keep fast-acting carbohydrate with you at all times in case of a low.",
+      "If you feel unwell or your reading is critical, seek medical help first and call 112 in an emergency.",
+    ];
+  }
+  if (t.includes("log") || t.includes("reading") || t.includes("glucose") || t.includes("blood pressure") || t.includes("bp")) {
+    return [
+      "Wash and dry your hands before a finger-prick glucose test.",
+      "Take the reading with your meter or cuff, following its instructions.",
+      "In HEEDKEA, tap the + / log button and enter the exact value and unit your device showed.",
+      "Add a note (for example, before or after a meal) so the reading makes sense later.",
+    ];
+  }
+  if (t.includes("caregiver") || t.includes("circle") || t.includes("family")) {
+    return [
+      "Open Circle of Care from Settings and add a caregiver with a correct phone number or email.",
+      "Free accounts can add 1 caregiver; HEEDKEA PRO allows a full circle.",
+      "Caregivers can receive critical-reading alerts and summaries you send — they cannot watch your readings live.",
+      "Check the contact details are correct; alerts cannot reach a wrong number.",
+    ];
+  }
+  return [
+    description,
+    "Use the tabs at the bottom of HEEDKEA to log readings, check History, and manage medications.",
+    "If anything in this guide conflicts with advice from your own clinician, follow your clinician.",
+  ];
+}
+
+/** Qualify dosing instructions that come from the guide data at render time. */
+function qualifyDosing(text: string): string {
+  return text
+    .replace(/Reduce bolus by 25[–-]50% before sustained activity/gi,
+      "Talk to your clinician in advance about whether your insulin plan should change around sustained activity — do not change doses based on this guide")
+    .replace(/1 unit of bolus typically covers 10[–-]15 g carbs/gi,
+      "Carb ratios vary a lot between people");
+}
 
 export default function LearnScreen() {
   const colors = useColors();
@@ -56,19 +113,19 @@ export default function LearnScreen() {
       <Stack.Screen options={{ headerShown: false }} />
 
       <LinearGradient
-        colors={[accent, accent + "CC"]}
+        colors={["#0C4A6E", "#134E4A"]}
         style={[styles.header, { paddingTop: insets.top + 12 }]}
       >
         <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", width: "100%" }}>
-          <TouchableOpacity onPress={() => router.back()} style={styles.backBtn}>
+          <TouchableOpacity onPress={() => router.back()} style={styles.backBtn} accessibilityRole="button" accessibilityLabel="Go back">
             <Ionicons name="chevron-back" size={24} color="#fff" />
           </TouchableOpacity>
           <TouchableOpacity onPress={handleShareGuide} style={styles.backBtn} accessibilityLabel="Share health guide">
             <Ionicons name="share-social" size={20} color="#fff" />
           </TouchableOpacity>
         </View>
-        <Text style={styles.headerTitle} allowFontScaling={false}>{condConfig.label} Guide</Text>
-        <Text style={styles.headerSubtitle} allowFontScaling={false}>Evidence-based info • Tap any item to learn more</Text>
+        <Text style={styles.headerTitle}>{condConfig.label} Guide</Text>
+        <Text style={styles.headerSubtitle}>General information only — not medical advice for you personally</Text>
       </LinearGradient>
 
       {/* Tab pills */}
@@ -84,8 +141,11 @@ export default function LearnScreen() {
             onPress={() => setTab(t.id)}
             style={[
               styles.tabPill,
-              { backgroundColor: tab === t.id ? accent : colors.card, borderColor: colors.border },
+              { backgroundColor: tab === t.id ? "#0F766E" : colors.card, borderColor: colors.border },
             ]}
+            accessibilityRole="button"
+            accessibilityState={{ selected: tab === t.id }}
+            accessibilityLabel={`Show ${t.label}`}
           >
             <Ionicons
               name={t.icon as any}
@@ -97,7 +157,6 @@ export default function LearnScreen() {
                 styles.tabPillText,
                 { color: tab === t.id ? "#fff" : colors.foreground },
               ]}
-              allowFontScaling={false}
             >
               {t.label}
             </Text>
@@ -115,13 +174,51 @@ export default function LearnScreen() {
             <View style={[styles.card, { backgroundColor: "#FEF2F2", borderColor: "#FECACA" }]}>
               <View style={styles.alertHeader}>
                 <Ionicons name="warning" size={20} color="#DC2626" />
-                <Text style={[styles.cardTitle, { color: "#991B1B" }]}>Call 911 if you experience</Text>
+                <Text style={[styles.cardTitle, { color: "#991B1B" }]}>Call 112 (emergency) if you experience</Text>
               </View>
-              {guide.whenToCall911.map((s, i) => (
+              {guide.whenToCallEmergency.map((s, i) => (
                 <View key={i} style={styles.bulletRow}>
                   <View style={[styles.bullet, { backgroundColor: "#DC2626" }]} />
                   <Text style={[styles.bulletText, { color: "#7F1D1D" }]}>{s}</Text>
                 </View>
+              ))}
+              <TouchableOpacity
+                style={styles.callBtn}
+                onPress={() => Linking.openURL("tel:112").catch(() => Alert.alert("Could not dial", "Please dial 112 on your phone."))}
+                accessibilityRole="button"
+                accessibilityLabel="Call emergency number 112"
+              >
+                <Ionicons name="call" size={18} color="#fff" />
+                <Text style={styles.callBtnText}>Call 112</Text>
+              </TouchableOpacity>
+            </View>
+
+            {/* Reachable entry points for screens that had none */}
+            <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}>
+              <Text style={[styles.cardTitle, { color: colors.foreground }]}>Tools</Text>
+              {[
+                { label: "Voice Journal", desc: "Record a private spoken journal entry", route: "/voice-journal", icon: "mic" },
+                { label: "Log Hydration", desc: "Record glasses of water you drink", route: "/log-hydration", icon: "water" },
+                { label: "What-If Simulation", desc: "Educational estimate of how choices may affect readings", route: "/digital-twin", icon: "analytics" },
+                { label: "Pharmacy Directory", desc: "Browse listed partner pharmacies (ordering is PRO)", route: "/(tabs)/marketplace", icon: "storefront" },
+                { label: "AI Companion Chat", desc: "Automated AI — not a clinician", route: "/live-chat", icon: "chatbubbles" },
+              ].map((tool) => (
+                <TouchableOpacity
+                  key={tool.route}
+                  style={styles.toolRow}
+                  onPress={() => router.push(tool.route as any)}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Open ${tool.label}`}
+                >
+                  <View style={[styles.medIcon, { backgroundColor: accent + "20" }]}>
+                    <Ionicons name={tool.icon as any} size={20} color={accent} />
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={[styles.medName, { color: colors.foreground }]}>{tool.label}</Text>
+                    <Text style={[styles.medClass, { color: colors.mutedForeground }]}>{tool.desc}</Text>
+                  </View>
+                  <Ionicons name="chevron-forward" size={18} color={colors.mutedForeground} />
+                </TouchableOpacity>
               ))}
             </View>
           </>
@@ -130,13 +227,15 @@ export default function LearnScreen() {
         {tab === "meds" && (
           <>
             <Text style={[styles.sectionHint, { color: colors.mutedForeground }]}>
-              Tap any medication for full details. Always confirm with your prescriber.
+              Tap any medication for general details. This is educational information, not dosing advice — never start, stop, or change a dose based on this guide. Always follow your prescriber.
             </Text>
             {guide.medications.map((m, i) => (
               <TouchableOpacity
                 key={i}
                 onPress={() => setSelectedMed(m)}
                 style={[styles.medCard, { backgroundColor: colors.card, borderColor: colors.border }]}
+                accessibilityRole="button"
+                accessibilityLabel={`Read general information about ${m.name}`}
               >
                 <View style={[styles.medIcon, { backgroundColor: accent + "20" }]}>
                   <Ionicons name="medical" size={20} color={accent} />
@@ -195,14 +294,14 @@ export default function LearnScreen() {
 
             <View style={[styles.tipCard, { backgroundColor: accent + "12", borderColor: accent + "30" }]}>
               <Ionicons name="bulb" size={18} color={accent} />
-              <Text style={[styles.tipText, { color: colors.foreground }]}>{guide.diet.tip}</Text>
+              <Text style={[styles.tipText, { color: colors.foreground }]}>{qualifyDosing(guide.diet.tip)}</Text>
             </View>
           </>
         )}
 
         {tab === "exercise" && (
           <>
-            <View style={[styles.goalCard, { backgroundColor: accent }]}>
+            <View style={[styles.goalCard, { backgroundColor: "#0F766E" }]}>
               <Ionicons name="trophy" size={22} color="#fff" />
               <Text style={styles.goalText}>{guide.exercise.weeklyGoal}</Text>
             </View>
@@ -227,7 +326,7 @@ export default function LearnScreen() {
               {guide.exercise.caution.map((s, i) => (
                 <View key={i} style={styles.bulletRow}>
                   <View style={[styles.bullet, { backgroundColor: "#D97706" }]} />
-                  <Text style={[styles.bulletText, { color: "#78350F" }]}>{s}</Text>
+                  <Text style={[styles.bulletText, { color: "#78350F" }]}>{qualifyDosing(s)}</Text>
                 </View>
               ))}
             </View>
@@ -253,20 +352,22 @@ export default function LearnScreen() {
         {tab === "tutorials" && (
           <>
             <Text style={[styles.sectionHint, { color: colors.mutedForeground }]}>
-              Quick walkthroughs to help you get the most from HEEDKEA.
+              Step-by-step text guides. HEEDKEA has no tutorial videos.
             </Text>
             {guide.tutorials.map((t, i) => (
               <TouchableOpacity
                 key={i}
                 onPress={() => setSelectedTutorial({ title: t.title, body: t.description })}
                 style={[styles.tutorialCard, { backgroundColor: colors.card, borderColor: colors.border }]}
+                accessibilityRole="button"
+                accessibilityLabel={`Read guide: ${t.title}`}
               >
-                <View style={[styles.playIcon, { backgroundColor: accent }]}>
-                  <Ionicons name="play" size={18} color="#fff" />
+                <View style={[styles.playIcon, { backgroundColor: "#0F766E" }]}>
+                  <Ionicons name="book" size={18} color="#fff" />
                 </View>
                 <View style={{ flex: 1 }}>
                   <Text style={[styles.medName, { color: colors.foreground }]}>{t.title}</Text>
-                  <Text style={[styles.medClass, { color: colors.mutedForeground }]}>{t.minutes} min • Watch</Text>
+                  <Text style={[styles.medClass, { color: colors.mutedForeground }]}>Text guide • about {t.minutes} min read</Text>
                 </View>
                 <Ionicons name="chevron-forward" size={18} color={colors.mutedForeground} />
               </TouchableOpacity>
@@ -276,7 +377,7 @@ export default function LearnScreen() {
       </ScrollView>
 
       {/* Medication detail modal */}
-      <Modal visible={!!selectedMed} animationType="slide" transparent presentationStyle="overFullScreen">
+      <Modal visible={!!selectedMed} animationType="slide" transparent presentationStyle="overFullScreen" onRequestClose={() => setSelectedMed(null)}>
         <View style={styles.modalOverlay}>
           <View style={[styles.modalSheet, { backgroundColor: colors.card, paddingBottom: insets.bottom + 24 }]}>
             <View style={styles.modalHandle} />
@@ -309,8 +410,10 @@ export default function LearnScreen() {
                   Educational only. Always confirm dosing and side effects with your prescriber.
                 </Text>
                 <TouchableOpacity
-                  style={[styles.modalCta, { backgroundColor: accent }]}
+                  style={[styles.modalCta, { backgroundColor: "#0F766E" }]}
                   onPress={() => setSelectedMed(null)}
+                  accessibilityRole="button"
+                  accessibilityLabel="Close medication information"
                 >
                   <Text style={styles.modalCtaText}>Close</Text>
                 </TouchableOpacity>
@@ -321,28 +424,34 @@ export default function LearnScreen() {
       </Modal>
 
       {/* Tutorial modal */}
-      <Modal visible={!!selectedTutorial} animationType="slide" transparent presentationStyle="overFullScreen">
+      <Modal visible={!!selectedTutorial} animationType="slide" transparent presentationStyle="overFullScreen" onRequestClose={() => setSelectedTutorial(null)}>
         <View style={styles.modalOverlay}>
           <View style={[styles.modalSheet, { backgroundColor: colors.card, paddingBottom: insets.bottom + 24 }]}>
             <View style={styles.modalHandle} />
             {selectedTutorial && (
-              <View style={{ padding: 20, gap: 16 }}>
-                <View style={[styles.videoPlaceholder, { backgroundColor: accent + "20" }]}>
-                  <Ionicons name="play-circle" size={64} color={accent} />
-                  <Text style={[styles.videoLabel, { color: colors.foreground }]}>Tutorial Preview</Text>
-                  <Text style={[styles.videoSubtle, { color: colors.mutedForeground }]}>
-                    Video player coming soon
-                  </Text>
-                </View>
+              <ScrollView contentContainerStyle={{ padding: 20, gap: 14 }}>
                 <Text style={[styles.modalTitle, { color: colors.foreground }]}>{selectedTutorial.title}</Text>
                 <Text style={[styles.body, { color: colors.mutedForeground }]}>{selectedTutorial.body}</Text>
+                {guideSteps(selectedTutorial.title, selectedTutorial.body).map((step, i) => (
+                  <View key={i} style={styles.stepRow}>
+                    <View style={[styles.stepNum, { backgroundColor: "#0F766E" }]}>
+                      <Text style={styles.stepNumText}>{i + 1}</Text>
+                    </View>
+                    <Text style={[styles.body, { color: colors.foreground, flex: 1 }]}>{step}</Text>
+                  </View>
+                ))}
+                <Text style={[styles.disclaimer, { color: colors.mutedForeground }]}>
+                  General information only. Follow your own clinician's advice for your treatment.
+                </Text>
                 <TouchableOpacity
-                  style={[styles.modalCta, { backgroundColor: accent }]}
+                  style={[styles.modalCta, { backgroundColor: "#0F766E" }]}
                   onPress={() => setSelectedTutorial(null)}
+                  accessibilityRole="button"
+                  accessibilityLabel="Close guide"
                 >
                   <Text style={styles.modalCtaText}>Done</Text>
                 </TouchableOpacity>
-              </View>
+              </ScrollView>
             )}
           </View>
         </View>
@@ -355,22 +464,28 @@ const styles = StyleSheet.create({
   container: { flex: 1 },
   header: { paddingHorizontal: 20, paddingBottom: 24, gap: 4 },
   backBtn: {
-    width: 36, height: 36, borderRadius: 18, alignItems: "center", justifyContent: "center",
-    backgroundColor: "rgba(255,255,255,0.2)", marginBottom: 8,
+    width: 48, height: 48, borderRadius: 24, alignItems: "center", justifyContent: "center",
+    backgroundColor: "rgba(0,0,0,0.25)", marginBottom: 8,
   },
+  callBtn: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8, minHeight: 52, borderRadius: 12, backgroundColor: "#B91C1C", marginTop: 10 },
+  callBtnText: { color: "#fff", fontSize: 16, fontFamily: "Inter_700Bold" },
+  toolRow: { flexDirection: "row", alignItems: "center", gap: 12, minHeight: 56, paddingVertical: 6 },
+  stepRow: { flexDirection: "row", alignItems: "flex-start", gap: 12 },
+  stepNum: { width: 28, height: 28, borderRadius: 14, alignItems: "center", justifyContent: "center", marginTop: 1 },
+  stepNumText: { color: "#fff", fontSize: 14, fontFamily: "Inter_700Bold" },
   headerTitle: { color: "#fff", fontSize: 24, fontFamily: "Inter_700Bold" },
-  headerSubtitle: { color: "rgba(255,255,255,0.85)", fontSize: 13, fontFamily: "Inter_400Regular" },
+  headerSubtitle: { color: "#FFFFFF", fontSize: 13, fontFamily: "Inter_400Regular" },
   tabsRow: { paddingHorizontal: 16, paddingVertical: 12, gap: 8 },
   tabPill: {
     flexDirection: "row", alignItems: "center", gap: 6,
-    paddingHorizontal: 14, paddingVertical: 8, borderRadius: 20, borderWidth: 1,
+    paddingHorizontal: 14, minHeight: 48, justifyContent: "center", borderRadius: 24, borderWidth: 1,
   },
   tabPillText: { fontSize: 13, fontFamily: "Inter_600SemiBold" },
   card: { padding: 16, borderRadius: 16, borderWidth: 1, gap: 8 },
   cardHeaderRow: { flexDirection: "row", alignItems: "center", gap: 8, marginBottom: 4 },
   cardTitle: { fontSize: 15, fontFamily: "Inter_600SemiBold" },
   body: { fontSize: 14, fontFamily: "Inter_400Regular", lineHeight: 20 },
-  sectionHint: { fontSize: 12, fontFamily: "Inter_500Medium", paddingHorizontal: 4, marginBottom: 4 },
+  sectionHint: { fontSize: 13, fontFamily: "Inter_500Medium", paddingHorizontal: 4, marginBottom: 4, lineHeight: 18 },
   alertHeader: { flexDirection: "row", alignItems: "center", gap: 8, marginBottom: 8 },
   bulletRow: { flexDirection: "row", alignItems: "flex-start", gap: 10, paddingVertical: 4 },
   bullet: { width: 6, height: 6, borderRadius: 3, marginTop: 8 },
@@ -411,12 +526,7 @@ const styles = StyleSheet.create({
   modalHandle: { width: 36, height: 4, borderRadius: 2, backgroundColor: "#9CA3AF", alignSelf: "center", marginTop: 10 },
   modalTitle: { fontSize: 22, fontFamily: "Inter_700Bold" },
   modalLabel: { fontSize: 12, fontFamily: "Inter_600SemiBold", textTransform: "uppercase", letterSpacing: 0.5, marginBottom: 6 },
-  modalCta: { paddingVertical: 14, borderRadius: 12, alignItems: "center", marginTop: 4 },
+  modalCta: { minHeight: 52, justifyContent: "center", borderRadius: 12, alignItems: "center", marginTop: 4 },
   modalCtaText: { color: "#fff", fontSize: 15, fontFamily: "Inter_600SemiBold" },
-  disclaimer: { fontSize: 11, fontFamily: "Inter_400Regular", fontStyle: "italic", lineHeight: 16 },
-  videoPlaceholder: {
-    height: 200, borderRadius: 16, alignItems: "center", justifyContent: "center", gap: 8,
-  },
-  videoLabel: { fontSize: 14, fontFamily: "Inter_600SemiBold" },
-  videoSubtle: { fontSize: 12, fontFamily: "Inter_400Regular" },
+  disclaimer: { fontSize: 12, fontFamily: "Inter_400Regular", fontStyle: "italic", lineHeight: 17 },
 });
