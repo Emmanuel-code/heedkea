@@ -6,6 +6,7 @@ import React, { useEffect, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
+  Image,
   KeyboardAvoidingView,
   Linking,
   Modal,
@@ -44,12 +45,20 @@ interface SettingRowProps {
 
 function SettingRow({ label, value, onPress, rightElement, icon, iconColor, danger }: SettingRowProps) {
   const colors = useColors();
+  // Long values (emails, doctor/caregiver details, sync times, country
+  // notes) stack full-width under the label and wrap; short values stay
+  // on the right and truncate to one line. A switch always keeps a fixed
+  // slot on the right, whatever the label/value length.
+  const longValue = !!value && (value.length > 24 || value.includes("@"));
+  const stackValue = longValue || (!!value && !!rightElement);
   return (
     <TouchableOpacity
       style={[styles.row, { borderBottomColor: colors.border }]}
       onPress={onPress}
       disabled={!onPress && !rightElement}
       activeOpacity={onPress ? 0.7 : 1}
+      accessibilityRole={onPress ? "button" : undefined}
+      accessibilityLabel={onPress ? (value ? `${label}, ${value}` : label) : undefined}
     >
       <View style={styles.rowLeft}>
         {icon && (
@@ -57,21 +66,35 @@ function SettingRow({ label, value, onPress, rightElement, icon, iconColor, dang
             <Ionicons name={icon as any} size={18} color={iconColor ?? colors.primary} />
           </View>
         )}
-        <Text style={[styles.rowLabel, { color: danger ? colors.destructive : colors.foreground }]}>
-          {label}
+        <View style={styles.rowText}>
+          <Text style={[styles.rowLabel, { color: danger ? colors.destructive : colors.foreground }]}>
+            {label}
+          </Text>
+          {value && stackValue ? (
+            <Text style={[styles.rowValueStacked, { color: colors.mutedForeground }]}>
+              {value}
+            </Text>
+          ) : null}
+        </View>
+      </View>
+      {value && !stackValue ? (
+        <Text
+          style={[styles.rowValue, { color: colors.mutedForeground }]}
+          numberOfLines={1}
+          ellipsizeMode="tail"
+        >
+          {value}
         </Text>
-      </View>
-      <View style={styles.rowRight}>
-        {value ? <Text style={[styles.rowValue, { color: colors.mutedForeground }]}>{value}</Text> : null}
-        {rightElement ?? null}
-        {onPress && !rightElement && (
+      ) : null}
+      {rightElement ? <View style={styles.rowSwitch}>{rightElement}</View> : null}
+      {onPress && !rightElement && (
+        <View style={styles.rowChevron}>
           <Ionicons name="chevron-forward" size={16} color={colors.mutedForeground} />
-        )}
-      </View>
+        </View>
+      )}
     </TouchableOpacity>
   );
 }
-
 export default function SettingsScreen() {
   const colors = useColors();
   const insets = useSafeAreaInsets();
@@ -579,6 +602,7 @@ export default function SettingsScreen() {
           rightElement: (
             <Switch
               value={profile.pinEnabled}
+              accessibilityLabel="PIN Lock"
               onValueChange={(v) => {
                 if (v && !hasStoredPin) {
                   setShowPinSetup(true);
@@ -631,6 +655,7 @@ export default function SettingsScreen() {
           rightElement: biometricAvail ? (
             <Switch
               value={biometricsEnabled}
+              accessibilityLabel="Face ID / Biometrics"
               onValueChange={(v) => {
                 // Biometrics is its own preference: toggling it never deletes
                 // the PIN or changes the PIN lock.
@@ -715,6 +740,7 @@ export default function SettingsScreen() {
             rightElement: (
               <Switch
                 value={syncEnabled}
+              accessibilityLabel="Sync Status"
                 onValueChange={(v) => {
                   setSyncEnabled(v);
                   Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
@@ -765,6 +791,7 @@ export default function SettingsScreen() {
           rightElement: (
             <Switch
               value={profile.notificationsEnabled}
+              accessibilityLabel="Notifications"
               onValueChange={async (v) => {
                 Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
                 if (!v) {
@@ -961,9 +988,20 @@ export default function SettingsScreen() {
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
       >
-        <Text style={[styles.screenTitle, { color: colors.foreground, paddingTop: insets.top + 8 }]}>
-          Settings
-        </Text>
+        <View style={[styles.header, { marginTop: insets.top + 12 }]}>
+          <Image
+            source={require("../../assets/images/icon.png")}
+            style={styles.headerLogo}
+            resizeMode="contain"
+            accessibilityLabel="HEEDKEA logo"
+          />
+          <Text
+            style={[styles.screenTitle, { color: colors.foreground }]}
+            accessibilityRole="header"
+          >
+            Settings
+          </Text>
+        </View>
 
         <GradientCard padding={16} style={{ marginBottom: 16 }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
@@ -1290,7 +1328,7 @@ export default function SettingsScreen() {
 
       {/* Country / emergency-number picker */}
       <Modal visible={showCountryPicker} animationType="slide" presentationStyle="pageSheet" onRequestClose={() => setShowCountryPicker(false)}>
-        <View style={[styles.modalContainer, { backgroundColor: colors.background }]}>
+        <View style={[styles.modalContainer, { backgroundColor: colors.background, paddingTop: Math.max(insets.top, 16), paddingBottom: insets.bottom + 16 }]}>
           <View style={styles.modalHeader}>
             <TouchableOpacity
               onPress={() => setShowCountryPicker(false)}
@@ -1300,8 +1338,8 @@ export default function SettingsScreen() {
             >
               <Ionicons name="close" size={22} color={colors.mutedForeground} />
             </TouchableOpacity>
-            <Text style={[styles.modalTitle, { color: colors.foreground }]}>Country & Emergency Number</Text>
-            <View style={{ width: 48 }} />
+            <Text style={[styles.modalTitle, { color: colors.foreground }]} accessibilityRole="header">Country & Emergency Number</Text>
+            <View style={styles.modalHeaderSpacer} />
           </View>
           <Text style={[styles.modalSubtitle, { color: colors.mutedForeground }]}>
             SOS and emergency messages will use this country's number. Currently: {countryByIso(emergencyCountry).name} · {emergencyNumber}
@@ -1348,15 +1386,20 @@ export default function SettingsScreen() {
 
       {/* PIN Setup Modal */}
       <Modal visible={showPinSetup} animationType="slide" presentationStyle="pageSheet" onRequestClose={() => setShowPinSetup(false)}>
-        <View style={[styles.modalContainer, { backgroundColor: colors.background }]}>
+        <View style={[styles.modalContainer, { backgroundColor: colors.background, paddingTop: Math.max(insets.top, 16), paddingBottom: insets.bottom + 16 }]}>
           <View style={styles.modalHeader}>
-            <TouchableOpacity onPress={() => { setShowPinSetup(false); setNewPin(""); setConfirmPin(""); setPinStep("enter"); }}>
+            <TouchableOpacity
+              onPress={() => { setShowPinSetup(false); setNewPin(""); setConfirmPin(""); setPinStep("enter"); }}
+              accessibilityRole="button"
+              accessibilityLabel="Close PIN setup"
+              style={styles.modalCloseBtn}
+            >
               <Ionicons name="close" size={22} color={colors.mutedForeground} />
             </TouchableOpacity>
-            <Text style={[styles.modalTitle, { color: colors.foreground }]}>
+            <Text style={[styles.modalTitle, { color: colors.foreground }]} accessibilityRole="header">
               {pinStep === "enter" ? "Set New PIN" : "Confirm PIN"}
             </Text>
-            <View style={{ width: 22 }} />
+            <View style={styles.modalHeaderSpacer} />
           </View>
           <Text style={[styles.modalSubtitle, { color: colors.mutedForeground }]}>
             {pinStep === "enter"
@@ -1381,6 +1424,8 @@ export default function SettingsScreen() {
                   style={[styles.numKey, { backgroundColor: colors.card, borderColor: colors.border }]}
                   onPress={() => k === "⌫" ? handlePinBack() : handlePinDigit(k)}
                   activeOpacity={0.7}
+                  accessibilityRole="button"
+                  accessibilityLabel={k === "⌫" ? "Delete last digit" : `PIN digit ${k}`}
                 >
                   <Text style={[styles.numKeyText, { color: k === "⌫" ? colors.mutedForeground : colors.foreground }]}>{k}</Text>
                 </TouchableOpacity>
@@ -1397,21 +1442,30 @@ export default function SettingsScreen() {
 const styles = StyleSheet.create({
   container: { flex: 1 },
   content: { paddingHorizontal: 16, gap: 16 },
-  screenTitle: { fontSize: 28, fontFamily: "Inter_700Bold" },
+  header: { flexDirection: "row", alignItems: "center", gap: 12 },
+  headerLogo: { width: 44, height: 44, borderRadius: 12 },
+  screenTitle: { fontSize: 28, fontFamily: "Inter_700Bold", flexShrink: 1 },
   sectionTitle: { fontSize: 11, fontFamily: "Inter_600SemiBold", letterSpacing: 1, marginBottom: 8 },
   row: {
     flexDirection: "row",
     alignItems: "center",
-    justifyContent: "space-between",
-    paddingVertical: 14,
+    gap: 10,
+    minHeight: 56,
+    paddingVertical: 12,
     paddingHorizontal: 16,
     borderBottomWidth: 1,
   },
   rowLeft: { flexDirection: "row", alignItems: "center", gap: 12, flex: 1, flexShrink: 1, minWidth: 0 },
-  rowIcon: { width: 32, height: 32, borderRadius: 8, alignItems: "center", justifyContent: "center" },
-  rowLabel: { fontSize: 15, fontFamily: "Inter_400Regular", flex: 1, flexShrink: 1 },
-  rowRight: { flexDirection: "row", alignItems: "center", gap: 8, flexShrink: 1, maxWidth: "55%" },
-  rowValue: { fontSize: 14, fontFamily: "Inter_400Regular", flexShrink: 1, textAlign: "right" },
+  rowIcon: { width: 32, height: 32, borderRadius: 8, alignItems: "center", justifyContent: "center", flexShrink: 0 },
+  rowText: { flex: 1, flexShrink: 1, minWidth: 0, gap: 2 },
+  rowLabel: { fontSize: 15, fontFamily: "Inter_400Regular", flexShrink: 1 },
+  // Short value on the right: one line, truncates instead of squeezing label.
+  rowValue: { fontSize: 14, fontFamily: "Inter_400Regular", flexShrink: 1, maxWidth: "42%", textAlign: "right" },
+  // Long value: full width under the label, wraps freely.
+  rowValueStacked: { fontSize: 13, fontFamily: "Inter_400Regular", lineHeight: 18, flexShrink: 1 },
+  // Fixed right-hand slots so switches/chevrons never move or get squeezed.
+  rowSwitch: { width: 56, flexShrink: 0, alignItems: "flex-end", justifyContent: "center" },
+  rowChevron: { width: 20, flexShrink: 0, alignItems: "flex-end", justifyContent: "center" },
   editLabel: { fontSize: 13, fontFamily: "Inter_500Medium", marginBottom: 8 },
   editRow: { flexDirection: "row", gap: 10 },
   editInput: {
@@ -1437,7 +1491,15 @@ const styles = StyleSheet.create({
   version: { fontSize: 12, fontFamily: "Inter_400Regular", textAlign: "center", paddingVertical: 8 },
   modalOverlay: { flex: 1, justifyContent: "flex-end", backgroundColor: "rgba(0,0,0,0.5)" },
   modalCard: { borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: 20, gap: 12 },
-  modalTitle: { fontSize: 20, fontFamily: "Inter_700Bold" },
+  modalTitle: {
+    fontSize: 20,
+    fontFamily: "Inter_700Bold",
+    flex: 1,
+    flexShrink: 1,
+    textAlign: "center",
+  },
+  modalCloseBtn: { width: 48, height: 48, alignItems: "center", justifyContent: "center", flexShrink: 0 },
+  modalHeaderSpacer: { width: 48, flexShrink: 0 },
   modalHint: { fontSize: 13, fontFamily: "Inter_400Regular", lineHeight: 18 },
   modalInput: {
     borderRadius: 12, borderWidth: 1, paddingHorizontal: 14, paddingVertical: 12,
@@ -1451,18 +1513,40 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16, paddingVertical: 14, borderRadius: 12, borderWidth: 1.5,
   },
   modalContainer: {
-    flex: 1, alignItems: "stretch", paddingHorizontal: 24, paddingTop: 24, gap: 24,
+    flex: 1, alignItems: "stretch", paddingHorizontal: 20, gap: 20,
   },
   modalHeader: {
-    flexDirection: "row", alignItems: "center", justifyContent: "space-between", width: "100%",
+    flexDirection: "row", alignItems: "center", width: "100%",
   },
-  modalSubtitle: { fontSize: 14, fontFamily: "Inter_400Regular", textAlign: "center", lineHeight: 20 },
-  pinDots: { flexDirection: "row", gap: 14 },
+  modalSubtitle: { fontSize: 14, fontFamily: "Inter_400Regular", textAlign: "center", lineHeight: 20, flexShrink: 1 },
+  pinDots: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 14,
+    justifyContent: "center",
+    alignSelf: "center",
+    width: "100%",
+    maxWidth: 320,
+  },
   pinDot: { width: 18, height: 18, borderRadius: 9, borderWidth: 2 },
-  numPad: { flexDirection: "row", flexWrap: "wrap", gap: 12, justifyContent: "center", width: 280 },
+  numPad: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 12,
+    justifyContent: "center",
+    alignSelf: "center",
+    width: "100%",
+    maxWidth: 320,
+  },
   numKey: {
-    width: 80, height: 72, borderRadius: 16, borderWidth: 1,
-    alignItems: "center", justifyContent: "center",
+    flexGrow: 1,
+    flexBasis: "28%",
+    maxWidth: 96,
+    height: 68,
+    borderRadius: 16,
+    borderWidth: 1,
+    alignItems: "center",
+    justifyContent: "center",
   },
   numKeyText: { fontSize: 24, fontFamily: "Inter_600SemiBold" },
 });

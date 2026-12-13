@@ -2,7 +2,7 @@
   "expo": {
     "name": "HEEDKEA",
     "slug": "heedkea-health",
-    "version": "1.0.0",
+    "version": "1.0.1",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "scheme": "heedkea",
@@ -16,7 +16,7 @@
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "com.heedkea.app",
-      "buildNumber": "1",
+      "buildNumber": "2",
       "infoPlist": {
         "NSHealthShareUsageDescription": "HEEDKEA reads blood glucose and blood pressure samples from Apple Health, only if you turn on health sync, to show them alongside readings you log.",
         "NSMicrophoneUsageDescription": "HEEDKEA uses the microphone only when you tap voice logging, to transcribe the reading you speak.",
@@ -31,9 +31,9 @@
     },
     "android": {
       "package": "com.heedkea.app",
-      "versionCode": 1,
+      "versionCode": 2,
       "adaptiveIcon": {
-        "foregroundImage": "./assets/images/icon.png",
+        "foregroundImage": "./assets/images/adaptive-icon.png",
         "backgroundColor": "#0A0F1E"
       },
       "permissions": [
@@ -51,7 +51,7 @@
       ]
     },
     "web": {
-      "favicon": "./assets/images/icon.png",
+      "favicon": "./assets/images/favicon.png",
       "bundler": "metro"
     },
     "plugins": [
@@ -64,7 +64,7 @@
       [
         "expo-notifications",
         {
-          "icon": "./assets/images/icon.png",
+          "icon": "./assets/images/notification-icon.png",
           "color": "#6366F1",
           "sounds": []
         }

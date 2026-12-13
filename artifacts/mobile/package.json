@@ -8,7 +8,9 @@
     "build": "node scripts/build.js",
     "serve": "node server/serve.js",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "node --experimental-strip-types --test lib/__tests__/*.test.ts"
+    "test": "node --experimental-strip-types --test lib/__tests__/*.test.ts",
+    "brand:assets": "node scripts/generate-brand-assets.js",
+    "eas-build-pre-install": "node scripts/generate-brand-assets.js"
   },
   "dependencies": {
     "@expo-google-fonts/inter": "^0.4.0",

@@ -5,6 +5,7 @@ import React, { useEffect, useRef, useState } from "react";
 import * as Linking from "expo-linking";
 import {
   ActivityIndicator,
+  Image,
   Keyboard,
   KeyboardAvoidingView,
   Modal,
@@ -16,6 +17,7 @@ import {
   TouchableOpacity,
   TouchableWithoutFeedback,
   View,
+  useWindowDimensions,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useColors } from "@/hooks/useColors";
@@ -125,6 +127,9 @@ function detectDefaultCountryCode(): string {
 export default function AuthScreen() {
   const colors = useColors();
   const insets = useSafeAreaInsets();
+  const { width } = useWindowDimensions();
+  // 360-wide phones get tighter spacing so cards/keypad/OTP fit comfortably.
+  const compact = width <= 380;
   const { setAuthenticated, setPhoneNumber, setAuthMode, setPin, completeAccountSignIn, passwordResetPending, clearPasswordReset, authLinkError, clearAuthLinkError } = useApp();
 
   const [step, setStep] = useState<Step>("choose");
@@ -533,21 +538,28 @@ export default function AuthScreen() {
         style={[styles.container, { paddingTop: insets.top, paddingBottom: insets.bottom }]}
       >
         <KeyboardAvoidingView style={styles.kav} behavior={Platform.OS === "ios" ? "padding" : undefined}>
-          <ScrollView ref={scrollRef} contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
+          <ScrollView
+            ref={scrollRef}
+            contentContainerStyle={[styles.scroll, compact && styles.scrollCompact]}
+            keyboardShouldPersistTaps="handled"
+          >
 
             {/* Logo */}
-            <View style={styles.logoArea}>
-              <LinearGradient colors={[colors.gradientStart, colors.gradientEnd]} style={styles.logoCircle}>
-                <Ionicons name="shield-checkmark" size={36} color="#fff" />
-              </LinearGradient>
-              <Text style={[styles.appName, { color: colors.foreground }]}>HEEDKEA</Text>
+            <View style={[styles.logoArea, compact && styles.logoAreaCompact]}>
+              <Image
+                source={require("../assets/images/icon.png")}
+                style={[styles.logoImage, compact && styles.logoImageCompact]}
+                resizeMode="contain"
+                accessibilityLabel="HEEDKEA logo"
+              />
+              <Text style={[styles.appName, compact && styles.appNameCompact, { color: colors.foreground }]}>HEEDKEA</Text>
               <Text style={[styles.tagline, { color: colors.mutedForeground }]}>Track. Notice. Stay Prepared.</Text>
             </View>
 
             {/* ── Choose mode ── */}
             {step === "choose" && (
-              <View style={styles.formArea}>
-                <Text style={[styles.stepTitle, { color: colors.foreground }]}>How do you want to use HEEDKEA?</Text>
+              <View style={[styles.formArea, compact && styles.formAreaCompact]}>
+                <Text style={[styles.stepTitle, compact && styles.stepTitleCompact, { color: colors.foreground }]}>How do you want to use HEEDKEA?</Text>
                 <Text style={[styles.stepSubtitle, { color: colors.mutedForeground }]}>
                   Your health data is private. Choose what works best for you.
                 </Text>
@@ -564,7 +576,7 @@ export default function AuthScreen() {
                   accessibilityLabel="Use an email account with cloud sync"
                   accessibilityRole="button"
                 >
-                  <LinearGradient colors={[colors.accent + "15", "transparent"]} style={styles.modeGrad}>
+                  <LinearGradient colors={[colors.accent + "15", "transparent"]} style={[styles.modeGrad, compact && styles.modeGradCompact]}>
                     <View style={[styles.modeIcon, { backgroundColor: colors.accent + "20" }]}>
                       <Ionicons name="mail" size={28} color={colors.accent} />
                     </View>
@@ -592,7 +604,7 @@ export default function AuthScreen() {
                   accessibilityLabel="Use a phone number account with cloud sync"
                   accessibilityRole="button"
                 >
-                  <View style={styles.modeGrad}>
+                  <View style={[styles.modeGrad, compact && styles.modeGradCompact]}>
                     <View style={[styles.modeIcon, { backgroundColor: colors.muted }]}>
                       <Ionicons name="call" size={26} color={colors.foreground} />
                     </View>
@@ -609,7 +621,7 @@ export default function AuthScreen() {
                   style={[styles.modeCard, { backgroundColor: colors.card, borderColor: colors.border, borderWidth: 1.5 }]}
                   onPress={() => chooseMode("local")} activeOpacity={0.85}
                 >
-                  <LinearGradient colors={[colors.primary + "15", "transparent"]} style={styles.modeGrad}>
+                  <LinearGradient colors={[colors.primary + "15", "transparent"]} style={[styles.modeGrad, compact && styles.modeGradCompact]}>
                     <View style={[styles.modeIcon, { backgroundColor: colors.primary + "20" }]}>
                       <Ionicons name="phone-portrait" size={28} color={colors.primary} />
                     </View>
@@ -640,12 +652,12 @@ export default function AuthScreen() {
 
             {/* ── PIN setup ── */}
             {(step === "pin_setup" || step === "pin_confirm") && (
-              <View style={styles.formArea}>
-                <TouchableOpacity onPress={() => { setStep("choose"); setPinState(""); setPinConfirm(""); setError(""); }} style={styles.backBtn}>
+              <View style={[styles.formArea, compact && styles.formAreaCompact]}>
+                <TouchableOpacity onPress={() => { setStep("choose"); setPinState(""); setPinConfirm(""); setError(""); }} style={styles.backBtn} accessibilityRole="button" accessibilityLabel="Back to sign-in choices">
                   <Ionicons name="arrow-back" size={20} color={colors.primary} />
                   <Text style={[styles.backText, { color: colors.primary }]}>Back</Text>
                 </TouchableOpacity>
-                <Text style={[styles.stepTitle, { color: colors.foreground }]}>
+                <Text style={[styles.stepTitle, compact && styles.stepTitleCompact, { color: colors.foreground }]}>
                   {step === "pin_setup" ? "Set your PIN" : "Confirm your PIN"}
                 </Text>
                 <Text style={[styles.stepSubtitle, { color: colors.mutedForeground }]}>
@@ -688,7 +700,7 @@ export default function AuthScreen() {
                   })}
                 </View>
                 {step === "pin_setup" && (
-                  <TouchableOpacity onPress={skipPin} style={styles.skipBtn}>
+                  <TouchableOpacity onPress={skipPin} style={styles.skipBtn} accessibilityRole="button" accessibilityLabel="Skip PIN setup, no lock">
                     <Text style={[styles.skipText, { color: colors.mutedForeground }]}>Skip — no lock (set a PIN later in Settings)</Text>
                   </TouchableOpacity>
                 )}
@@ -697,12 +709,12 @@ export default function AuthScreen() {
 
             {/* ── Phone entry ── */}
             {step === "phone" && (
-              <View style={styles.formArea}>
-                <TouchableOpacity onPress={() => setStep("choose")} style={styles.backBtn}>
+              <View style={[styles.formArea, compact && styles.formAreaCompact]}>
+                <TouchableOpacity onPress={() => setStep("choose")} style={styles.backBtn} accessibilityRole="button" accessibilityLabel="Back to sign-in choices">
                   <Ionicons name="arrow-back" size={20} color={colors.primary} />
                   <Text style={[styles.backText, { color: colors.primary }]}>Back</Text>
                 </TouchableOpacity>
-                <Text style={[styles.stepTitle, { color: colors.foreground }]}>Enter your phone</Text>
+                <Text style={[styles.stepTitle, compact && styles.stepTitleCompact, { color: colors.foreground }]}>Enter your phone</Text>
                 <Text style={[styles.stepSubtitle, { color: colors.mutedForeground }]}>
                   We'll send a one-time verification code via SMS.
                 </Text>
@@ -744,12 +756,12 @@ export default function AuthScreen() {
 
             {/* ── OTP entry ── */}
             {step === "otp" && (
-              <View style={styles.formArea}>
-                <TouchableOpacity onPress={() => { setStep("phone"); setOtp(["", "", "", "", "", ""]); }} style={styles.backBtn}>
+              <View style={[styles.formArea, compact && styles.formAreaCompact]}>
+                <TouchableOpacity onPress={() => { setStep("phone"); setOtp(["", "", "", "", "", ""]); }} style={styles.backBtn} accessibilityRole="button" accessibilityLabel="Back to phone entry">
                   <Ionicons name="arrow-back" size={20} color={colors.primary} />
                   <Text style={[styles.backText, { color: colors.primary }]}>Back</Text>
                 </TouchableOpacity>
-                <Text style={[styles.stepTitle, { color: colors.foreground }]}>Check your messages</Text>
+                <Text style={[styles.stepTitle, compact && styles.stepTitleCompact, { color: colors.foreground }]}>Check your messages</Text>
                 <Text style={[styles.stepSubtitle, { color: colors.mutedForeground }]}>
                   Enter the 6-digit code sent to {countryCode} {phone.replace(/\D/g, "").replace(/^0+/, "")}. Codes expire after a few minutes.
                 </Text>
@@ -794,12 +806,12 @@ export default function AuthScreen() {
 
             {/* ── Email + password ── */}
             {step === "email" && (
-              <View style={styles.formArea}>
+              <View style={[styles.formArea, compact && styles.formAreaCompact]}>
                 <TouchableOpacity onPress={() => { setStep("choose"); setError(""); setNotice(""); }} style={styles.backBtn} accessibilityLabel="Back to sign-in choices" accessibilityRole="button">
                   <Ionicons name="arrow-back" size={20} color={colors.primary} />
                   <Text style={[styles.backText, { color: colors.primary }]}>Back</Text>
                 </TouchableOpacity>
-                <Text style={[styles.stepTitle, { color: colors.foreground }]}>
+                <Text style={[styles.stepTitle, compact && styles.stepTitleCompact, { color: colors.foreground }]}>
                   {emailMode === "sign_in" ? "Sign in with email" : "Create your account"}
                 </Text>
                 <Text style={[styles.stepSubtitle, { color: colors.mutedForeground }]}>
@@ -924,7 +936,7 @@ export default function AuthScreen() {
 
             {/* ── Confirm email (account created, not signed in) ── */}
             {step === "email_confirm" && (
-              <View style={styles.formArea}>
+              <View style={[styles.formArea, compact && styles.formAreaCompact]}>
                 <View style={[styles.successCircle, { backgroundColor: colors.accent + "20", alignSelf: "center" }]}>
                   <Ionicons name="mail-unread-outline" size={44} color={colors.accent} />
                 </View>
@@ -952,12 +964,12 @@ export default function AuthScreen() {
 
             {/* ── Forgot password ── */}
             {step === "forgot" && (
-              <View style={styles.formArea}>
+              <View style={[styles.formArea, compact && styles.formAreaCompact]}>
                 <TouchableOpacity onPress={() => { setStep("email"); setError(""); }} style={styles.backBtn} accessibilityRole="button">
                   <Ionicons name="arrow-back" size={20} color={colors.primary} />
                   <Text style={[styles.backText, { color: colors.primary }]}>Back</Text>
                 </TouchableOpacity>
-                <Text style={[styles.stepTitle, { color: colors.foreground }]}>Forgot password?</Text>
+                <Text style={[styles.stepTitle, compact && styles.stepTitleCompact, { color: colors.foreground }]}>Forgot password?</Text>
                 <Text style={[styles.stepSubtitle, { color: colors.mutedForeground }]}>
                   Enter your account email and we'll send a link to set a new password.
                 </Text>
@@ -994,7 +1006,7 @@ export default function AuthScreen() {
 
             {/* ── Reset link sent (neutral wording) ── */}
             {step === "reset_sent" && (
-              <View style={styles.formArea}>
+              <View style={[styles.formArea, compact && styles.formAreaCompact]}>
                 <View style={[styles.successCircle, { backgroundColor: colors.accent + "20", alignSelf: "center" }]}>
                   <Ionicons name="mail-unread-outline" size={44} color={colors.accent} />
                 </View>
@@ -1017,8 +1029,8 @@ export default function AuthScreen() {
 
             {/* ── Set new password (recovery deep link) ── */}
             {step === "reset_password" && (
-              <View style={styles.formArea}>
-                <Text style={[styles.stepTitle, { color: colors.foreground }]}>Set a new password</Text>
+              <View style={[styles.formArea, compact && styles.formAreaCompact]}>
+                <Text style={[styles.stepTitle, compact && styles.stepTitleCompact, { color: colors.foreground }]}>Set a new password</Text>
                 <Text style={[styles.stepSubtitle, { color: colors.mutedForeground }]}>
                   Your reset link worked. Choose a new password for your HEEDKEA account — at least 8 characters, with a letter and a number.
                 </Text>
@@ -1150,15 +1162,22 @@ const styles = StyleSheet.create({
   container: { flex: 1 },
   kav: { flex: 1 },
   scroll: { flexGrow: 1, paddingHorizontal: 24, justifyContent: "center", gap: 36, paddingVertical: 24 },
+  scrollCompact: { paddingHorizontal: 20, gap: 24, paddingVertical: 16 },
   logoArea: { alignItems: "center", gap: 14 },
-  logoCircle: { width: 80, height: 80, borderRadius: 24, alignItems: "center", justifyContent: "center" },
+  logoAreaCompact: { gap: 10 },
+  logoImage: { width: 80, height: 80, borderRadius: 24 },
+  logoImageCompact: { width: 64, height: 64, borderRadius: 20 },
   appName: { fontSize: 28, fontFamily: "Inter_700Bold" },
+  appNameCompact: { fontSize: 24 },
   tagline: { fontSize: 14, fontFamily: "Inter_400Regular" },
   formArea: { gap: 20 },
-  stepTitle: { fontSize: 24, fontFamily: "Inter_700Bold" },
+  formAreaCompact: { gap: 16 },
+  stepTitle: { fontSize: 24, fontFamily: "Inter_700Bold", flexShrink: 1 },
+  stepTitleCompact: { fontSize: 22 },
   stepSubtitle: { fontSize: 14, fontFamily: "Inter_400Regular", lineHeight: 21, marginTop: -8 },
   modeCard: { borderRadius: 20, overflow: "hidden" },
   modeGrad: { flexDirection: "row", gap: 14, padding: 18 },
+  modeGradCompact: { gap: 12, padding: 14 },
   modeIcon: { width: 52, height: 52, borderRadius: 26, alignItems: "center", justifyContent: "center" },
   modeTitle: { fontSize: 17, fontFamily: "Inter_700Bold", marginBottom: 4 },
   modeSubtitle: { fontSize: 14, fontFamily: "Inter_400Regular", lineHeight: 18, marginBottom: 10 },
@@ -1166,18 +1185,56 @@ const styles = StyleSheet.create({
   modeBulletRow: { flexDirection: "row", alignItems: "center", gap: 6 },
   modeBulletText: { fontSize: 12, fontFamily: "Inter_400Regular" },
   privacyNote: { fontSize: 12, fontFamily: "Inter_400Regular", textAlign: "center" },
-  pinDots: { flexDirection: "row", justifyContent: "center", gap: 14, marginVertical: 8 },
+  pinDots: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    justifyContent: "center",
+    alignSelf: "center",
+    width: "100%",
+    maxWidth: 320,
+    gap: 14,
+    marginVertical: 8,
+  },
   pinDot: { width: 18, height: 18, borderRadius: 9, borderWidth: 2 },
-  numPad: { flexDirection: "row", flexWrap: "wrap", gap: 12, justifyContent: "center", marginTop: 8 },
-  numKey: { width: 80, height: 72, borderRadius: 16, borderWidth: 1, alignItems: "center", justifyContent: "center" },
+  numPad: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 12,
+    justifyContent: "center",
+    alignSelf: "center",
+    width: "100%",
+    maxWidth: 320,
+    marginTop: 8,
+  },
+  numKey: {
+    flexGrow: 1,
+    flexBasis: "28%",
+    maxWidth: 96,
+    height: 68,
+    borderRadius: 16,
+    borderWidth: 1,
+    alignItems: "center",
+    justifyContent: "center",
+  },
   numKeyText: { fontSize: 24, fontFamily: "Inter_600SemiBold" },
   skipBtn: { alignItems: "center", justifyContent: "center", minHeight: 48, paddingHorizontal: 16 },
   skipText: { fontSize: 13, fontFamily: "Inter_400Regular" },
   inputWrapper: { flexDirection: "row", alignItems: "center", borderWidth: 1.5, borderRadius: 14, paddingHorizontal: 16, paddingVertical: 14, gap: 12 },
   countryCode: { fontSize: 16, fontFamily: "Inter_600SemiBold" },
   phoneInput: { flex: 1, minWidth: 0, fontSize: 18, fontFamily: "Inter_500Medium" },
-  otpContainer: { flexDirection: "row", gap: 10, justifyContent: "center" },
-  otpBox: { flex: 1, maxWidth: 52, height: 56, borderWidth: 1.5, borderRadius: 12, fontSize: 22, fontFamily: "Inter_700Bold" },
+  // Six boxes share the row width (360px screen: ~46px each) and never overflow.
+  otpContainer: { flexDirection: "row", gap: 8, justifyContent: "center", width: "100%" },
+  otpBox: {
+    flex: 1,
+    minWidth: 0,
+    maxWidth: 52,
+    height: 56,
+    paddingHorizontal: 0,
+    borderWidth: 1.5,
+    borderRadius: 12,
+    fontSize: 22,
+    fontFamily: "Inter_700Bold",
+  },
   errorText: { fontSize: 13, fontFamily: "Inter_400Regular" },
   primaryBtn: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 10, paddingVertical: 18, borderRadius: 14 },
   primaryBtnText: { color: "#fff", fontSize: 17, fontFamily: "Inter_600SemiBold" },
