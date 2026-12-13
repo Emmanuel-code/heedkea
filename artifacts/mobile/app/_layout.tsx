@@ -14,6 +14,9 @@ import { AppState as RNAppState, StyleSheet, View, ActivityIndicator, Text, Touc
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { KeyboardProvider } from "react-native-keyboard-controller";
 import { SafeAreaProvider } from "react-native-safe-area-context";
+import { StatusBar } from "expo-status-bar";
+import * as SystemUI from "expo-system-ui";
+import { useColors } from "@/hooks/useColors";
 
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { AppProvider, useApp } from "@/context/AppContext";
@@ -23,7 +26,15 @@ import { NotificationBanner } from "@/components/NotificationBanner";
 SplashScreen.preventAutoHideAsync();
 
 function RootLayoutNav() {
+  const colors = useColors();
   const { isOnboarded, isAuthenticated, condition, isLoading, isLocked, lock, profile, passwordResetPending, authLinkError, clearAuthLinkError, pinSetupNeeded, dismissPinSetup } = useApp();
+
+  // Root/system background follows the theme. Without this the area
+  // below the app (Android navigation bar, overscroll, transitions)
+  // stayed default white against the themed screens.
+  useEffect(() => {
+    SystemUI.setBackgroundColorAsync(colors.background).catch(() => {});
+  }, [colors.background]);
 
   // Must be above any conditional returns to satisfy Rules of Hooks
   const appState = useRef(RNAppState.currentState);
@@ -87,7 +98,8 @@ function RootLayoutNav() {
   }
 
   return (
-    <View style={{ flex: 1 }}>
+    <View style={{ flex: 1, backgroundColor: colors.background }}>
+      <StatusBar style="auto" />
       <NotificationBanner />
       {authLinkError && isAuthenticated && !passwordResetPending && (
         <View style={{ position: "absolute", top: 52, left: 16, right: 16, zIndex: 9998, backgroundColor: "#7C2D12", borderRadius: 12, padding: 14, flexDirection: "row", gap: 10, alignItems: "center" }}>
@@ -122,7 +134,7 @@ function RootLayoutNav() {
           </TouchableOpacity>
         </View>
       )}
-      <Stack screenOptions={{ headerShown: false }}>
+      <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.background } }}>
         <Stack.Screen name="onboarding" options={{ gestureEnabled: false }} />
         <Stack.Screen name="auth" options={{ gestureEnabled: false }} />
         <Stack.Screen name="condition-select" options={{ gestureEnabled: false }} />
@@ -164,7 +176,7 @@ function AppContent() {
   if (!fontsLoaded && !fontError) return null;
 
   return (
-    <GestureHandlerRootView>
+    <GestureHandlerRootView style={{ flex: 1 }}>
       <KeyboardProvider>
         <RootLayoutNav />
       </KeyboardProvider>

@@ -16,6 +16,7 @@ import Svg, { Path, Circle, Line, Defs, LinearGradient as SvgLinearGradient, Sto
 import { GradientCard } from "@/components/GradientCard";
 import { useApp } from "@/context/AppContext";
 import { useColors } from "@/hooks/useColors";
+import { tabScrollPaddingBottom } from "@/constants/layout";
 import * as Haptics from "expo-haptics";
 import { getHydrationHistory, HydrationDay } from "@/lib/hydration";
 import * as FileSystem from "expo-file-system";
@@ -579,7 +580,7 @@ export default function HistoryScreen() {
         }
         contentContainerStyle={[
           styles.content,
-          { paddingBottom: insets.bottom + (Platform.OS === "web" ? 100 : 90), paddingTop: topPad },
+          { paddingBottom: tabScrollPaddingBottom(insets.bottom), paddingTop: topPad },
         ]}
         showsVerticalScrollIndicator={false}
         initialNumToRender={14}

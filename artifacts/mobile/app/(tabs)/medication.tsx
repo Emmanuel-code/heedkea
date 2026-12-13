@@ -18,6 +18,7 @@ import { GradientCard } from "@/components/GradientCard";
 import { useApp } from "@/context/AppContext";
 import { localDateKey } from "@/lib/clinical";
 import { useColors } from "@/hooks/useColors";
+import { tabScrollPaddingBottom } from "@/constants/layout";
 import { checkDrugInteractions, DrugInteractionResult, INTERACTION_DISCLAIMER } from "@/services/drugInteractionService";
 
 export default function MedicationScreen() {
@@ -144,7 +145,7 @@ export default function MedicationScreen() {
       <ScrollView
         contentContainerStyle={[
           styles.content,
-          { paddingBottom: insets.bottom + (Platform.OS === "web" ? 100 : 90), paddingTop: topPad },
+          { paddingBottom: tabScrollPaddingBottom(insets.bottom), paddingTop: topPad },
         ]}
         showsVerticalScrollIndicator={false}
       >

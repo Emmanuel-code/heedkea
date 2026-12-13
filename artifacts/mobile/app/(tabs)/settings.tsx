@@ -23,6 +23,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { GradientCard } from "@/components/GradientCard";
 import { useApp } from "@/context/AppContext";
 import { useColors } from "@/hooks/useColors";
+import { tabScrollPaddingBottom } from "@/constants/layout";
 import { getStoredPin } from "@/lib/pinStorage";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import * as Notifications from "expo-notifications";
@@ -983,7 +984,7 @@ export default function SettingsScreen() {
       <ScrollView
         contentContainerStyle={[
           styles.content,
-          { paddingBottom: insets.bottom + (Platform.OS === "web" ? 100 : 90), paddingTop: topPad },
+          { paddingBottom: tabScrollPaddingBottom(insets.bottom), paddingTop: topPad },
         ]}
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"

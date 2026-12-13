@@ -28,6 +28,7 @@ import { useColors } from "@/hooks/useColors";
 import { AIInsightCard } from "@/components/AIInsightCard";
 import { PremiumModal } from "@/components/PremiumModal";
 import { VoiceLogModal } from "@/components/VoiceLogModal";
+import { homeDockBottom, homeScrollPaddingBottom } from "@/constants/layout";
 import { VisualFoodModal } from "@/components/VisualFoodModal";
 import { convertToDisplay, formatGlucose } from "@/lib/units";
 import { localDateKey } from "@/lib/clinical";
@@ -1237,7 +1238,7 @@ export default function DashboardScreen() {
         showsVerticalScrollIndicator={false}
         contentContainerStyle={[
           styles.scroll,
-          { paddingBottom: insets.bottom + 190, paddingTop: Platform.OS === "web" ? 67 : 0 },
+          { paddingBottom: homeScrollPaddingBottom(insets.bottom), paddingTop: Platform.OS === "web" ? 67 : 0 },
         ]}
       >
         {pendingInvites > 0 && (
@@ -1523,7 +1524,7 @@ export default function DashboardScreen() {
 
       {/* Log dock + SOS sit ABOVE the tab bar, side by side — never
           floating over tappable cards. */}
-      <View style={{ position: "absolute", left: 16, right: 16, bottom: insets.bottom + 84, flexDirection: "row", gap: 10, zIndex: 100 }}>
+      <View style={{ position: "absolute", left: 16, right: 16, bottom: homeDockBottom(insets.bottom), flexDirection: "row", gap: 10, zIndex: 100 }}>
         <TouchableOpacity
           style={[styles.logDock, { backgroundColor: colors.primary, flex: 1, position: "relative", left: 0, right: 0 }]}
           onPress={() => {

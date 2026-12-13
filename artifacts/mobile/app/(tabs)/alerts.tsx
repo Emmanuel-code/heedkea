@@ -15,6 +15,7 @@ import { GradientCard } from "@/components/GradientCard";
 import { useApp } from "@/context/AppContext";
 import { Alert, AlertLevel } from "@/context/AppContext";
 import { useColors } from "@/hooks/useColors";
+import { tabScrollPaddingBottom } from "@/constants/layout";
 import { formatGlucose, GlucoseUnit } from "@/lib/units";
 
 const ALERT_ICONS: Record<AlertLevel, string> = {
@@ -194,7 +195,7 @@ export default function AlertsScreen() {
         }
         contentContainerStyle={[
           styles.content,
-          { paddingBottom: insets.bottom + (Platform.OS === "web" ? 100 : 90), paddingTop: topPad },
+          { paddingBottom: tabScrollPaddingBottom(insets.bottom), paddingTop: topPad },
         ]}
         showsVerticalScrollIndicator={false}
         initialNumToRender={12}

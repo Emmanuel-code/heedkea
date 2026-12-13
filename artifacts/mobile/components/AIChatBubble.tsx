@@ -16,6 +16,7 @@ import {
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useColors } from "@/hooks/useColors";
+import { aiBubbleBottom } from "@/constants/layout";
 import { useApp } from "@/context/AppContext";
 import { SUGGESTED_PROMPTS } from "@/services/aiService";
 import { PremiumModal } from "./PremiumModal";
@@ -121,7 +122,7 @@ export function AIChatBubble() {
           styles.bubble,
           {
             backgroundColor: colors.accent,
-            bottom: insets.bottom + 152,
+            bottom: aiBubbleBottom(insets.bottom),
             transform: [{ scale: pulseAnim }],
           },
         ]}

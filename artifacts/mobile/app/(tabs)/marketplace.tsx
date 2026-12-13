@@ -14,6 +14,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import { router } from "expo-router";
 import { useColors } from "@/hooks/useColors";
+import { tabScrollPaddingBottom } from "@/constants/layout";
 import { GradientCard } from "@/components/GradientCard";
 import * as Haptics from "expo-haptics";
 import { useApp } from "@/context/AppContext";
@@ -207,7 +208,7 @@ export default function MarketplaceScreen() {
       )}
 
       <ScrollView
-        contentContainerStyle={[styles.scroll, { paddingBottom: insets.bottom + 100 }]}
+        contentContainerStyle={[styles.scroll, { paddingBottom: tabScrollPaddingBottom(insets.bottom) }]}
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
       >

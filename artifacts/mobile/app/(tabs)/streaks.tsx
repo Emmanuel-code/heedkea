@@ -15,6 +15,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { BlurView } from "expo-blur";
 import * as Haptics from "expo-haptics";
 import { useColors } from "@/hooks/useColors";
+import { tabScrollPaddingBottom } from "@/constants/layout";
 import { useApp } from "@/context/AppContext";
 import {
   syncGamificationFromReadings,
@@ -193,7 +194,7 @@ export default function StreaksScreen() {
       <ScrollView
         contentContainerStyle={[
           styles.content,
-          { paddingTop: insets.top + 16, paddingBottom: insets.bottom + 100 },
+          { paddingTop: insets.top + 16, paddingBottom: tabScrollPaddingBottom(insets.bottom) },
         ]}
         showsVerticalScrollIndicator={false}
       >
