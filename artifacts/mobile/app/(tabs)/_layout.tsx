@@ -4,12 +4,11 @@ import { Tabs } from "expo-router";
 import { Icon, Label, NativeTabs } from "expo-router/unstable-native-tabs";
 import { SymbolView } from "expo-symbols";
 import { Feather, Ionicons } from "@expo/vector-icons";
-import React, { useMemo } from "react";
+import React from "react";
 import { Platform, StyleSheet, View, useColorScheme } from "react-native";
 import { useColors } from "@/hooks/useColors";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { TAB_BAR_BASE_HEIGHT } from "@/constants/layout";
-import { useApp } from "@/context/AppContext";
 
 function NativeTabLayout() {
   return (
@@ -26,10 +25,6 @@ function NativeTabLayout() {
         <Icon sf={{ default: "pills", selected: "pills.fill" }} />
         <Label>Meds</Label>
       </NativeTabs.Trigger>
-      <NativeTabs.Trigger name="alerts">
-        <Icon sf={{ default: "bell", selected: "bell.fill" }} />
-        <Label>Alerts</Label>
-      </NativeTabs.Trigger>
       <NativeTabs.Trigger name="settings">
         <Icon sf={{ default: "gear", selected: "gear" }} />
         <Label>Settings</Label>
@@ -40,13 +35,11 @@ function NativeTabLayout() {
 
 function ClassicTabLayout() {
   const colors = useColors();
-  const { alerts } = useApp();
   const colorScheme = useColorScheme();
   const insets = useSafeAreaInsets();
   const isDark = colorScheme === "dark";
   const isIOS = Platform.OS === "ios";
   const isWeb = Platform.OS === "web";
-  const unreadCount = useMemo(() => alerts.reduce((n, a) => n + (a.read ? 0 : 1), 0), [alerts]);
 
   return (
     <Tabs
@@ -133,7 +126,9 @@ function ClassicTabLayout() {
         name="alerts"
         options={{
           title: "Alerts",
-          tabBarBadge: unreadCount > 0 ? unreadCount : undefined,
+          // Not a bottom tab: Alerts lives on the bell in the Home
+          // header (with unread badge). Route stays for deep links.
+          href: null,
           tabBarIcon: ({ color, size }) =>
             isIOS ? (
               <SymbolView name="bell" tintColor={color} size={size} />

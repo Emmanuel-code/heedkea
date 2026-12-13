@@ -1315,6 +1315,12 @@ export default function DashboardScreen() {
             </View>
             <TouchableOpacity
               onPress={() => router.push("/(tabs)/alerts")}
+              accessibilityRole="button"
+              accessibilityLabel={
+                unreadAlerts.length > 0
+                  ? `Alerts, ${unreadAlerts.length} unread`
+                  : "Alerts, no unread alerts"
+              }
               style={[styles.bellBtn, { backgroundColor: colors.card, borderColor: colors.border }]}
             >
               <Ionicons
@@ -1324,7 +1330,7 @@ export default function DashboardScreen() {
               />
               {unreadAlerts.length > 0 && (
                 <View style={[styles.bellBadge, { backgroundColor: colors.critical }]}>
-                  <Text style={styles.bellBadgeText}>{unreadAlerts.length}</Text>
+                  <Text style={styles.bellBadgeText}>{unreadAlerts.length > 99 ? "99+" : unreadAlerts.length}</Text>
                 </View>
               )}
             </TouchableOpacity>
@@ -1637,7 +1643,7 @@ const styles = StyleSheet.create({
   },
   conditionPillText: { fontSize: 12, fontFamily: "Inter_600SemiBold" },
   bellBtn: { width: 48, height: 48, borderRadius: 22, alignItems: "center", justifyContent: "center", borderWidth: 1 },
-  bellBadge: { position: "absolute", top: -2, right: -2, width: 18, height: 18, borderRadius: 9, alignItems: "center", justifyContent: "center" },
+  bellBadge: { position: "absolute", top: -2, right: -2, minWidth: 18, height: 18, paddingHorizontal: 4, borderRadius: 9, alignItems: "center", justifyContent: "center" },
   bellBadgeText: { color: "#fff", fontSize: 10, fontFamily: "Inter_700Bold" },
   dateText: { fontSize: 13, fontFamily: "Inter_400Regular", marginTop: -8 },
 
