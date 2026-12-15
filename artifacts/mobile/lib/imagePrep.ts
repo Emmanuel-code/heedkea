@@ -211,3 +211,14 @@ export async function resizeScanImage(
     return null;
   }
 }
+
+
+/** Plain advice for a scan confidence level. Pure — unit-tested. */
+export function scanConfidenceAdvice(confidence: string | null | undefined): {
+  level: "high" | "medium" | "low"; retakeRecommended: boolean; message: string;
+} {
+  const c = String(confidence ?? "").toLowerCase();
+  if (c === "high") return { level: "high", retakeRecommended: false, message: "Clear reading. Still check the number matches your device before logging." };
+  if (c === "medium") return { level: "medium", retakeRecommended: true, message: "Medium confidence — check every digit against your device. If anything looks off, retake closer with no glare." };
+  return { level: "low", retakeRecommended: true, message: "Low confidence — retake recommended: fill the frame with the screen, avoid glare, hold steady. Do not log a number you cannot verify." };
+}

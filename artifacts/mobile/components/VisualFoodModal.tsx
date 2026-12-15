@@ -9,7 +9,7 @@ import { analyzeFoodImage, FoodAnalysis } from '@/services/aiService';
 import { scanGlucometerDisplay, GlucometerScanResult } from '@/services/glucometerScanService';
 import * as Haptics from 'expo-haptics';
 import { formatGlucose } from '@/lib/units';
-import { prepareScanImage, scanPickerOptions, resizeScanImage, ImagePrepError } from '@/lib/imagePrep';
+import { prepareScanImage, scanPickerOptions, resizeScanImage, ImagePrepError, scanConfidenceAdvice } from '@/lib/imagePrep';
 import { router } from 'expo-router';
 
 type ScanMode = 'food' | 'device';
@@ -297,6 +297,9 @@ export function VisualFoodModal({ visible, onClose }: { visible: boolean; onClos
                   {deviceAnalysis.confidence.toUpperCase()} CONFIDENCE
                 </Text>
               </View>
+              <Text style={{ color: colors.mutedForeground, textAlign: 'center', marginBottom: 16, lineHeight: 20, paddingHorizontal: 8 }}>
+                {scanConfidenceAdvice(deviceAnalysis.confidence).message}
+              </Text>
 
               <TouchableOpacity style={[styles.confirmBtn, { backgroundColor: "#047857" }]} onPress={handleConfirmDevice} accessibilityLabel="Confirm and log scanned reading" accessibilityRole="button">
                 <Text style={styles.confirmBtnText}>Confirm & Log Reading</Text>

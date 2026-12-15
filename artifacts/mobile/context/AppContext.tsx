@@ -44,7 +44,7 @@ import {
 } from "@/services/db";
 import { saveSecure, clearAllSecure } from "@/lib/secureStorage";
 import { getStoredPin, savePinVerified, deleteStoredPin } from "@/lib/pinStorage";
-import { buildBackup, parseBackup, mergeBackupList } from "@/lib/backup";
+import { buildBackup, parseBackup, mergeBackupList, BACKUP_LAST_EXPORT_KEY } from "@/lib/backup";
 import { getHydrationHistory } from "@/lib/hydration";
 import { addToSyncQueue, getSyncQueue, getSyncQueueStatus, removeFromSyncQueue, incrementRetryCount, clearSyncQueue, clearSyncQueueForOtherOwners, setSyncQueueOwner, SyncOperation } from "@/lib/syncQueue";
 import {
@@ -196,6 +196,8 @@ export interface UserProfile {
   conditionAnswers: Record<string, string | string[]>;
   // App settings
   pinEnabled: boolean;
+  /** In-app large text for Learn/Settings/alerts (system scaling still applies). */
+  largeText?: boolean;
   // ISSUE-002: pin is intentionally NOT stored here — it lives only in SecureStore
   notificationsEnabled: boolean;
   subscriptionType: "free" | "monthly" | "annual";
@@ -240,6 +242,8 @@ export interface AppState {
   automaticAlertsWarning: string | null;
   /** Local-only data warning + backup prompt copy for settings screens. */
   localBackupWarning: string | null;
+  /** Last backup export time (ms), for staleness banner. */
+  lastBackupExportAt: number | null;
   /** A PIN was expected (cloud profile / missing storage) but this device has none: set a NEW PIN here. */
   pinSetupNeeded: boolean;
   /** ISO country for the emergency number (or "OTHER" = 112 fallback). */
@@ -376,6 +380,7 @@ const defaultProfile: UserProfile = {
   doctorPhone: "",
   conditionAnswers: {},
   pinEnabled: false,
+  largeText: false,
   notificationsEnabled: true,
   subscriptionType: "free",
   caregivers: [],
@@ -408,6 +413,7 @@ const defaultState: AppState = {
   agents: DEFAULT_AGENTS,
   authMode: "local",
   cloudUserId: null,
+  lastBackupExportAt: null,
   lastSyncedAt: null,
   syncEnabled: true,
   isPro: false,
@@ -569,7 +575,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         "isOnboarded", "isAuthenticated", "condition", "phoneNumber", "profile",
         "glucoseReadings", "healthEvents", "bpReadings", "symptomEntries", "medications", "alerts",
         "apiMode", "apiKey", "tourCompleted", "userRole", "agents",
-        "authMode", "cloudUserId", "lastSyncedAt", "syncEnabled", "isPro", "envMode", EMERGENCY_COUNTRY_STORAGE_KEY,
+        "authMode", "cloudUserId", "lastSyncedAt", "syncEnabled", "isPro", "envMode", EMERGENCY_COUNTRY_STORAGE_KEY, BACKUP_LAST_EXPORT_KEY,
       ];
       // Load local cache + check Supabase session in parallel
       const [results, { data: sessionData }] = await Promise.all([
@@ -639,6 +645,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       updates.authMode = safeParse(data.authMode, "local");
       if (data.cloudUserId) updates.cloudUserId = data.cloudUserId;
       updates.lastSyncedAt = safeParse(data.lastSyncedAt, null);
+      updates.lastBackupExportAt = safeParse(data[BACKUP_LAST_EXPORT_KEY], null);
       updates.syncEnabled = safeParse(data.syncEnabled, true);
       updates.isPro = safeParse(data.isPro, false);
       // Emergency country: the user's saved choice wins; otherwise
@@ -1983,6 +1990,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const filename = `heedkea_backup_${localDateKey()}.json`;
       const uri = `${FileSystem.cacheDirectory}${filename}`;
       await FileSystem.writeAsStringAsync(uri, JSON.stringify(backup), { encoding: FileSystem.EncodingType.UTF8 });
+      const stamp = Date.now();
+      await AsyncStorage.setItem(BACKUP_LAST_EXPORT_KEY, JSON.stringify(stamp)).catch(() => {});
+      setState((p) => ({ ...p, lastBackupExportAt: stamp }));
       if (await Sharing.isAvailableAsync()) {
         await Sharing.shareAsync(uri, { mimeType: "application/json", dialogTitle: "Save your HEEDKEA backup" });
         return { ok: true, message: "Backup file ready — save it somewhere safe (email it to yourself or keep it in cloud storage). Anyone with this file can read your health data." };

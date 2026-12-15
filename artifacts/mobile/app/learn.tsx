@@ -89,6 +89,9 @@ export default function LearnScreen() {
   const colors = useColors();
   const insets = useSafeAreaInsets();
   const { condition, getConditionConfig, emergencyNumber, profile } = useApp();
+  const lt = !!profile.largeText;
+  const bodyStyle = [styles.body, lt && { fontSize: 17, lineHeight: 25 }];
+  const bulletStyle = [styles.bulletText, lt && { fontSize: 17, lineHeight: 25 }];
   // Guide thresholds are written in mg/dL; show mmol/L users their unit.
   const unitize = (text: string) =>
     profile.glucoseUnit === "mmol/L"
@@ -173,7 +176,7 @@ export default function LearnScreen() {
         {tab === "overview" && (
           <>
             <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}>
-              <Text style={[styles.body, { color: colors.foreground }]}>{guide.overview}</Text>
+              <Text style={[...bodyStyle, { color: colors.foreground }]}>{guide.overview}</Text>
             </View>
 
             <View style={[styles.card, { backgroundColor: "#FEF2F2", borderColor: "#FECACA" }]}>
@@ -184,7 +187,7 @@ export default function LearnScreen() {
               {guide.whenToCallEmergency.map((s, i) => (
                 <View key={i} style={styles.bulletRow}>
                   <View style={[styles.bullet, { backgroundColor: "#DC2626" }]} />
-                  <Text style={[styles.bulletText, { color: "#7F1D1D" }]}>{unitize(s)}</Text>
+                  <Text style={[...bulletStyle, { color: "#7F1D1D" }]}>{unitize(s)}</Text>
                 </View>
               ))}
               <TouchableOpacity
@@ -226,6 +229,46 @@ export default function LearnScreen() {
                 </TouchableOpacity>
               ))}
             </View>
+
+            <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}>
+              <Text style={[styles.cardTitle, { color: colors.foreground }]}>Support</Text>
+              <Text style={[...bodyStyle, { color: colors.mutedForeground }]}>
+                Stuck or found a bug? Email us — include what you tapped and what happened. For a medical emergency, call {emergencyNumber} first, not support.
+              </Text>
+              <TouchableOpacity
+                style={[styles.callBtn, { backgroundColor: "#0369A1" }]}
+                accessibilityRole="button"
+                accessibilityLabel="Email HEEDKEA support at heedkea@gmail.com"
+                onPress={async () => {
+                  const url = `mailto:heedkea@gmail.com?subject=${encodeURIComponent("HEEDKEA support")}`;
+                  try {
+                    if (!(await Linking.canOpenURL(url))) throw new Error("no-mail");
+                    await Linking.openURL(url);
+                  } catch {
+                    Alert.alert("Could not open email", "No email app could be opened, so nothing was sent. You can email heedkea@gmail.com yourself.");
+                  }
+                }}
+              >
+                <Ionicons name="mail" size={18} color="#fff" />
+                <Text style={styles.callBtnText}>Email heedkea@gmail.com</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={styles.toolRow}
+                onPress={() => router.push("/privacy" as any)}
+                accessibilityRole="button" accessibilityLabel="Open Privacy Policy"
+              >
+                <Text style={[...bodyStyle, { color: colors.foreground, flex: 1 }]}>Privacy Policy</Text>
+                <Ionicons name="chevron-forward" size={18} color={colors.mutedForeground} />
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={styles.toolRow}
+                onPress={() => router.push("/terms" as any)}
+                accessibilityRole="button" accessibilityLabel="Open Terms of Service"
+              >
+                <Text style={[...bodyStyle, { color: colors.foreground, flex: 1 }]}>Terms of Service</Text>
+                <Ionicons name="chevron-forward" size={18} color={colors.mutedForeground} />
+              </TouchableOpacity>
+            </View>
           </>
         )}
 
@@ -266,7 +309,7 @@ export default function LearnScreen() {
               {guide.diet.encourage.map((s, i) => (
                 <View key={i} style={styles.bulletRow}>
                   <View style={[styles.bullet, { backgroundColor: "#047857" }]} />
-                  <Text style={[styles.bulletText, { color: colors.foreground }]}>{s}</Text>
+                  <Text style={[...bulletStyle, { color: colors.foreground }]}>{s}</Text>
                 </View>
               ))}
             </View>
@@ -279,7 +322,7 @@ export default function LearnScreen() {
               {guide.diet.limit.map((s, i) => (
                 <View key={i} style={styles.bulletRow}>
                   <View style={[styles.bullet, { backgroundColor: "#B45309" }]} />
-                  <Text style={[styles.bulletText, { color: colors.foreground }]}>{s}</Text>
+                  <Text style={[...bulletStyle, { color: colors.foreground }]}>{s}</Text>
                 </View>
               ))}
             </View>
@@ -292,7 +335,7 @@ export default function LearnScreen() {
               {guide.diet.avoid.map((s, i) => (
                 <View key={i} style={styles.bulletRow}>
                   <View style={[styles.bullet, { backgroundColor: "#B91C1C" }]} />
-                  <Text style={[styles.bulletText, { color: colors.foreground }]}>{s}</Text>
+                  <Text style={[...bulletStyle, { color: colors.foreground }]}>{s}</Text>
                 </View>
               ))}
             </View>
@@ -331,7 +374,7 @@ export default function LearnScreen() {
               {guide.exercise.caution.map((s, i) => (
                 <View key={i} style={styles.bulletRow}>
                   <View style={[styles.bullet, { backgroundColor: "#D97706" }]} />
-                  <Text style={[styles.bulletText, { color: "#78350F" }]}>{qualifyDosing(s)}</Text>
+                  <Text style={[...bulletStyle, { color: "#78350F" }]}>{qualifyDosing(s)}</Text>
                 </View>
               ))}
             </View>
@@ -347,7 +390,7 @@ export default function LearnScreen() {
                 </View>
                 <View style={{ flex: 1 }}>
                   <Text style={[styles.cardTitle, { color: colors.foreground }]}>{tip.title}</Text>
-                  <Text style={[styles.body, { color: colors.mutedForeground, marginTop: 4 }]}>{tip.body}</Text>
+                  <Text style={[...bodyStyle, { color: colors.mutedForeground, marginTop: 4 }]}>{tip.body}</Text>
                 </View>
               </View>
             ))}
@@ -394,12 +437,12 @@ export default function LearnScreen() {
                 </View>
                 <View>
                   <Text style={[styles.modalLabel, { color: colors.mutedForeground }]}>What it does</Text>
-                  <Text style={[styles.body, { color: colors.foreground }]}>{selectedMed.purpose}</Text>
+                  <Text style={[...bodyStyle, { color: colors.foreground }]}>{selectedMed.purpose}</Text>
                 </View>
                 {selectedMed.takenWith && (
                   <View>
                     <Text style={[styles.modalLabel, { color: colors.mutedForeground }]}>How to take</Text>
-                    <Text style={[styles.body, { color: colors.foreground }]}>{selectedMed.takenWith}</Text>
+                    <Text style={[...bodyStyle, { color: colors.foreground }]}>{selectedMed.takenWith}</Text>
                   </View>
                 )}
                 <View>
@@ -407,7 +450,7 @@ export default function LearnScreen() {
                   {selectedMed.commonSideEffects.map((s, i) => (
                     <View key={i} style={styles.bulletRow}>
                       <View style={[styles.bullet, { backgroundColor: accent }]} />
-                      <Text style={[styles.bulletText, { color: colors.foreground }]}>{s}</Text>
+                      <Text style={[...bulletStyle, { color: colors.foreground }]}>{s}</Text>
                     </View>
                   ))}
                 </View>
@@ -436,13 +479,13 @@ export default function LearnScreen() {
             {selectedTutorial && (
               <ScrollView contentContainerStyle={{ padding: 20, gap: 14 }}>
                 <Text style={[styles.modalTitle, { color: colors.foreground }]}>{selectedTutorial.title}</Text>
-                <Text style={[styles.body, { color: colors.mutedForeground }]}>{selectedTutorial.body}</Text>
+                <Text style={[...bodyStyle, { color: colors.mutedForeground }]}>{selectedTutorial.body}</Text>
                 {guideSteps(selectedTutorial.title, selectedTutorial.body, emergencyNumber).map((step, i) => (
                   <View key={i} style={styles.stepRow}>
                     <View style={[styles.stepNum, { backgroundColor: "#0F766E" }]}>
                       <Text style={styles.stepNumText}>{i + 1}</Text>
                     </View>
-                    <Text style={[styles.body, { color: colors.foreground, flex: 1 }]}>{step}</Text>
+                    <Text style={[...bodyStyle, { color: colors.foreground, flex: 1 }]}>{step}</Text>
                   </View>
                 ))}
                 <Text style={[styles.disclaimer, { color: colors.mutedForeground }]}>

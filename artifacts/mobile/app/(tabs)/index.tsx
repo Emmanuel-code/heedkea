@@ -32,6 +32,7 @@ import { homeDockBottom, homeScrollPaddingBottom } from "@/constants/layout";
 import { VisualFoodModal } from "@/components/VisualFoodModal";
 import { convertToDisplay, formatGlucose } from "@/lib/units";
 import { localDateKey } from "@/lib/clinical";
+import { backupStaleness } from "@/lib/backup";
 import { isCriticalGlucose, GLUCOSE_CRITICAL_LOW_MGDL } from "@/lib/clinical";
 import { getHydrationGlasses, hydrationKeyForDate, migrateLegacyHydrationEntries } from "@/lib/hydration";
 import type { ConditionConfig } from "@/constants/conditions";
@@ -1081,6 +1082,8 @@ export default function DashboardScreen() {
     isPro,
     envMode,
     authMode,
+    lastBackupExportAt,
+    medications,
   } = useApp();
 
   const condConfig = getConditionConfig();
@@ -1253,6 +1256,22 @@ export default function DashboardScreen() {
               Someone invited you as their caregiver — tap to accept or decline
             </Text>
             <Ionicons name="chevron-forward" size={18} color={colors.accent} />
+          </TouchableOpacity>
+        )}
+        {authMode !== "account" && envMode !== "demo" &&
+          (glucoseReadings.length + bpReadings.length + medications.length > 0) &&
+          backupStaleness(lastBackupExportAt).stale && (
+          <TouchableOpacity
+            onPress={() => router.push("/(tabs)/settings" as any)}
+            accessibilityRole="button"
+            accessibilityLabel="Backup overdue. Open Settings to export a backup file."
+            style={{ marginHorizontal: 16, marginTop: 8, padding: 14, minHeight: 56, borderRadius: 14, backgroundColor: colors.warning + "22", borderWidth: 1, borderColor: colors.warning, flexDirection: "row", alignItems: "center", gap: 10 }}
+          >
+            <Ionicons name="archive" size={22} color={colors.warning} />
+            <Text style={{ flex: 1, fontSize: profile.largeText ? 16 : 14, lineHeight: profile.largeText ? 23 : 20, fontFamily: "Inter_600SemiBold", color: colors.foreground }}>
+              {backupStaleness(lastBackupExportAt).message}
+            </Text>
+            <Ionicons name="chevron-forward" size={18} color={colors.warning} />
           </TouchableOpacity>
         )}
         {envMode === "demo" && (

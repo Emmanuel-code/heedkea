@@ -86,3 +86,21 @@ export function mergeBackupList<T extends { id: string }>(existing: T[], incomin
   const fresh = incoming.filter((x) => x && typeof x.id === "string" && !seen.has(x.id));
   return { merged: [...existing, ...fresh], added: fresh.length };
 }
+
+
+export const BACKUP_LAST_EXPORT_KEY = "lastBackupExportAt";
+export const BACKUP_STALE_DAYS = 30;
+
+/** Pure staleness check for the local-only backup banner. */
+export function backupStaleness(lastExportAt: number | null | undefined, now = Date.now()): {
+  stale: boolean; daysSince: number | null; message: string;
+} {
+  if (!lastExportAt || !Number.isFinite(lastExportAt) || lastExportAt <= 0) {
+    return { stale: true, daysSince: null, message: "No backup exported yet. Your data lives only on this phone — export a backup file in Settings and keep it somewhere safe." };
+  }
+  const daysSince = Math.max(0, Math.floor((now - lastExportAt) / 86400000));
+  if (daysSince >= BACKUP_STALE_DAYS) {
+    return { stale: true, daysSince, message: `Your last backup was ${daysSince} days ago. Export a fresh backup in Settings so new readings survive a phone change.` };
+  }
+  return { stale: false, daysSince, message: `Last backup exported ${daysSince === 0 ? "today" : `${daysSince} day${daysSince === 1 ? "" : "s"} ago`}.` };
+}

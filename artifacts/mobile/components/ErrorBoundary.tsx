@@ -1,5 +1,7 @@
 import React, { Component, ReactNode } from "react";
 import { View, Text, TouchableOpacity, StyleSheet } from "react-native";
+import AsyncStorage from "@react-native-async-storage/async-storage";
+import { CRASH_LOG_KEY, parseCrashLog, appendCrashLog } from "@/lib/crashLog";
 
 interface Props { children: ReactNode; }
 interface State { hasError: boolean; error: string | null; }
@@ -13,6 +15,11 @@ export class ErrorBoundary extends Component<Props, State> {
 
   componentDidCatch(error: Error) {
     console.error("[HEEDKEA Error Boundary]", error.message);
+    // Local-only crash log (no network): user can export it from Settings.
+    AsyncStorage.getItem(CRASH_LOG_KEY)
+      .then((raw) => AsyncStorage.setItem(CRASH_LOG_KEY, JSON.stringify(
+        appendCrashLog(parseCrashLog(raw), { at: Date.now(), message: error.message, stack: error.stack }))))
+      .catch(() => {});
   }
 
   handleReset = () => {

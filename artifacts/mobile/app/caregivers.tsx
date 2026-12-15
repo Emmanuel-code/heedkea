@@ -30,7 +30,7 @@ import {
 export default function CaregiversScreen() {
   const colors = useColors();
   const insets = useSafeAreaInsets();
-  const { profile, updateProfile, isPro, glucoseReadings, bpReadings, authMode, cloudUserId } = useApp();
+  const { profile, updateProfile, isPro, glucoseReadings, bpReadings, authMode, cloudUserId, notifyCaregiver } = useApp();
 
   const [isAdding, setIsAdding] = useState(false);
   const [newName, setNewName] = useState("");
@@ -44,6 +44,7 @@ export default function CaregiversScreen() {
   const [inviteName, setInviteName] = useState("");
   const [inviteBusy, setInviteBusy] = useState(false);
   const [linksError, setLinksError] = useState("");
+  const [testBusy, setTestBusy] = useState(false);
 
   const refreshLinks = useCallback(async () => {
     if (authMode !== "account" || !cloudUserId) return;
@@ -221,6 +222,40 @@ export default function CaregiversScreen() {
     }
   };
 
+  // Safe test: clearly-labelled TEST message through the same dispatch
+  // path as real alerts. Confirm first, busy-guard against double taps,
+  // unique event key so it never dedupes/suppresses a real alert.
+  const handleTestAlert = () => {
+    if (testBusy) return;
+    if (!hasPrimaryCaregiver && profile.caregivers.length === 0 && links.filter((l) => l.status === "accepted").length === 0) {
+      Alert.alert("No caregiver yet", "Add a caregiver first, then send a test alert.");
+      return;
+    }
+    Alert.alert(
+      "Send test alert?",
+      authMode === "account"
+        ? "Your caregivers will receive a message clearly marked TEST — not an emergency. This checks the alert path works."
+        : "You are in local mode, so HEEDKEA will open a message for you to send yourself, clearly marked TEST — not an emergency.",
+      [
+        { text: "Cancel", style: "cancel" },
+        { text: "Send test", onPress: async () => {
+          if (testBusy) return;
+          setTestBusy(true);
+          try {
+            const r = await notifyCaregiver(
+              "TEST ALERT from HEEDKEA — this is only a test, not an emergency. No action needed.",
+              "test",
+              `test:${Date.now()}`,
+            );
+            Alert.alert("Test alert", r.message);
+          } catch {
+            Alert.alert("Test alert", "The test could not be sent. Check your connection and caregiver details, then try again.");
+          } finally { setTestBusy(false); }
+        } },
+      ],
+    );
+  };
+
   const handleRemove = (id: string) => {
     Alert.alert("Remove Contact", "Are you sure you want to remove this caregiver?", [
       { text: "Cancel", style: "cancel" },
@@ -272,6 +307,18 @@ export default function CaregiversScreen() {
             </View>
           )}
         </View>
+
+        <TouchableOpacity
+          onPress={handleTestAlert}
+          disabled={testBusy}
+          accessibilityRole="button"
+          accessibilityLabel="Send a test alert to your caregivers"
+          style={{ marginBottom: 16, minHeight: 52, borderRadius: 12, alignItems: "center", justifyContent: "center", backgroundColor: "#0369A1", opacity: testBusy ? 0.7 : 1 }}
+        >
+          <Text style={{ color: "#fff", fontSize: 15, fontFamily: "Inter_600SemiBold" }}>
+            {testBusy ? "Sending test…" : "Send test alert to caregivers"}
+          </Text>
+        </TouchableOpacity>
 
         {hasPrimaryCaregiver && (
           <View style={{ marginBottom: 16, padding: 12, borderRadius: 12, backgroundColor: colors.muted, borderWidth: 1, borderColor: colors.border }}>

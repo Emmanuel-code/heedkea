@@ -31,6 +31,8 @@ import * as FileSystem from "expo-file-system";
 import * as Sharing from "expo-sharing";
 import { convertToDisplay, convertToStore, formatGlucose } from "@/lib/units";
 import { countryByIso, EMERGENCY_COUNTRIES, OTHER_COUNTRY } from "@/lib/emergencyNumber";
+import { backupStaleness } from "@/lib/backup";
+import { CRASH_LOG_KEY, parseCrashLog, formatCrashLog } from "@/lib/crashLog";
 
 const BIOMETRICS_KEY = "biometricsEnabled";
 
@@ -46,6 +48,8 @@ interface SettingRowProps {
 
 function SettingRow({ label, value, onPress, rightElement, icon, iconColor, danger }: SettingRowProps) {
   const colors = useColors();
+  const { profile: rowProfile } = useApp();
+  const lt = !!rowProfile.largeText;
   // Long values (emails, doctor/caregiver details, sync times, country
   // notes) stack full-width under the label and wrap; short values stay
   // on the right and truncate to one line. A switch always keeps a fixed
@@ -68,11 +72,11 @@ function SettingRow({ label, value, onPress, rightElement, icon, iconColor, dang
           </View>
         )}
         <View style={styles.rowText}>
-          <Text style={[styles.rowLabel, { color: danger ? colors.destructive : colors.foreground }]}>
+          <Text style={[styles.rowLabel, lt && { fontSize: 17, lineHeight: 23 }, { color: danger ? colors.destructive : colors.foreground }]}>
             {label}
           </Text>
           {value && stackValue ? (
-            <Text style={[styles.rowValueStacked, { color: colors.mutedForeground }]}>
+            <Text style={[styles.rowValueStacked, lt && { fontSize: 15, lineHeight: 21 }, { color: colors.mutedForeground }]}>
               {value}
             </Text>
           ) : null}
@@ -106,7 +110,7 @@ export default function SettingsScreen() {
     authMode, cloudUserId, lastSyncedAt, syncEnabled, isSyncing,
     setPin, setSyncEnabled, syncToCloud, lock,
     isPro, restorePro, setGlucoseUnit, glucoseReadings, bpReadings, symptomEntries, clearAllData, deleteAccount,
-    syncHealthData, emergencyCountry, emergencyNumber, setEmergencyCountry,
+    syncHealthData, emergencyCountry, emergencyNumber, setEmergencyCountry, lastBackupExportAt,
     apiKey, setApiKey,
   } = app;
   // Backup export/import is provided by AppContext (exportBackup /
@@ -231,6 +235,22 @@ export default function SettingsScreen() {
       Alert.alert("Backup failed", `HEEDKEA could not ${kind} the backup. Nothing was changed. Please try again.`);
     } finally {
       setBackupBusy(false);
+    }
+  };
+
+  const exportCrashLog = async () => {
+    try {
+      const entries = parseCrashLog(await AsyncStorage.getItem(CRASH_LOG_KEY).catch(() => null));
+      if (!entries.length) { Alert.alert("Crash log", "No crashes recorded on this device."); return; }
+      const uri = `${FileSystem.cacheDirectory}heedkea_crash_log.txt`;
+      await FileSystem.writeAsStringAsync(uri, formatCrashLog(entries), { encoding: FileSystem.EncodingType.UTF8 });
+      if (await Sharing.isAvailableAsync()) {
+        await Sharing.shareAsync(uri, { mimeType: "text/plain", dialogTitle: "Share HEEDKEA crash log" });
+      } else {
+        Alert.alert("Crash log saved", `Saved to:\n${uri}`);
+      }
+    } catch {
+      Alert.alert("Crash log", "The crash log could not be exported. Please try again.");
     }
   };
 
@@ -581,6 +601,22 @@ export default function SettingsScreen() {
           },
         },
         {
+          label: "Email Support",
+          value: "heedkea@gmail.com",
+          icon: "mail",
+          iconColor: "#0369A1",
+          onPress: async () => {
+            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+            const url = `mailto:heedkea@gmail.com?subject=${encodeURIComponent("HEEDKEA support")}`;
+            try {
+              if (!(await Linking.canOpenURL(url))) throw new Error("no-mail");
+              await Linking.openURL(url);
+            } catch {
+              Alert.alert("Could not open email", "No email app could be opened, so nothing was sent. You can email heedkea@gmail.com yourself.");
+            }
+          },
+        },
+        {
           label: "Replay App Tour",
           value: "Take the welcome walkthrough again",
           icon: "play-circle",
@@ -786,6 +822,24 @@ export default function SettingsScreen() {
       title: "Preferences",
       items: [
         {
+          label: "Large Text",
+          value: "Bigger text in Learn, Settings & alerts",
+          icon: "text",
+          iconColor: colors.primary,
+          rightElement: (
+            <Switch
+              value={!!profile.largeText}
+              accessibilityLabel="Large Text"
+              onValueChange={(v) => {
+                Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                updateProfile({ largeText: v });
+              }}
+              trackColor={{ false: colors.muted, true: colors.primary + "80" }}
+              thumbColor={profile.largeText ? colors.primary : colors.mutedForeground}
+            />
+          ),
+        },
+        {
           label: "Notifications",
           icon: "notifications",
           iconColor: colors.primary,
@@ -914,7 +968,7 @@ export default function SettingsScreen() {
         },
         {
           label: backupBusy ? "Working…" : "Export Backup File (free)",
-          value: "For moving to a new phone",
+          value: backupStaleness(lastBackupExportAt).message,
           icon: "archive",
           iconColor: colors.primary,
           onPress: () => runBackupAction("export"),
@@ -925,6 +979,25 @@ export default function SettingsScreen() {
           icon: "folder-open",
           iconColor: colors.primary,
           onPress: () => runBackupAction("import"),
+        },
+        {
+          label: "Export Crash Log",
+          value: "Stored only on this device",
+          icon: "bug",
+          iconColor: colors.primary,
+          onPress: exportCrashLog,
+        },
+        {
+          label: "Clear Crash Log",
+          icon: "trash-outline",
+          iconColor: colors.mutedForeground,
+          onPress: () => Alert.alert("Clear crash log?", "Crash entries stored on this device will be erased.", [
+            { text: "Cancel", style: "cancel" },
+            { text: "Clear", style: "destructive", onPress: async () => {
+              await AsyncStorage.removeItem(CRASH_LOG_KEY).catch(() => {});
+              Alert.alert("Crash log cleared", "Crash entries on this device were erased.");
+            } },
+          ]),
         },
         {
           label: "Delete All Health Data",
