@@ -1,7 +1,7 @@
 /**
  * Minimal RevenueCat REST API v2 client (fetch-based).
  *
- * Replaces the undeclared `@replit/revenuecat-sdk` phantom dependency, which
+ * Replaces an undeclared phantom dependency, which
  * was never in scripts/package.json and broke the root typecheck. The
  * function signatures mirror the generated SDK the seed script was written
  * against: each call resolves to `{ data, error }` instead of throwing on

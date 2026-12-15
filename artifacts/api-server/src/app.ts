@@ -19,7 +19,7 @@ const trustProxy =
   trustProxyRaw === undefined ? 0 : trustProxyRaw === "true" ? true : trustProxyRaw === "false" ? false : Number(trustProxyRaw);
 app.set("trust proxy", Number.isNaN(trustProxy as number) ? 0 : trustProxy);
 
-// CORS: exact origins only. No wildcard *.replit.app / *.supabase.co (anyone
+// CORS: exact origins only. No wildcard *.supabase.co (anyone
 // can register a subdomain there), and no credentials — auth is a Bearer
 // token, cookies are never used. Native mobile requests send no Origin and
 // are unaffected. Add web origins via CORS_ALLOWED_ORIGINS (comma-separated).
