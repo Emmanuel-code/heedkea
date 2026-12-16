@@ -28,7 +28,7 @@ export interface ConditionConfig {
     | "glucose_hero"
     | "bp_hero"
     | "wellness_hero"
-    | "risk_prediction"
+    | "trend_summary"
     | "insulin_reminder"
     | "medication_adherence"
     | "a1c_tracker"
@@ -103,7 +103,7 @@ export const CONDITIONS: ConditionConfig[] = [
     },
     dashboardCards: [
       "glucose_hero",
-      "risk_prediction",
+      "trend_summary",
       "insulin_reminder",
       "medication_adherence",
       "daily_stats",
@@ -179,7 +179,7 @@ export const CONDITIONS: ConditionConfig[] = [
     shortLabel: "Type 2",
     tagline: "Lifestyle & medication management",
     description:
-      "Monitor glucose trends, track medications, and get lifestyle-based risk predictions.",
+      "Monitor glucose trends, track medications, and review summaries of your own logged readings. HEEDKEA does not predict future readings.",
     icon: "pulse",
     primaryMetric: "glucose",
     accentColor: "#10B981",
@@ -195,7 +195,7 @@ export const CONDITIONS: ConditionConfig[] = [
     },
     dashboardCards: [
       "glucose_hero",
-      "risk_prediction",
+      "trend_summary",
       "medication_adherence",
       "daily_stats",
       "quick_actions",
@@ -298,7 +298,7 @@ export const CONDITIONS: ConditionConfig[] = [
     },
     dashboardCards: [
       "bp_hero",
-      "risk_prediction",
+      "trend_summary",
       "medication_adherence",
       "daily_stats",
       "symptom_log",
@@ -348,7 +348,7 @@ export const CONDITIONS: ConditionConfig[] = [
       {
         id: "htn_family",
         question: "Family history of heart disease or stroke?",
-        subtitle: "Genetic risk factors influence our predictions",
+        subtitle: "Family history is context for you and your clinician — HEEDKEA does not predict your readings",
         type: "single_choice",
         key: "familyHistory",
         options: [
@@ -395,7 +395,7 @@ export const CONDITIONS: ConditionConfig[] = [
     },
     dashboardCards: [
       "bp_hero",
-      "risk_prediction",
+      "trend_summary",
       "medication_adherence",
       "symptom_log",
       "hydration",

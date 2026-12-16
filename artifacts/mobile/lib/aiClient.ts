@@ -4,9 +4,11 @@ import { supabase } from "@/lib/supabase";
  * Single door to the HEEDKEA api-server AI proxy (audit #6).
  *
  * No provider API key ever ships in the app: Groq/Gemini keys live only in
- * server env (GROQ_API_KEY / GEMINI_API_KEY). The client sends the Supabase
- * JWT when signed in (higher server limits); in local mode the server's
- * strict anonymous caps apply. When EXPO_PUBLIC_API_URL is not set, AI is
+ * server env (GROQ_API_KEY / GEMINI_API_KEY). The server REQUIRES the
+ * Supabase JWT on every AI route (no anonymous path) and verifies PRO
+ * entitlement server-side for PRO features — a client isPro flag is never
+ * sent or trusted. Local-mode (no account) AI therefore returns 401
+ * "Sign in to use AI features." When EXPO_PUBLIC_API_URL is not set, AI is
  * honestly unavailable — callers must show that, not fake a result.
  */
 
@@ -82,7 +84,7 @@ export async function aiPost<T = Record<string, unknown>>(
           : typeof payload?.message === "string" && payload.message
             ? payload.message
             : res.status === 401
-              ? "Your session has expired. Sign in again to use AI."
+              ? "Sign in to use AI features. AI needs a HEEDKEA account."
               : res.status === 429
                 ? "AI request limit reached. Please wait and try again."
                 : "AI unavailable right now. Please try again in a moment.";

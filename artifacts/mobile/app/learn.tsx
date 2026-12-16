@@ -76,13 +76,33 @@ function guideSteps(title: string, description: string, emergencyNumber: string)
   ];
 }
 
-/** Qualify dosing instructions that come from the guide data at render time. */
+/**
+ * Strip/qualify prescribing & dosing instructions from guide data at
+ * render time. This screen is education, not a prescription: no dose,
+ * ratio, timing schedule or dose-change instruction from the guide data
+ * may reach the user as an instruction for them personally.
+ */
 function qualifyDosing(text: string): string {
   return text
     .replace(/Reduce bolus by 25[–-]50% before sustained activity/gi,
       "Talk to your clinician in advance about whether your insulin plan should change around sustained activity — do not change doses based on this guide")
-    .replace(/1 unit of bolus typically covers 10[–-]15 g carbs/gi,
-      "Carb ratios vary a lot between people");
+    .replace(/\b(reduce|increase|adjust|change)\b[^.]{0,40}\b(bolus|basal|insulin|dose|dosage)\b[^.]*/gi,
+      "Talk to your clinician before any insulin or dose change — do not change doses based on this guide")
+    .replace(/1 unit of bolus typically covers 10[–-]15 g carbs[^.]*/gi,
+      "Carb ratios vary a lot between people and are set by your own clinician")
+    .replace(/\b\d+(?:\.\d+)?\s*units?\b[^.]{0,30}\bcovers?\b[^.]*/gi,
+      "Carb ratios vary a lot between people and are set by your own clinician")
+    .replace(/Pair every carbohydrate-containing meal with the appropriate bolus\.?/gi,
+      "Follow the insulin plan your own clinician gave you for meals.")
+    .replace(/after a correction dose/gi,
+      "after following your clinician's correction plan")
+    .replace(/Configure bolus \+ basal alerts that match your routine\.?/gi,
+      "Set reminders that match the plan your clinician gave you.");
+}
+
+/** Medication timing in guide data is general information only. */
+function qualifyTiming(text: string): string {
+  return `${qualifyDosing(text)} — general information only; take it exactly as your own prescription label and prescriber direct, not by this guide.`;
 }
 
 export default function LearnScreen() {
@@ -173,10 +193,15 @@ export default function LearnScreen() {
       </ScrollView>
 
       <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: insets.bottom + 100, gap: 12 }}>
+        <View style={[styles.card, { backgroundColor: "#FFFBEB", borderColor: "#FDE68A" }]}>
+          <Text style={[...bodyStyle, { color: "#78350F" }]}>
+            Educational information only — not medical advice and not a prescription. Never start, stop, substitute or change the dose or timing of any medication or insulin based on this guide. Follow your own prescriber; if this guide conflicts with their advice, follow them. In an emergency call {emergencyNumber}.
+          </Text>
+        </View>
         {tab === "overview" && (
           <>
             <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}>
-              <Text style={[...bodyStyle, { color: colors.foreground }]}>{guide.overview}</Text>
+              <Text style={[...bodyStyle, { color: colors.foreground }]}>{qualifyDosing(guide.overview)}</Text>
             </View>
 
             <View style={[styles.card, { backgroundColor: "#FEF2F2", borderColor: "#FECACA" }]}>
@@ -187,7 +212,7 @@ export default function LearnScreen() {
               {guide.whenToCallEmergency.map((s, i) => (
                 <View key={i} style={styles.bulletRow}>
                   <View style={[styles.bullet, { backgroundColor: "#DC2626" }]} />
-                  <Text style={[...bulletStyle, { color: "#7F1D1D" }]}>{unitize(s)}</Text>
+                  <Text style={[...bulletStyle, { color: "#7F1D1D" }]}>{unitize(qualifyDosing(s))}</Text>
                 </View>
               ))}
               <TouchableOpacity
@@ -291,7 +316,7 @@ export default function LearnScreen() {
                 <View style={{ flex: 1 }}>
                   <Text style={[styles.medName, { color: colors.foreground }]}>{m.name}</Text>
                   <Text style={[styles.medClass, { color: colors.mutedForeground }]}>{m.class}</Text>
-                  <Text style={[styles.medPurpose, { color: colors.foreground }]} numberOfLines={1}>{m.purpose}</Text>
+                  <Text style={[styles.medPurpose, { color: colors.foreground }]} numberOfLines={1}>{qualifyDosing(m.purpose)}</Text>
                 </View>
                 <Ionicons name="chevron-forward" size={18} color={colors.mutedForeground} />
               </TouchableOpacity>
@@ -309,7 +334,7 @@ export default function LearnScreen() {
               {guide.diet.encourage.map((s, i) => (
                 <View key={i} style={styles.bulletRow}>
                   <View style={[styles.bullet, { backgroundColor: "#047857" }]} />
-                  <Text style={[...bulletStyle, { color: colors.foreground }]}>{s}</Text>
+                  <Text style={[...bulletStyle, { color: colors.foreground }]}>{qualifyDosing(s)}</Text>
                 </View>
               ))}
             </View>
@@ -322,7 +347,7 @@ export default function LearnScreen() {
               {guide.diet.limit.map((s, i) => (
                 <View key={i} style={styles.bulletRow}>
                   <View style={[styles.bullet, { backgroundColor: "#B45309" }]} />
-                  <Text style={[...bulletStyle, { color: colors.foreground }]}>{s}</Text>
+                  <Text style={[...bulletStyle, { color: colors.foreground }]}>{qualifyDosing(s)}</Text>
                 </View>
               ))}
             </View>
@@ -335,7 +360,7 @@ export default function LearnScreen() {
               {guide.diet.avoid.map((s, i) => (
                 <View key={i} style={styles.bulletRow}>
                   <View style={[styles.bullet, { backgroundColor: "#B91C1C" }]} />
-                  <Text style={[...bulletStyle, { color: colors.foreground }]}>{s}</Text>
+                  <Text style={[...bulletStyle, { color: colors.foreground }]}>{qualifyDosing(s)}</Text>
                 </View>
               ))}
             </View>
@@ -390,7 +415,7 @@ export default function LearnScreen() {
                 </View>
                 <View style={{ flex: 1 }}>
                   <Text style={[styles.cardTitle, { color: colors.foreground }]}>{tip.title}</Text>
-                  <Text style={[...bodyStyle, { color: colors.mutedForeground, marginTop: 4 }]}>{tip.body}</Text>
+                  <Text style={[...bodyStyle, { color: colors.mutedForeground, marginTop: 4 }]}>{qualifyDosing(tip.body)}</Text>
                 </View>
               </View>
             ))}
@@ -405,7 +430,7 @@ export default function LearnScreen() {
             {guide.tutorials.map((t, i) => (
               <TouchableOpacity
                 key={i}
-                onPress={() => setSelectedTutorial({ title: t.title, body: t.description })}
+                onPress={() => setSelectedTutorial({ title: t.title, body: qualifyDosing(t.description) })}
                 style={[styles.tutorialCard, { backgroundColor: colors.card, borderColor: colors.border }]}
                 accessibilityRole="button"
                 accessibilityLabel={`Read guide: ${t.title}`}
@@ -437,12 +462,12 @@ export default function LearnScreen() {
                 </View>
                 <View>
                   <Text style={[styles.modalLabel, { color: colors.mutedForeground }]}>What it does</Text>
-                  <Text style={[...bodyStyle, { color: colors.foreground }]}>{selectedMed.purpose}</Text>
+                  <Text style={[...bodyStyle, { color: colors.foreground }]}>{qualifyDosing(selectedMed.purpose)}</Text>
                 </View>
                 {selectedMed.takenWith && (
                   <View>
-                    <Text style={[styles.modalLabel, { color: colors.mutedForeground }]}>How to take</Text>
-                    <Text style={[...bodyStyle, { color: colors.foreground }]}>{selectedMed.takenWith}</Text>
+                    <Text style={[styles.modalLabel, { color: colors.mutedForeground }]}>Timing (general information)</Text>
+                    <Text style={[...bodyStyle, { color: colors.foreground }]}>{qualifyTiming(selectedMed.takenWith)}</Text>
                   </View>
                 )}
                 <View>
@@ -450,7 +475,7 @@ export default function LearnScreen() {
                   {selectedMed.commonSideEffects.map((s, i) => (
                     <View key={i} style={styles.bulletRow}>
                       <View style={[styles.bullet, { backgroundColor: accent }]} />
-                      <Text style={[...bulletStyle, { color: colors.foreground }]}>{s}</Text>
+                      <Text style={[...bulletStyle, { color: colors.foreground }]}>{qualifyDosing(s)}</Text>
                     </View>
                   ))}
                 </View>

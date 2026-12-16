@@ -46,9 +46,10 @@ import { saveSecure, clearAllSecure } from "@/lib/secureStorage";
 import { getStoredPin, savePinVerified, deleteStoredPin } from "@/lib/pinStorage";
 import { buildBackup, parseBackup, mergeBackupList, BACKUP_LAST_EXPORT_KEY } from "@/lib/backup";
 import { getHydrationHistory } from "@/lib/hydration";
-import { addToSyncQueue, getSyncQueue, getSyncQueueStatus, removeFromSyncQueue, incrementRetryCount, clearSyncQueue, clearSyncQueueForOtherOwners, setSyncQueueOwner, SyncOperation } from "@/lib/syncQueue";
+import { addToSyncQueue, getSyncQueue, getSyncQueueStatus, removeFromSyncQueue, incrementRetryCount, clearSyncQueue, clearSyncQueueForOtherOwners, setSyncQueueOwner, retryFailedOperations, SyncOperation } from "@/lib/syncQueue";
 import {
   registerForPushNotificationsAsync,
+  getPushRegistrationError,
   scheduleMedicationReminder,
   cancelAllNotifications,
   cancelMedicationReminders,
@@ -96,6 +97,8 @@ export type TrendDirection =
   | "falling_fast";
 
 export interface GlucoseReading {
+  /** Demo seed data: never uploaded to an account. */
+  isDemo?: boolean;
   id: string;
   /** HealthKit sample id when imported; used to dedupe re-imports. */
   sourceId?: string;
@@ -108,6 +111,8 @@ export interface GlucoseReading {
 }
 
 export interface BPReading {
+  /** Demo seed data: never uploaded to an account. */
+  isDemo?: boolean;
   id: string;
   sourceId?: string;
   systolic: number;
@@ -141,6 +146,8 @@ export interface SymptomEntry {
 }
 
 export interface Medication {
+  /** Demo seed data: never uploaded to an account. */
+  isDemo?: boolean;
   id: string;
   name: string;
   dosage: string;
@@ -434,18 +441,38 @@ const defaultState: AppState = {
   authLinkError: null,
 };
 
-function safeParse<T>(raw: string | null | undefined, fallback: T): T {
+/**
+ * Preserve a corrupt storage blob under `<key>_corrupt_backup` before any
+ * later write can overwrite it — the blob may be the only copy of the
+ * user's records and must stay recoverable, never silently destroyed.
+ */
+function preserveCorruptBlob(key: string, raw: string): void {
+  const backupKey = `${key}_corrupt_backup`;
+  AsyncStorage.getItem(backupKey)
+    .then((existing) => {
+      if (existing === raw) return;
+      return AsyncStorage.setItem(existing ? `${backupKey}_${Date.now()}` : backupKey, raw);
+    })
+    .catch(() => {});
+}
+
+function safeParse<T>(raw: string | null | undefined, fallback: T, key?: string): T {
   if (!raw) return fallback;
   try {
     const parsed = JSON.parse(raw);
     return parsed === null || parsed === undefined ? fallback : parsed;
   } catch {
+    if (key) preserveCorruptBlob(key, raw);
     return fallback; // one corrupt key must not nuke the whole session
   }
 }
-const safeArray = <T,>(raw: string | null | undefined): T[] => {
-  const parsed = safeParse<unknown>(raw, []);
-  return Array.isArray(parsed) ? (parsed as T[]) : [];
+const safeArray = <T,>(raw: string | null | undefined, key?: string): T[] => {
+  const parsed = safeParse<unknown>(raw, [], key);
+  if (!Array.isArray(parsed)) {
+    if (key && raw) preserveCorruptBlob(key, raw);
+    return [];
+  }
+  return parsed as T[];
 };
 
 
@@ -613,6 +640,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             AsyncStorage.setItem("profile", JSON.stringify(updates.profile)).catch(() => { });
           }
         } catch (e) {
+          preserveCorruptBlob("profile", data.profile);
           console.warn("Failed to parse local profile:", e);
           updates.profile = { ...defaultProfile };
         }
@@ -621,10 +649,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       }
       // Purge legacy 0/implausible readings so they can never be "latest",
       // pollute averages/A1C/risk, or re-fire alerts.
-      const rawGlucose = safeArray<GlucoseReading>(data.glucoseReadings);
+      const rawGlucose = safeArray<GlucoseReading>(data.glucoseReadings, "glucoseReadings");
       updates.glucoseReadings = sortedDesc(validGlucoseReadings(rawGlucose));
-      updates.healthEvents = sortedDesc(safeArray<HealthEvent>(data.healthEvents));
-      const rawBP = safeArray<BPReading>(data.bpReadings);
+      updates.healthEvents = sortedDesc(safeArray<HealthEvent>(data.healthEvents, "healthEvents"));
+      const rawBP = safeArray<BPReading>(data.bpReadings, "bpReadings");
       updates.bpReadings = sortedDesc(validBPReadings(rawBP));
       // Purge, don't just filter: write the cleaned arrays back so legacy
       // 0-glucose rows are gone for good (and cannot re-sync).
@@ -634,9 +662,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       if (updates.bpReadings.length !== rawBP.length) {
         AsyncStorage.setItem("bpReadings", JSON.stringify(updates.bpReadings)).catch(() => { });
       }
-      updates.symptomEntries = sortedDesc(safeArray<SymptomEntry>(data.symptomEntries));
-      updates.medications = safeArray<Medication>(data.medications);
-      updates.alerts = sortedDesc(safeArray<Alert>(data.alerts));
+      updates.symptomEntries = sortedDesc(safeArray<SymptomEntry>(data.symptomEntries, "symptomEntries"));
+      updates.medications = safeArray<Medication>(data.medications, "medications");
+      updates.alerts = sortedDesc(safeArray<Alert>(data.alerts, "alerts"));
       if (data.apiMode) updates.apiMode = "live";
       updates.apiKey = ""; // never load a client AI key (audit #6)
       updates.tourCompleted = safeParse(data.tourCompleted, false);
@@ -697,6 +725,23 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       // If there's an active Supabase session, restore from cloud and mark authenticated
       if (sessionData.session?.user) {
         const userId = sessionData.session.user.id;
+        // Cross-account / demo hygiene: a previous account's local records
+        // (or demo seed data) must not show under, merge into, or upload
+        // to this account — even if the cloud fetch below fails.
+        if (data.cloudUserId && data.cloudUserId !== userId) {
+          updates.glucoseReadings = [];
+          updates.bpReadings = [];
+          updates.symptomEntries = [];
+          updates.medications = [];
+          updates.alerts = [];
+          updates.healthEvents = [];
+          updates.condition = null;
+          updates.profile = { ...defaultProfile, pinEnabled: updates.profile?.pinEnabled ?? false };
+        } else {
+          updates.glucoseReadings = (updates.glucoseReadings ?? []).filter((r) => !r.isDemo);
+          updates.bpReadings = (updates.bpReadings ?? []).filter((r) => !r.isDemo);
+          updates.medications = (updates.medications ?? []).filter((m) => !m.isDemo);
+        }
         updates.cloudUserId = userId;
         updates.isAuthenticated = true;
         updates.authMode = "account";
@@ -709,6 +754,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             if (token) {
               await AsyncStorage.setItem("expoPushToken", token).catch(() => { });
               await savePushToken(userId, token, Platform.OS).catch(() => false);
+            } else if (getPushRegistrationError()) {
+              // e.g. missing EAS projectId: visible, never silent.
+              setState((prev) => ({ ...prev, automaticAlertsWarning: getPushRegistrationError() }));
             }
           })
           .catch(() => { });
@@ -743,7 +791,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             next.medications = meds ?? [];
             next.alerts = sortedDesc(alerts ?? []);
             if (cloudEvents) {
-              const localBelongs = !data.cloudUserId || data.cloudUserId === userId;
+              const localBelongs =
+                (!data.cloudUserId || data.cloudUserId === userId) &&
+                updates.envMode !== "demo";
               const merged = localBelongs
                 ? mergeBackupList(cloudEvents, prev.healthEvents).merged
                 : cloudEvents;
@@ -831,6 +881,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         : [58, 62, 55, 64, 60, 57, 65, 52, 58, 61, 55, 63, 56, 59, 54];
 
       const readings: BPReading[] = bpBase.map((sys, i) => ({
+        isDemo: true,
         id: generateId(),
         systolic: sys + Math.floor(Math.random() * 6 - 3),
         diastolic: diaBase[i] + Math.floor(Math.random() * 4 - 2),
@@ -844,6 +895,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     } else {
       const baseVals = [110, 125, 145, 132, 118, 155, 142, 128, 115, 138, 162, 148, 122, 135, 119];
       const readings: GlucoseReading[] = baseVals.map((val, i) => ({
+        isDemo: true,
         id: generateId(),
         value: val + Math.floor(Math.random() * 10 - 5),
         timestamp: now - (baseVals.length - i) * 3.5 * 3600000,
@@ -867,8 +919,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             { id: generateId(), name: "Metformin", dosage: "500mg", frequency: "Twice daily", times: ["08:00", "20:00"], taken: {}, type: "oral_diabetes" },
           ];
 
-    setState((prev) => ({ ...prev, medications: sampleMeds }));
-    AsyncStorage.setItem("medications", JSON.stringify(sampleMeds));
+    const demoMeds = sampleMeds.map((m) => ({ ...m, isDemo: true }));
+    setState((prev) => ({ ...prev, medications: demoMeds }));
+    AsyncStorage.setItem("medications", JSON.stringify(demoMeds));
   };
 
   const save = useCallback(async (key: string, value: unknown) => {
@@ -1080,7 +1133,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       // Both extremes alert regardless of condition (210/130 and 70/40 alike).
       const level = bpAlertLevel(reading.systolic, reading.diastolic, stateRef.current.profile);
       if (level !== "normal") {
-        const isLow = reading.systolic < 90 || reading.diastolic < 60;
+        const isCrisisHigh = reading.systolic >= 180 || reading.diastolic >= 120;
+        const isLow = !isCrisisHigh && (reading.systolic < 90 || reading.diastolic < 60);
         const newAlert: Alert = {
           id: generateId(),
           level,
@@ -1299,6 +1353,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     const { data: sessionData } = await supabase.auth.getSession();
     if (!sessionData.session) return { ok: false, message: "No cloud account linked" };
     const userId = sessionData.session.user.id;
+    // Demo seed data and a previous account's local data never upload to
+    // the signed-in account (first sign-in after demo / account switch).
+    if (stateRef.current.envMode === "demo") {
+      return { ok: false, message: "Demo mode data is sample data and is never uploaded to your account. Switch out of demo mode and log real readings to sync." };
+    }
+    const storedOwner = await AsyncStorage.getItem("cloudUserId").catch(() => null);
+    if (storedOwner && storedOwner !== userId) {
+      return { ok: false, message: "This phone holds data from a different account, so it was not uploaded to this account. Sign in with the original account to sync it, or sign out to clear this phone." };
+    }
     setState((p) => ({ ...p, isSyncing: true }));
     try {
       const cur = stateRef.current;
@@ -1321,10 +1384,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         const t = tomb(type);
         return list.filter((x) => !deleted.has(x.id) && !t.has(x.id));
       };
-      const glucose = keep(validGlucoseReadings(cur.glucoseReadings), delGlucose, "glucose");
-      const bp = keep(validBPReadings(cur.bpReadings), delBP, "bp");
+      const glucose = keep(validGlucoseReadings(cur.glucoseReadings.filter((r) => !r.isDemo)), delGlucose, "glucose");
+      const bp = keep(validBPReadings(cur.bpReadings.filter((r) => !r.isDemo)), delBP, "bp");
       const symptoms = keep(cur.symptomEntries, delSymptoms, "symptom");
-      const meds = keep(cur.medications, delMeds, "medication");
+      const meds = keep(cur.medications.filter((m) => !m.isDemo), delMeds, "medication");
       const alerts = keep(cur.alerts, delAlerts, "alert");
       const events = keep(cur.healthEvents, delEvents, "health_event");
       await Promise.all([
@@ -1376,7 +1439,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const cleanGlucose = sortedDesc(validGlucoseReadings(glucose ?? []));
       const cleanBP = sortedDesc(validBPReadings(bp ?? []));
       const storedOwner = await AsyncStorage.getItem("cloudUserId").catch(() => null);
-      const localBelongs = !storedOwner || storedOwner === userId;
+      const crossAccount = !!storedOwner && storedOwner !== userId;
+      const localBelongs = !crossAccount && stateRef.current.envMode !== "demo";
       let healthEvents: HealthEvent[] | undefined;
       if (cloudEvents) {
         healthEvents = sortedDesc(localBelongs
@@ -1400,8 +1464,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         automaticAlertsWarning: null,
         localBackupWarning: null,
         pinSetupNeeded: p.pinSetupNeeded || (!!((profileRes?.profile as any)?.pinEnabled) && !p.profile.pinEnabled),
-        condition: profileRes ? ((profileRes.condition as ConditionType) ?? p.condition) : p.condition,
-        profile: profileRes ? mergeCloudProfile(p.profile, profileRes.profile) : p.profile,
+        // Cross-account: previous person's profile/condition never carry
+        // over as fallback values for this account.
+        condition: profileRes
+          ? ((profileRes.condition as ConditionType) ?? (crossAccount ? null : p.condition))
+          : crossAccount ? null : p.condition,
+        profile: profileRes
+          ? mergeCloudProfile(crossAccount ? { ...defaultProfile, pinEnabled: p.profile.pinEnabled } : p.profile, profileRes.profile)
+          : crossAccount ? { ...defaultProfile, pinEnabled: p.profile.pinEnabled } : p.profile,
         glucoseReadings: cleanGlucose,
         bpReadings: cleanBP,
         symptomEntries: sortedDesc(symptoms ?? []),
@@ -1460,15 +1530,25 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         if (token) {
           await AsyncStorage.setItem("expoPushToken", token).catch(() => { });
           await savePushToken(userId, token, Platform.OS).catch(() => false);
+        } else if (getPushRegistrationError()) {
+          setState((prev) => ({ ...prev, automaticAlertsWarning: getPushRegistrationError() }));
         }
       })
       .catch(() => { });
-    AsyncStorage.setItem("cloudUserId", userId).catch(() => { });
+    // Do NOT persist cloudUserId yet: restore/sync ownership checks read
+    // the stored owner to tell first-sign-in local data from a previous
+    // account's data. Writing the new id first made every local record
+    // look like it belonged to the new account. restoreFromCloud persists
+    // it once those checks have run.
     try { await require("@/lib/purchases").identifyPurchaser(userId); } catch { /* cached PRO kept */ }
     // First account on a phone that already holds private-mode records:
     // push them up BEFORE restore replaces local lists with cloud copies.
     // A previous account's data (storedOwner set) is never pushed.
-    if (shouldPreserveLocalData({ storedCloudUserId: storedOwner, localRecordCount })) {
+    // Demo seed data is never preserved into an account.
+    if (
+      cur.envMode !== "demo" &&
+      shouldPreserveLocalData({ storedCloudUserId: storedOwner, localRecordCount })
+    ) {
       await syncToCloud().catch(() => null);
     }
     await restoreFromCloud(userId).catch(() => null);
@@ -1548,14 +1628,32 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     return () => { cancelled = true; sub.remove(); };
   }, [completeAccountSignIn]);
 
+  const syncQueueRunningRef = useRef(false);
+  const syncRetryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const processSyncQueue = useCallback(async () => {
+    if (syncQueueRunningRef.current) return; // one processor at a time
+    syncQueueRunningRef.current = true;
+    try {
     const { data: sessionData } = await supabase.auth.getSession().catch(() => ({ data: { session: null } }));
     const userId = sessionData.session?.user?.id;
     if (!userId) return; // local-mode ops never upload to an account
+    // Failed ops are re-armed (backoff elapsed only) on every processor
+    // run — init, back-online, sign-in, manual sync — never permanently dead.
+    await retryFailedOperations(userId).catch(() => 0);
     const queue = await getSyncQueue(userId);
     const status = await getSyncQueueStatus().catch(() => null);
     setState(p => ({ ...p, pendingSyncCount: status ? status.pending + status.failed : queue.length }));
-    if (queue.length === 0) return;
+    if (queue.length === 0) {
+      // Everything left is backing off: wake up when the first retry is due.
+      if (status?.nextRetryAt) {
+        if (syncRetryTimerRef.current) clearTimeout(syncRetryTimerRef.current);
+        syncRetryTimerRef.current = setTimeout(
+          () => { void processSyncQueueRef.current?.(); },
+          Math.max(1000, status.nextRetryAt - Date.now()),
+        );
+      }
+      return;
+    }
     setState(p => ({ ...p, isSyncing: true }));
     for (const op of queue) {
       try {
@@ -1594,7 +1692,19 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       ...p, isSyncing: false,
       pendingSyncCount: after ? after.pending + after.failed : 0,
     }));
+    if (after?.nextRetryAt) {
+      if (syncRetryTimerRef.current) clearTimeout(syncRetryTimerRef.current);
+      syncRetryTimerRef.current = setTimeout(
+        () => { void processSyncQueueRef.current?.(); },
+        Math.max(1000, after.nextRetryAt - Date.now()),
+      );
+    }
+    } finally {
+      syncQueueRunningRef.current = false;
+    }
   }, []);
+  const processSyncQueueRef = useRef(processSyncQueue);
+  processSyncQueueRef.current = processSyncQueue;
 
   useEffect(() => {
     if (state.isAuthenticated && !state.isOffline) {
@@ -1605,11 +1715,38 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const logout = useCallback(async (opts?: { keepLocalData?: boolean }) => {
     if (opts?.keepLocalData) {
       // Account setup from local mode: keep every local record; the first
-      // account sign-in pushes them up before any cloud restore.
+      // account sign-in pushes them up before any cloud restore. Identity
+      // still clears fully — no cloudUserId/purchaser leak into local mode.
+      try { await require("@/lib/purchases").identifyPurchaser(null); } catch { /* anonymous already */ }
       await supabase.auth.signOut().catch(() => { });
-      await AsyncStorage.multiRemove(["isAuthenticated", "cloudUserId", "syncEnabled", "authMode", "lastSyncedAt"]).catch(() => { });
-      setState((p) => ({ ...p, isAuthenticated: false, authMode: "local", syncEnabled: false }));
+      await setSyncQueueOwner(null).catch(() => { });
+      await AsyncStorage.multiRemove(["isAuthenticated", "cloudUserId", "syncEnabled", "authMode", "lastSyncedAt", "expoPushToken"]).catch(() => { });
+      setState((p) => ({
+        ...p, isAuthenticated: false, authMode: "local", syncEnabled: false,
+        cloudUserId: null, automaticAlertsAvailable: false,
+        automaticAlertsWarning: defaultState.automaticAlertsWarning,
+        localBackupWarning: defaultState.localBackupWarning,
+      }));
       return;
+    }
+    // Flush unsynced changes first; if they still cannot sync, warn and
+    // let the user cancel — signing out erases this phone's copy.
+    await processSyncQueue().catch(() => { });
+    const queueStatus = await getSyncQueueStatus().catch(() => null);
+    const unsynced = queueStatus ? queueStatus.pending + queueStatus.failed : 0;
+    if (unsynced > 0) {
+      const proceed = await new Promise<boolean>((resolve) => {
+        RNAlert.alert(
+          "Unsynced changes",
+          `${unsynced} change${unsynced === 1 ? "" : "s"} on this phone ${unsynced === 1 ? "has" : "have"} not synced to your account yet. Signing out erases HEEDKEA data from this phone, so ${unsynced === 1 ? "it" : "they"} will be lost. Stay signed in and check your connection to sync first, or sign out anyway.`,
+          [
+            { text: "Stay signed in", style: "cancel", onPress: () => resolve(false) },
+            { text: "Sign out anyway", style: "destructive", onPress: () => resolve(true) },
+          ],
+          { cancelable: false },
+        );
+      });
+      if (!proceed) return;
     }
     try { await require("@/lib/purchases").identifyPurchaser(null); } catch { /* anonymous already */ }
     // Stop in-app caregiver alerts reaching this phone after sign-out.
@@ -1629,11 +1766,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       "pinAttempts", "pinLockoutUntil", "heedkea_tombstones", "emergencyDispatchDedupeV1", EMERGENCY_COUNTRY_STORAGE_KEY,
       "healthkitImportedSampleIds", "biometricsEnabled", "hydrationEntries",
       "labResultsHistory", "burnoutEntries", "expoPushToken", "passwordResetPendingV1",
-      ...allKeys.filter((k) => /^hydration_\d{4}-\d{2}-\d{2}$/.test(k)),
+      "envMode", "apiMode", "apiKey", BACKUP_LAST_EXPORT_KEY,
+      ...allKeys.filter((k) => /^hydration_\d{4}-\d{2}-\d{2}$/.test(k) || k.includes("_corrupt_backup")),
     ]).catch(() => { });
+    await clearAllSecure().catch(() => { });
     // Nothing of the previous user remains for the next person on this phone.
     setState({ ...defaultState, isLoading: false, profile: { ...defaultProfile } });
-  }, []);
+  }, [processSyncQueue]);
 
   const deleteAccount = useCallback(async (): Promise<{ ok: boolean; message: string }> => {
     try {
@@ -1762,7 +1901,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const setApiKey = useCallback(async (key: string) => {
     setState((p) => ({ ...p, apiKey: key }));
-    // ISSUE-017: Store API key in SecureStore (encrypted) — loaded from SecureStore on startup
+    // Store API key in SecureStore on native (web falls back to plain
+    // AsyncStorage and logs that it is not secure storage).
     await saveSecure("apiKey", key);
   }, []);
 
@@ -1817,7 +1957,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     const result = await dispatchCaregiverAlert(message, `Caregiver notification (${level})`, key, false);
     return {
       ok: result.status === "server_dispatched",
-      via: result.status,
+      via: result.partialDelivery ? "server_dispatched_partial" : result.status,
       message: result.message,
     };
   }, [dispatchCaregiverAlert]);
@@ -1981,8 +2121,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         medications: cur.medications as unknown as Array<Record<string, unknown>>,
         alerts: cur.alerts as unknown as Array<Record<string, unknown>>,
         hydration,
-        labResults: JSON.parse((await AsyncStorage.getItem("labResultsHistory").catch(() => null)) ?? "[]"),
-        journalEntries: JSON.parse((await AsyncStorage.getItem("burnoutEntries").catch(() => null)) ?? "[]"),
+        labResults: safeArray(await AsyncStorage.getItem("labResultsHistory").catch(() => null), "labResultsHistory"),
+        journalEntries: safeArray(await AsyncStorage.getItem("burnoutEntries").catch(() => null), "burnoutEntries"),
         emergencyCountry: cur.emergencyCountry ?? null,
       });
       const FileSystem = await import("expo-file-system");
@@ -2012,6 +2152,25 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const json = await FileSystem.readAsStringAsync(picked.assets[0].uri);
       const backup = parseBackup(json);
       const cur = stateRef.current;
+      // Warn before touching anything: records merge by id (existing phone
+      // data wins), but profile/condition fields from the file replace the
+      // current ones. Nothing imports without explicit confirmation.
+      const incomingCount =
+        backup.glucoseReadings.length + backup.bpReadings.length +
+        backup.symptomEntries.length + backup.medications.length +
+        backup.healthEvents.length;
+      const confirmed = await new Promise<boolean>((resolve) => {
+        RNAlert.alert(
+          "Import this backup?",
+          `This file holds ${incomingCount} record${incomingCount === 1 ? "" : "s"}${backup.exportedAt ? ` exported ${new Date(backup.exportedAt).toLocaleDateString()}` : ""}. Records merge with what is on this phone — existing records are kept and never overwritten. Your profile and condition will be replaced by the ones in the file. Only import a backup you made yourself.`,
+          [
+            { text: "Cancel", style: "cancel", onPress: () => resolve(false) },
+            { text: "Import", onPress: () => resolve(true) },
+          ],
+          { cancelable: false },
+        );
+      });
+      if (!confirmed) return { ok: false, message: "Import cancelled — nothing changed." };
       const glucose = mergeBackupList(cur.glucoseReadings, validGlucoseReadings(backup.glucoseReadings as unknown as GlucoseReading[]));
       const bp = mergeBackupList(cur.bpReadings, validBPReadings(backup.bpReadings as unknown as BPReading[]));
       const symptoms = mergeBackupList(cur.symptomEntries, backup.symptomEntries as unknown as SymptomEntry[]);
@@ -2031,6 +2190,24 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         profile,
         condition: (backup.condition as ConditionType | null) ?? cur.condition,
       };
+      // Lab/journal/hydration merge too — never wholesale-overwrite.
+      const existingLab = safeArray<Record<string, unknown>>(
+        await AsyncStorage.getItem("labResultsHistory").catch(() => null), "labResultsHistory");
+      const existingJournal = safeArray<Record<string, unknown>>(
+        await AsyncStorage.getItem("burnoutEntries").catch(() => null), "burnoutEntries");
+      const mergedLab = mergeBackupList(
+        existingLab as Array<{ id: string }>,
+        backup.labResults.filter((x) => typeof x.id === "string") as Array<{ id: string }>,
+      ).merged;
+      const mergedJournal = mergeBackupList(
+        existingJournal as Array<{ id: string }>,
+        backup.journalEntries.filter((x) => typeof x.id === "string") as Array<{ id: string }>,
+      ).merged;
+      const hydrationPairs: [string, string][] = [];
+      for (const [k, v] of Object.entries(backup.hydration)) {
+        const existing = await AsyncStorage.getItem(k).catch(() => null);
+        if (existing === null) hydrationPairs.push([k, String(v)]); // phone's day wins
+      }
       setState((p) => ({ ...p, ...next }));
       await AsyncStorage.multiSet([
         ["glucoseReadings", JSON.stringify(next.glucoseReadings)],
@@ -2041,9 +2218,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         ["alerts", JSON.stringify(next.alerts)],
         ["profile", JSON.stringify(next.profile)],
         ...(next.condition ? [["condition", JSON.stringify(next.condition)] as [string, string]] : []),
-        ...Object.entries(backup.hydration).map(([k, v]) => [k, String(v)] as [string, string]),
-        ...(backup.labResults.length ? [["labResultsHistory", JSON.stringify(backup.labResults)] as [string, string]] : []),
-        ...(backup.journalEntries.length ? [["burnoutEntries", JSON.stringify(backup.journalEntries)] as [string, string]] : []),
+        ...hydrationPairs,
+        ...(mergedLab.length ? [["labResultsHistory", JSON.stringify(mergedLab)] as [string, string]] : []),
+        ...(mergedJournal.length ? [["burnoutEntries", JSON.stringify(mergedJournal)] as [string, string]] : []),
         ...(backup.emergencyCountry ? [[EMERGENCY_COUNTRY_STORAGE_KEY, backup.emergencyCountry] as [string, string]] : []),
       ]);
       if (backup.emergencyCountry) setState((p) => ({ ...p, emergencyCountry: backup.emergencyCountry as string }));

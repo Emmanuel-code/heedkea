@@ -245,19 +245,34 @@ export interface AuthDeepLink {
  *   heedkea://auth-callback#access_token=…&refresh_token=…&type=recovery
  *   heedkea://auth-callback?code=…           (PKCE)
  *   heedkea://auth-callback#error=access_denied&error_description=…
- * Returns null for URLs that carry no auth payload, so ordinary links
- * (tel:, wa.me, …) are never touched.
+ *
+ * SECURITY (audit P0): ONLY the exact app scheme + callback host/path is
+ * accepted — `heedkea://auth-callback` with an optional trailing slash.
+ * Any other URL (https://…, another app's scheme, heedkea://other-path,
+ * userinfo/port tricks, a path merely CONTAINING "auth-callback") returns
+ * null, so a crafted link can never inject attacker tokens/a PKCE code
+ * into the session. Note: Expo Go dev redirects (exp://…/--/auth-callback)
+ * are deliberately rejected too; auth email links must use the production
+ * scheme (Supabase redirect allow-list should contain only
+ * heedkea://auth-callback).
  */
+const AUTH_CALLBACK_RE = /^heedkea:\/\/auth-callback\/?(?:[?#].*)?$/i;
+const AUTH_LINK_TYPES = new Set([
+  "recovery", "signup", "email", "email_change", "magiclink", "invite",
+]);
+
 export function parseAuthDeepLink(url: string | null | undefined): AuthDeepLink | null {
   if (!url || typeof url !== "string") return null;
-  const hashIndex = url.indexOf("#");
-  const queryIndex = url.indexOf("?");
+  if (url.length > 4096 || !AUTH_CALLBACK_RE.test(url.trim())) return null;
+  const trimmed = url.trim();
+  const hashIndex = trimmed.indexOf("#");
+  const queryIndex = trimmed.indexOf("?");
   const params = new URLSearchParams();
   const collect = (s: string) => {
     for (const [k, v] of new URLSearchParams(s)) params.set(k, v);
   };
-  if (queryIndex >= 0) collect(url.slice(queryIndex + 1, hashIndex > queryIndex ? hashIndex : undefined));
-  if (hashIndex >= 0) collect(url.slice(hashIndex + 1));
+  if (queryIndex >= 0) collect(trimmed.slice(queryIndex + 1, hashIndex > queryIndex ? hashIndex : undefined));
+  if (hashIndex >= 0) collect(trimmed.slice(hashIndex + 1));
 
   const accessToken = params.get("access_token");
   const refreshToken = params.get("refresh_token");
@@ -266,11 +281,12 @@ export function parseAuthDeepLink(url: string | null | undefined): AuthDeepLink 
     params.get("error_description") || params.get("error") || null;
   const type = params.get("type");
 
+  if (type && !AUTH_LINK_TYPES.has(type)) return null;
   if (!accessToken && !code && !errorDescription) return null;
-  // A bare ?code= on some unrelated link is not ours; require the auth
-  // callback path (or tokens/type, which only Supabase sends).
-  const path = url.split(/[?#]/)[0].toLowerCase();
-  if (!accessToken && !type && !path.includes("auth-callback")) return null;
+  // A session payload must be complete: access+refresh together, and never
+  // mixed with a PKCE code (ambiguous payload = crafted link).
+  if (accessToken && (!refreshToken || code)) return null;
+  if (refreshToken && !accessToken) return null;
 
   return { type, accessToken, refreshToken, code, errorDescription };
 }

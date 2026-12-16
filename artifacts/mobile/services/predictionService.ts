@@ -3,7 +3,7 @@ import { aiPost } from "@/lib/aiClient";
 
 export interface Prediction {
   forecast: string;
-  riskLevel: 'low' | 'moderate' | 'elevated' | 'critical';
+  riskLevel: 'low' | 'moderate' | 'elevated' | 'critical' | 'unknown';
   confidence: number;
   patternFound?: string;
   actionTip: string;
@@ -21,8 +21,8 @@ export async function generatePrediction(
   readings = (readings ?? []).filter((r: any) => r && Number.isFinite(r.value) && r.value > 0);
   if (readings.length < 5) {
     return {
-      forecast: "Not enough data for an estimate yet. Keep logging!",
-      riskLevel: 'low',
+      forecast: "Not enough data for an estimate yet — risk cannot be assessed from this. That is not the same as low risk. Keep logging!",
+      riskLevel: 'unknown',
       confidence: 0,
       actionTip: "Log at least 5 readings to see pattern estimates.",
       disclaimer: PREDICTION_DISCLAIMER
@@ -43,8 +43,9 @@ Respond ONLY in JSON: {"forecast": "string", "riskLevel": "low|moderate|elevated
     const parsed = JSON.parse(cleanJson);
     return {
       forecast: typeof parsed.forecast === 'string' ? parsed.forecast : 'No clear pattern in recent readings.',
-      riskLevel: ['low','moderate','elevated','critical'].includes(parsed.riskLevel) ? parsed.riskLevel : 'low',
-      confidence: typeof parsed.confidence === 'number' ? Math.min(0.8, Math.max(0, parsed.confidence)) : 0,
+      // An unrecognised/missing risk level is unknown, never "low".
+      riskLevel: ['low','moderate','elevated','critical'].includes(parsed.riskLevel) ? parsed.riskLevel : 'unknown',
+      confidence: typeof parsed.confidence === 'number' && Number.isFinite(parsed.confidence) ? Math.min(0.8, Math.max(0, parsed.confidence)) : 0,
       patternFound: typeof parsed.patternFound === 'string' ? parsed.patternFound : undefined,
       actionTip: typeof parsed.actionTip === 'string' ? parsed.actionTip : 'Keep logging and confirm with real measurements.',
       disclaimer: PREDICTION_DISCLAIMER,
@@ -52,8 +53,8 @@ Respond ONLY in JSON: {"forecast": "string", "riskLevel": "low|moderate|elevated
   } catch (err) {
     console.error("Prediction Error:", err);
     return {
-      forecast: "Pattern estimates are temporarily unavailable.",
-      riskLevel: 'low',
+      forecast: "Pattern estimates are temporarily unavailable — risk cannot be assessed right now. That is not the same as low risk.",
+      riskLevel: 'unknown',
       confidence: 0,
       actionTip: "Check your internet connection, or try again later.",
       disclaimer: PREDICTION_DISCLAIMER

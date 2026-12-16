@@ -21,13 +21,19 @@ export interface VelocityAnalysis {
 export function analyzeGlucoseVelocity(
   readings: GlucoseReading[],
   lowThreshold: number = 70,
-  highThreshold: number = 180
+  highThreshold: number = 180,
+  now: number = Date.now()
 ): VelocityAnalysis | null {
   readings = validGlucoseReadings(readings);
   if (readings.length < 2) return null;
   const sorted = [...readings].sort((a, b) => b.timestamp - a.timestamp);
   const latest = sorted[0];
   const prev = sorted[1];
+
+  // Stale (or future-dated) readings are not a current trend: a crash
+  // "predicted" from yesterday's pair would alarm — or reassure — wrongly.
+  const ageMinutes = (now - latest.timestamp) / 60000;
+  if (!Number.isFinite(ageMinutes) || ageMinutes > 240 || ageMinutes < -60) return null;
 
   const diffMs = latest.timestamp - prev.timestamp;
   const diffMinutes = Math.max(diffMs / 60000, 1);
@@ -98,18 +104,54 @@ export function analyzeGlucoseVelocity(
  */
 export function analyzeBPVelocity(
   readings: BPReading[],
-  systolicTarget: number = 130
+  systolicTarget: number = 130,
+  now: number = Date.now()
 ): VelocityAnalysis | null {
   readings = validBPReadings(readings);
-  if (readings.length < 2) return null;
+  if (readings.length < 1) return null;
   const sorted = [...readings].sort((a, b) => b.timestamp - a.timestamp);
   const latest = sorted[0];
+
+  // Stale readings are not a current surge.
+  const ageHours = (now - latest.timestamp) / 3600000;
+  if (!Number.isFinite(ageHours) || ageHours > 24 || ageHours < -1) return null;
+
+  // Hypertensive crisis is critical on EITHER number — 150/125 and
+  // 190/55 are crises even with no systolic jump to compare against.
+  if (latest.systolic >= 180 || latest.diastolic >= 120) {
+    return {
+      type: "bp",
+      rateOfChange: 0,
+      direction: "rising_rapidly",
+      predictedCrash: false,
+      urgency: "critical",
+      title: "Hypertensive Crisis Range Detected",
+      recommendation: `Latest reading ${latest.systolic}/${latest.diastolic} mmHg is in the hypertensive crisis range. Rest quietly seated for 5 minutes and re-test. If you have chest pain, shortness of breath, vision changes, weakness or difficulty speaking, seek emergency care immediately.`,
+      disclaimer: "Based on your latest logged reading — confirm with a calibrated blood pressure cuff. This is not medical advice.",
+    };
+  }
+  if (readings.length < 2) return null;
   const prev = sorted[1];
 
   const diffHours = Math.max((latest.timestamp - prev.timestamp) / 3600000, 0.1);
   if (diffHours > 48) return null; // Too far apart
 
   const systolicDelta = latest.systolic - prev.systolic;
+  const diastolicDelta = latest.diastolic - prev.diastolic;
+
+  // Acute diastolic jump is a surge too, even if systolic barely moved.
+  if (diastolicDelta >= 15 && latest.diastolic >= 100) {
+    return {
+      type: "bp",
+      rateOfChange: Math.round((diastolicDelta / diffHours) * 10) / 10,
+      direction: "rising_rapidly",
+      predictedCrash: false,
+      urgency: "critical",
+      title: "Acute Diastolic Blood Pressure Spike Detected",
+      recommendation: `Diastolic jumped +${diastolicDelta} mmHg to ${latest.diastolic} mmHg. Rest quietly in a seated position for 5 minutes, avoid caffeine, and re-test. If headache, chest pain or breathlessness occurs, seek immediate care.`,
+      disclaimer: "Estimate from logged readings only — not a prediction or medical advice. Confirm with a calibrated blood pressure cuff.",
+    };
+  }
 
   // Acute jump of 25+ mmHg in short window
   if (systolicDelta >= 25 && latest.systolic >= 150) {

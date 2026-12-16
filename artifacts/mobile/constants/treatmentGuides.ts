@@ -160,10 +160,10 @@ export const TREATMENT_GUIDES: Record<ConditionType, TreatmentGuide> = {
       weeklyGoal: "150 minutes moderate cardio + flexibility sessions",
     },
     lifestyle: [
-      { icon: "leaf", title: "Reduce sodium", body: "Cut to under 1,500 mg/day to lower systolic BP by 5–6 points." },
+      { icon: "leaf", title: "Reduce sodium", body: "Cutting sodium (often under 1,500 mg/day) may help lower systolic BP for some people — ask your clinician what target fits you." },
       { icon: "heart", title: "Daily monitoring", body: "Measure morning + evening, same arm, same position." },
       { icon: "moon", title: "Sleep apnea check", body: "Snoring + fatigue? Untreated sleep apnea drives hypertension." },
-      { icon: "happy", title: "Stress reduction", body: "Meditation 10 min/day can drop systolic BP by 4–5 points." },
+      { icon: "happy", title: "Stress reduction", body: "Meditation 10 min/day may help some people lower systolic BP." },
     ],
     tutorials: [
       { title: "How to take an accurate BP reading", minutes: 3, description: "Cuff position, posture, and timing tips." },
@@ -206,7 +206,7 @@ export const TREATMENT_GUIDES: Record<ConditionType, TreatmentGuide> = {
     lifestyle: [
       { icon: "water", title: "Stay hydrated", body: "Drink water consistently. Dehydration is the #1 trigger." },
       { icon: "bed", title: "Elevate head of bed", body: "Raise 4–6 inches to reduce morning dizziness." },
-      { icon: "shirt", title: "Compression socks", body: "Knee-high 20–30 mmHg can prevent blood pooling." },
+      { icon: "shirt", title: "Compression socks", body: "Knee-high 20–30 mmHg compression socks may help reduce blood pooling — check with your clinician first." },
       { icon: "warning", title: "Slow transitions", body: "Sit on the edge of the bed for 30 sec before standing." },
     ],
     tutorials: [

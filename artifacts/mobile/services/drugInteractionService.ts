@@ -60,7 +60,7 @@ function buildLocalInteractionCheck(
       drugs: ["warfarin", "aspirin"],
       severity: "major",
       description: "Both increase bleeding risk. Combined use significantly elevates risk of serious hemorrhage.",
-      recommendation: "Avoid combination unless prescribed by a specialist. Monitor INR closely.",
+      recommendation: "Do not start this combination without specialist advice. If a specialist prescribes it, they will arrange close INR monitoring.",
     },
     {
       drugs: ["metformin", "alcohol"],
@@ -72,25 +72,25 @@ function buildLocalInteractionCheck(
       drugs: ["lisinopril", "ibuprofen"],
       severity: "moderate",
       description: "NSAIDs like ibuprofen can reduce the blood-pressure-lowering effect of ACE inhibitors and strain kidney function.",
-      recommendation: "Use paracetamol (acetaminophen) instead. Avoid NSAIDs if possible.",
+      recommendation: "Ask your prescriber or pharmacist whether an alternative pain reliever is appropriate for you — do not substitute on your own.",
     },
     {
       drugs: ["lisinopril", "potassium"],
       severity: "major",
       description: "ACE inhibitors raise serum potassium. Combined with potassium supplements risks fatal hyperkalemia.",
-      recommendation: "Avoid potassium supplements unless monitored by your nephrologist or cardiologist.",
+      recommendation: "Do not start potassium supplements without your prescriber knowing — if they are needed, your clinician will arrange potassium monitoring.",
     },
     {
       drugs: ["spironolactone", "lisinopril"],
       severity: "major",
       description: "Concomitant aldosterone antagonist and ACE inhibitor usage carries elevated risk of severe hyperkalemia.",
-      recommendation: "Requires frequent serum creatinine and potassium laboratory monitoring.",
+      recommendation: "Tell your prescriber you take both — they will arrange serum creatinine and potassium monitoring.",
     },
     {
       drugs: ["metformin", "iodinated contrast"],
       severity: "major",
       description: "Iodinated contrast media can cause acute kidney injury, precipitating metformin lactic acidosis.",
-      recommendation: "Hold metformin 48 hours prior to contrast imaging. Resume only after renal labs confirm baseline function.",
+      recommendation: "Tell the imaging team and your prescriber before contrast imaging — they will advise whether metformin needs to be paused and when to restart. Do not stop it on your own.",
     },
     {
       drugs: ["insulin", "alcohol"],
@@ -102,7 +102,7 @@ function buildLocalInteractionCheck(
       drugs: ["glipizide", "fluconazole"],
       severity: "major",
       description: "CYP2C9 inhibition by fluconazole markedly increases sulfonylurea levels, causing profound hypoglycemia.",
-      recommendation: "Monitor blood glucose frequently. Dose reduction of sulfonylurea is typically required.",
+      recommendation: "Monitor blood glucose frequently and contact your prescriber promptly — they may need to adjust the sulfonylurea dose. Do not change the dose yourself.",
     },
     {
       drugs: ["empagliflozin", "furosemide"],
@@ -120,13 +120,13 @@ function buildLocalInteractionCheck(
       drugs: ["clopidogrel", "omeprazole"],
       severity: "major",
       description: "Omeprazole inhibits CYP2C19, blocking activation of clopidogrel and increasing cardiovascular event risk.",
-      recommendation: "Substitute with pantoprazole or an H2 blocker (famotidine) per cardiology guidance.",
+      recommendation: "Discuss alternatives with your prescriber or cardiology team — do not substitute or stop either medicine on your own.",
     },
     {
       drugs: ["amlodipine", "simvastatin"],
       severity: "moderate",
       description: "Amlodipine increases simvastatin exposure, elevating risk of rhabdomyolysis and myopathy.",
-      recommendation: "Cap simvastatin dose at 20mg daily or switch to rosuvastatin/atorvastatin.",
+      recommendation: "Discuss dose limits or alternatives with your prescriber — do not cap, switch or stop the statin on your own.",
     },
   ];
 
@@ -159,7 +159,7 @@ function buildLocalInteractionCheck(
     summary:
       interactions.length === 0
         ? `${note ? `${note} ` : ""}${LIMITED_SUMMARY}`
-        : `${interactions.length} known interaction${interactions.length > 1 ? "s" : ""} detected for ${newDrug}. ${hasSeriousInteractions ? "Severe interaction identified — consult your physician promptly before starting it." : "Review the warnings below and confirm with your prescriber or pharmacist."}`,
+        : `${note ? `${note} ` : ""}${interactions.length} known interaction${interactions.length > 1 ? "s" : ""} detected for ${newDrug}. ${hasSeriousInteractions ? "Severe interaction identified — consult your physician promptly before starting it." : "Review the warnings below and confirm with your prescriber or pharmacist."}`,
   };
 }
 
@@ -170,6 +170,19 @@ const SEVERITIES: ReadonlySet<string> = new Set([
   "major",
   "contraindicated",
 ]);
+
+const PRESCRIBING_DIRECTIVE =
+  /\b(hold|discontinue|substitute|switch to|replace with|start taking)\b|\b(stop|reduce|increase|cap|double|halve)\b[^.]{0,40}\b(dose|dosage|mg|tablet|medication|medicine|drug|insulin|metformin|statin)\b/i;
+
+/** Server/AI text must not issue direct prescribing instructions
+ *  (hold/substitute/switch/dose changes). Replace with consult wording. */
+export function sanitizeDrugRecommendation(text: string): string {
+  const t = (text ?? "").trim();
+  if (!t || PRESCRIBING_DIRECTIVE.test(t)) {
+    return "Discuss this with your prescriber or pharmacist before starting, stopping or changing any medication — do not act on this warning alone.";
+  }
+  return t;
+}
 
 function validateServerResult(
   raw: unknown,
@@ -188,7 +201,7 @@ function validateServerResult(
         ? String(i.severity)
         : "moderate") as InteractionSeverity,
       description: typeof i.description === "string" ? i.description : "",
-      recommendation: typeof i.recommendation === "string" ? i.recommendation : "",
+      recommendation: sanitizeDrugRecommendation(typeof i.recommendation === "string" ? i.recommendation : ""),
     }))
     .filter((i) => i.drug2 && i.description && i.severity !== "none");
   return {
@@ -229,9 +242,12 @@ export async function checkDrugInteractions(
   }
 
   // Built-in formulary first: a known major interaction must surface even
-  // if the server is unreachable.
+  // if the server is unreachable. But finding one locally must NOT end
+  // the check — the other combinations still need checking, so the
+  // server check always runs and results are merged.
   const local = buildLocalInteractionCheck(newMedicationName, existing);
-  if (local.interactions.length > 0) return local;
+  const uncheckedNote =
+    "The fuller AI check did not complete, so your other medication combinations were NOT checked — ask your pharmacist or prescriber to check the full list.";
 
   try {
     const data = await aiPost<Record<string, unknown>>(
@@ -240,18 +256,33 @@ export async function checkDrugInteractions(
       25_000
     );
     const validated = validateServerResult(data, newMedicationName, existing);
-    if (validated) return validated;
-    return buildLocalInteractionCheck(
-      newMedicationName,
-      existing,
-      "The AI check returned an unreadable response."
+    if (!validated) {
+      return buildLocalInteractionCheck(newMedicationName, existing, uncheckedNote);
+    }
+    const seen = new Set(
+      local.interactions.map((i) => `${i.drug1.toLowerCase()}|${i.drug2.toLowerCase()}`)
     );
-  } catch (err) {
-    return buildLocalInteractionCheck(
-      newMedicationName,
-      existing,
-      err instanceof Error ? err.message : "The AI check is unavailable right now."
+    const merged = [
+      ...local.interactions,
+      ...validated.interactions.filter(
+        (i) => !seen.has(`${i.drug1.toLowerCase()}|${i.drug2.toLowerCase()}`) &&
+               !seen.has(`${i.drug2.toLowerCase()}|${i.drug1.toLowerCase()}`)
+      ),
+    ];
+    const hasSeriousInteractions = merged.some(
+      (i) => i.severity === "major" || i.severity === "contraindicated"
     );
+    return {
+      ...validated,
+      interactions: merged,
+      hasSeriousInteractions,
+      summary:
+        merged.length === 0
+          ? LIMITED_SUMMARY
+          : `${merged.length} possible interaction${merged.length > 1 ? "s" : ""} found for ${newMedicationName}. ${hasSeriousInteractions ? "Severe interaction identified — consult your physician promptly before starting it." : "Review below and confirm with your prescriber or pharmacist before starting it."}`,
+    };
+  } catch {
+    return buildLocalInteractionCheck(newMedicationName, existing, uncheckedNote);
   }
 }
 

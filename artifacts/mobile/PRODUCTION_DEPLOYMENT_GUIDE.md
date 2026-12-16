@@ -1,4 +1,4 @@
-﻿# 🚀 HEEDKEA PRO: Production Deployment & Configuration Guide
+# 🚀 HEEDKEA PRO: Production Deployment & Configuration Guide
 
 This document provides a comprehensive, step-by-step guide to deploying the **HEEDKEA** health companion app to production. Follow these steps to activate native features, cloud syncing, AI intelligence, and subscription monetization.
 
@@ -7,80 +7,24 @@ This document provides a comprehensive, step-by-step guide to deploying the **HE
 ## 📋 Pre-Deployment Checklist
 - [ ] **Supabase Account**: Set up for cloud sync and authentication.
 - [ ] **RevenueCat Project**: Configured for In-App Purchases (iOS/Android).
-- [ ] **AI API Keys**: Groq (Voice) and Gemini 2.0 (Vision/Lab Results).
+- [ ] **AI API Keys**: Groq (chat/voice) and Google Gemini (vision/lab) —
+      set on the **api-server only**, never in the app or EAS `EXPO_PUBLIC_*`
+      vars (anything `EXPO_PUBLIC_*` ships inside the APK/AAB).
+- [ ] **Alert channels**: Expo push + Resend email are primary; Arkesel SMS
+      is optional and only if configured. There is no Twilio anywhere.
 - [ ] **EAS Account**: Expo Application Services for native builds.
 - [ ] **App Store / Play Console**: Developer accounts ready for submission.
 
 ---
 
 ## 🛠️ Step 1: Database Setup (Supabase)
-Run the following SQL in your **Supabase SQL Editor** to initialize the schema and security policies.
-
-### SQL Schema Script
-```sql
--- Enable UUID extension
-create extension if not exists "uuid-ossp";
-
--- 1. User Profiles
-create table user_profiles (
-  id uuid references auth.users on delete cascade primary key,
-  condition text,
-  name text,
-  age integer,
-  weight float,
-  glucose_baseline integer default 100,
-  low_threshold integer default 70,
-  high_threshold integer default 180,
-  pin_enabled boolean default false,
-  notifications_enabled boolean default true,
-  updated_at timestamp with time zone default now()
-);
-alter table user_profiles enable row level security;
-create policy "Users can manage own profile" on user_profiles for all using (auth.uid() = id);
-
--- 2. Glucose Readings
-create table glucose_readings (
-  id uuid primary key default uuid_generate_v4(),
-  user_id uuid references auth.users on delete cascade,
-  value integer not null,
-  timestamp bigint not null,
-  meal_context text,
-  notes text,
-  insulin_dose float,
-  carbs_grams float
-);
-alter table glucose_readings enable row level security;
-create policy "Users can manage own glucose" on glucose_readings for all using (auth.uid() = user_id);
-
--- 3. Blood Pressure Readings
-create table bp_readings (
-  id uuid primary key default uuid_generate_v4(),
-  user_id uuid references auth.users on delete cascade,
-  systolic integer not null,
-  diastolic integer not null,
-  pulse integer,
-  timestamp bigint not null,
-  notes text
-);
-alter table bp_readings enable row level security;
-create policy "Users can manage own bp" on bp_readings for all using (auth.uid() = user_id);
-
--- 4. Medication Tracking
-create table medications (
-  id uuid primary key default uuid_generate_v4(),
-  user_id uuid references auth.users on delete cascade,
-  name text not null,
-  dosage text,
-  frequency text,
-  times jsonb,
-  taken jsonb default '{}'::jsonb,
-  type text,
-  created_at timestamp with time zone default now(),
-  updated_at timestamp with time zone default now()
-);
-alter table medications enable row level security;
-create policy "Users can manage own meds" on medications for all using (auth.uid() = user_id);
-```
+Run the canonical schema at the repo root, `supabase_schema.sql`, in your
+**Supabase SQL Editor**. It is safe to re-run and is the single source of
+truth (profiles, glucose/BP readings, medications, health events, caregiver
+links, push tokens, alert delivery history, marketplace tables, RLS
+policies). Do not copy table definitions from older guides — they drift.
+After running it, confirm RLS is enabled on every table (see
+`PLAY_STORE_CHECKLIST.md` → Supabase dashboard checks).
 
 ---
 
@@ -111,46 +55,39 @@ The app uses **RevenueCat** to handle pro feature gating.
 ## 🧬 Step 3: Native Features & Permissions
 Update your `app.json` (or `app.config.js`) to include the necessary usage descriptions for store approval.
 
-### iOS Configuration
-```json
-"ios": {
-  "bundleIdentifier": "com.yourname.heedkea",
-  "infoPlist": {
-    "NSHealthShareUsageDescription": "HEEDKEA requires access to sync your CGM and Blood Pressure data from HealthKit.",
-    "NSHealthUpdateUsageDescription": "HEEDKEA will save your blood sugar logs to the Health app.",
-    "NSMicrophoneUsageDescription": "Required for AI Voice Logging.",
-    "NSCameraUsageDescription": "Required for the AI Meal Scanner and Lab Result Analysis."
-  },
-  "entitlements": [
-    "com.apple.developer.healthkit",
-    "com.apple.developer.healthkit.access"
-  ]
-}
-```
+The real config already lives in `artifacts/mobile/app.json` — edit it
+there, not from snippets in this guide. Current truth:
 
-### Android Configuration
-```json
-"android": {
-  "package": "com.yourname.heedkea",
-  "permissions": [
-    "android.permission.CAMERA",
-    "android.permission.RECORD_AUDIO",
-    "android.permission.BODY_SENSORS"
-  ]
-}
-```
+### iOS (`com.heedkea.app`)
+- Bundle ID `com.heedkea.app`; HealthKit entitlement on, **read-only**
+  import (`NSHealthShareUsageDescription`) — HEEDKEA does not write to
+  Apple Health, so there is deliberately no `NSHealthUpdateUsageDescription`.
+- Usage descriptions present for microphone (voice logging), camera
+  (meal/glucometer/lab scans), photo library (chosen uploads), location
+  when-in-use (SOS only), and Face ID (optional unlock).
+
+### Android (`com.heedkea.app`)
+- Permissions: `CAMERA`, `RECORD_AUDIO`, `ACCESS_FINE_LOCATION` (SOS only),
+  `POST_NOTIFICATIONS`, `RECEIVE_BOOT_COMPLETED`, `VIBRATE`,
+  `USE_BIOMETRIC`, `USE_FINGERPRINT`.
+- **Blocked on purpose:** `BODY_SENSORS`, all Health Connect
+  glucose/BP permissions, and `ACCESS_COARSE_LOCATION`. There is no Android
+  health sync — do not add BODY_SENSORS/Health Connect permissions or claim
+  Android health sync in any listing.
 
 ---
 
 ## 🤖 Step 4: AI Intelligence Config
 Ensure your AI services are linked properly:
 
-1.  **Groq (Voice Transcription)**:
+1.  **Groq (AI chat + voice transcription)**:
     *   Get a key from [Groq Console](https://console.groq.com/).
-    *   Used for Whisper-based medical voice command parsing.
-2.  **Gemini (Vision & Docs)**:
+    *   Powers the AI companion chat and voice-logging/journal transcription.
+      AI output is informational only — it must never diagnose, predict
+      readings, or change medication doses (enforced in server prompts).
+2.  **Google Gemini (Vision & Docs)**:
     *   Get a key from [Google AI Studio](https://aistudio.google.com/).
-    *   Used for Gemini 2.0 Flash multimodal analysis of food and lab PDFs.
+    *   Powers meal, glucometer/BP screen, and lab-document image analysis.
 3.  **Environment Variables**: AI keys go on the **api-server only** (never in the app): `GROQ_API_KEY`, `GEMINI_API_KEY`, `ARKESEL_API_KEY`, `ARKESEL_SENDER_ID`. The app only needs `EXPO_PUBLIC_API_URL` pointing at the deployed api-server.
 
 ---
@@ -159,7 +96,13 @@ Ensure your AI services are linked properly:
 Standard Expo Go does not support native code (RevenueCat/HealthKit). You must create a **Development Build** or **Production Build**.
 
 1.  **Install EAS**: `npm install -g eas-cli`
-2.  **Initialize**: `eas build:configure`
+2.  **Initialize**: run `eas init` in `artifacts/mobile` once — it links the
+    real EAS project and writes `extra.eas.projectId` into `app.json`
+    (currently a TODO placeholder note; never invent a projectId — Expo
+    push tokens need the real one). Then `eas build:configure` if needed.
+    The `eas.json` submit profile also has TODO placeholders (Play service
+    account path, Apple ID / ASC app ID / team ID) to replace before
+    `eas submit`; never commit the Play service-account JSON key.
 3.  **Build**:
     *   **iOS**: `eas build --profile production --platform ios`
     *   **Android**: `eas build --profile production --platform android`
@@ -168,12 +111,22 @@ Standard Expo Go does not support native code (RevenueCat/HealthKit). You must c
 ---
 
 ## ✅ Deployment Checklist (Final Review)
-- [ ] **App Mode**: Toggle `Settings > App Mode` to **Production**.
-- [ ] **API Keys**: Verified Groq and Gemini keys are active.
-- [ ] **Health Bridge**: Successfully synchronized data from native health app.
-- [ ] **Circle of Care**: Test emergency broadcast with a real contact number.
-- [ ] **Lab Parser**: Tested a sample PDF to ensure Gemini extraction is accurate.
-- [ ] **Subscription**: Verified the "Pro" badge appears after a simulated purchase.
+- [ ] **API Keys**: Groq/Gemini/Resend keys active on the api-server only;
+      `<api-url>/api/healthz` reports integrations configured/reachable.
+- [ ] **Health import**: Apple HealthKit import verified on iPhone (PRO);
+      Android has no health sync — nothing to verify there.
+- [ ] **Circle of Care**: Test caregiver alert end-to-end (Expo push +
+      email; SMS only if Arkesel enabled) with a real accepted caregiver.
+- [ ] **Lab Parser**: Tested a sample lab document; extraction checked by eye.
+- [ ] **Subscription**: Verified PRO unlocks after a real sandbox purchase
+      (Play internal-testing / RevenueCat sandbox), survives app restart,
+      and restores on a second phone with the same store account. There is
+      no simulated-purchase mode — never claim PRO works without this test.
+- [ ] **Store pages**: `docs/privacy.html` and `docs/delete-account.html`
+      hosted at public URLs and pasted into Play Console (privacy policy +
+      account-deletion URL) and the Data Safety form.
+- [ ] **Claims check**: no diagnosis, treatment, or prediction claims in
+      the listing, paywall, or screenshots.
 
 ---
-*HEEDKEA — We don't just track, we help you stay ahead.*
+*HEEDKEA — personal tracking for diabetes and blood pressure. It does not diagnose, predict, or treat any condition.*

@@ -46,3 +46,34 @@ export function summarizeChannelStatus(
   return parts.length ? ` (${parts.join(", ")})` : "";
 }
 
+
+/**
+ * Partial-delivery wording. A dispatch confirmed for only some contacts (or
+ * with failed/not-configured channels) must never read as full success:
+ * returns a plain note naming how many were NOT confirmed, or "" when every
+ * attempted contact was confirmed with no failed channel.
+ */
+export function summarizePartialDelivery(
+  results: Array<{ channelStatus?: Partial<Record<DeliveryChannel, DeliveryStatus>> }> | undefined,
+  confirmed: number,
+  attempted: number,
+): string {
+  const failedChannels: string[] = [];
+  for (const r of results ?? []) {
+    for (const [channel, status] of Object.entries(r.channelStatus ?? {})) {
+      if (status === "failed" || status === "not_configured" || status === "no_app") {
+        failedChannels.push(deliveryStatusLabel(channel as DeliveryChannel, status as DeliveryStatus));
+      }
+    }
+  }
+  const unconfirmed = Math.max(0, attempted - confirmed);
+  if (unconfirmed === 0 && failedChannels.length === 0) return "";
+  const parts: string[] = [];
+  if (unconfirmed > 0) {
+    parts.push(
+      `only ${confirmed} of ${attempted} caregiver${attempted === 1 ? "" : "s"} confirmed — ${unconfirmed} ${unconfirmed === 1 ? "was" : "were"} NOT confirmed reached, contact ${unconfirmed === 1 ? "them" : "them"} yourself`,
+    );
+  }
+  if (failedChannels.length) parts.push(`some channels did not deliver (${failedChannels.join(", ")})`);
+  return ` Partial delivery: ${parts.join("; ")}.`;
+}

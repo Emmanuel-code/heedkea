@@ -25,8 +25,37 @@ export interface BurnoutAnalysis {
   interventionMessage?: string;
 }
 
+export const SELF_HARM_CRISIS_MESSAGE =
+  "I'm really glad you said this out loud. You deserve support right now, not later. " +
+  "If you might act on thoughts of harming yourself, call your local emergency number now " +
+  "or go to the nearest hospital, and tell a trusted person or your caregiver today. " +
+  "Please don't stay alone with this — stay with someone you trust and let them help you reach care.";
+
+const SELF_HARM_PATTERNS: RegExp[] = [
+  /\bkill (myself|me)\b/, /\bend (my life|it all)\b/, /\btake my (own )?life\b/,
+  /\bwant(s|ed)? to die\b/, /\bwish i (was|were) dead\b/, /\bbetter off dead\b/,
+  /\bsuicid(e|al)\b/, /\bself[- ]?harm/, /\b(harm|hurt|injure) myself\b/,
+  /\bdon'?t want to (live|be alive|exist)\b/, /\bno reason to live\b/,
+  /\bno point (in )?living\b/, /\bending my life\b/, /\boverdose on purpose\b/,
+];
+
+/** Self-harm language must never score as neutral/positive, whatever any
+ *  sentiment model says. Checked before (and overrides) AI + local scoring. */
+export function detectSelfHarmRisk(transcript: string): boolean {
+  const text = (transcript ?? "").toLowerCase().replace(/[\u2018\u2019]/g, "'");
+  return SELF_HARM_PATTERNS.some((re) => re.test(text));
+}
+
 function localBurnoutAnalysis(transcript: string): Omit<BurnoutEntry, "id" | "timestamp" | "transcript"> {
   const text = transcript.toLowerCase();
+  if (detectSelfHarmRisk(transcript)) {
+    return {
+      burnoutScore: 10,
+      sentiment: "distressed",
+      themes: ["self_harm_risk"],
+      insight: SELF_HARM_CRISIS_MESSAGE,
+    };
+  }
 
   const negativeWords = ["tired", "exhausted", "frustrated", "hopeless", "pointless", "give up", "can't", "hate", "sick of", "why bother", "depressed", "overwhelmed"];
   const positiveWords = ["good", "great", "happy", "better", "improving", "proud", "managed", "success", "feel well", "motivated"];
@@ -100,8 +129,18 @@ export async function analyzeBurnout(
   const id = Date.now().toString() + Math.random().toString(36).slice(2, 8);
   const timestamp = Date.now();
 
+  const selfHarmRisk = detectSelfHarmRisk(transcript);
   let analysis: Omit<BurnoutEntry, "id" | "timestamp" | "transcript"> | null = null;
-  if (transcript.trim().length >= 10) {
+  // Self-harm: crisis response immediately — no AI round-trip, and no
+  // model output may soften it to neutral/positive.
+  if (selfHarmRisk) {
+    analysis = {
+      burnoutScore: 10,
+      sentiment: "distressed",
+      themes: ["self_harm_risk"],
+      insight: SELF_HARM_CRISIS_MESSAGE,
+    };
+  } else if (transcript.trim().length >= 10) {
     try {
       const data = await aiPost<Record<string, unknown>>(
         "/api/ai/burnout",
@@ -135,9 +174,12 @@ export async function analyzeBurnout(
       : "stable";
 
   const needsIntervention =
+    selfHarmRisk ||
     entry.burnoutScore >= 8 || (trendDirection === "worsening" && weeklyAverageRaw >= 6);
   const interventionMessage = needsIntervention
-    ? entry.sentiment === "distressed"
+    ? selfHarmRisk
+      ? SELF_HARM_CRISIS_MESSAGE
+      : entry.sentiment === "distressed"
       ? "Your recent journal entries suggest you may be in crisis. Please talk to your doctor or a mental health professional. You deserve support."
       : "Your burnout score has been consistently high this week. It may help to talk to your healthcare team about how you're feeling. You're not alone in this."
     : undefined;

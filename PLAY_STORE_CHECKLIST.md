@@ -30,8 +30,12 @@ Status after 12 Dec 2026 final-audit blocker fix pass. App: `com.heedkea.app`, H
 - [ ] Create app, upload AAB to **Closed testing** track.
 - [ ] Testers: reuse "Intimate Beta Testers" list (35). Production access needs
       **12 testers opted in + 14 days** of closed testing.
-- [ ] Host `docs/privacy.html` at a public URL and paste it into the listing +
-      data-safety form (hosting still to do — Muse can host it like Umbra's).
+- [ ] Host `docs/privacy.html` AND `docs/delete-account.html` at public URLs
+      (same host/path so their relative links work) and paste them into the
+      listing, the data-safety form, and Play Console's account-deletion URL
+      field (App content → Data safety / account deletion). Play requires a
+      web deletion path for apps with account creation — in-app deletion
+      alone is not enough. Hosting still to do.
 - [ ] Data safety declarations (declare ALL of these — incomplete lists are
       a rejection risk): **health data** (glucose/BP readings, medications,
       symptoms, lab documents, meal/health events, A1C), **name and age**
@@ -40,8 +44,13 @@ Status after 12 Dec 2026 final-audit blocker fix pass. App: `com.heedkea.app`, H
       (SOS only, at that moment), **audio** (voice logging), **photos**
       (meal/glucometer/lab scans). Collected; shared with: **Supabase**
       (sign-in + cloud sync), **Groq** (AI chat text, voice audio),
-      **Google Gemini** (scan images), **Arkesel** (primary alert SMS —
-      caregiver phone numbers + alert text), **Twilio** (fallback alert SMS),
+      **Google Gemini** (scan images), **Expo push** (caregiver push tokens +
+      alert title/body, which can include the user's name and the triggering
+      reading), **Arkesel ONLY IF SMS alerts are enabled in the shipped
+      server config** (caregiver phone numbers + alert text — if Arkesel is
+      not configured at release, do not declare SMS sharing; if you enable
+      it later, update Data Safety first). **There is no Twilio anywhere in
+      the code — never declare it.**
       **Resend** (alert/account email), **RevenueCat + Google Play**
       (subscription/entitlement), **WhatsApp / the user's SMS/email app**
       (messages the user sends to caregivers or pharmacies; listed
@@ -66,6 +75,21 @@ Status after 12 Dec 2026 final-audit blocker fix pass. App: `com.heedkea.app`, H
       app promises NO free trial. Only add trial copy if a trial offer
       actually exists on that base plan in Play Console — see below.**
 - [ ] Listing icon: use converted true-PNG `artifacts/mobile/assets/images/icon.png` (1024×1024).
+      Brand PNGs verified real PNGs (icon/adaptive 1024×1024, splash
+      1242×2436, notification 512×512, favicon 192×192). The tracked
+      `.png.b64` sidecars match the PNGs byte-for-byte but are the source
+      `scripts/generate-brand-assets.js` regenerates from — keep them; do
+      not delete as "redundant" without also removing/updating that script.
+- [ ] `eas.json` submit profile contains TODO placeholders
+      (`TODO-google-play-service-account.json`, Apple ID / ASC app ID / team
+      ID) — replace with real values before `eas submit`; never commit the
+      Play service-account JSON key to the repo.
+- [ ] Android permissions in app.json are explicit: CAMERA, RECORD_AUDIO,
+      ACCESS_FINE_LOCATION (SOS only), POST_NOTIFICATIONS,
+      RECEIVE_BOOT_COMPLETED + VIBRATE (reminders/alerts), USE_BIOMETRIC /
+      USE_FINGERPRINT (optional unlock). BODY_SENSORS + Health Connect
+      permissions stay blocked; coarse location blocked. If Play asks,
+      justify fine location as SOS-only, user-initiated.
 
 ## Known limits (fix during closed testing, before production)
 - Marketplace is a real directory backed by Supabase (`shops` /
@@ -90,7 +114,7 @@ Play listing is a deceptive-behaviour risk.
 |---|---|---|
 | Core tracking (glucose/BP/meds/symptoms/hydration), SOS | ✅ | ✅ |
 | Caregivers | 1 caregiver | More than one caregiver |
-| Critical/SOS caregiver alerting | ✅ (automatic SMS/email needs a cloud account; local mode = compose/WhatsApp fallback) | ✅ (same — alerting is NOT a PRO feature) |
+| Critical/SOS caregiver alerting | ✅ (automatic push/email (SMS only if Arkesel enabled) needs a cloud account; local mode = compose/WhatsApp fallback) | ✅ (same — alerting is NOT a PRO feature) |
 | AI Companion chat | ❌ | ✅ |
 | Home trend summary (on-device, not AI) | ✅ | ✅ |
 | Voice logging | ❌ | ✅ |
@@ -141,11 +165,10 @@ same Google Play account.
       in the app, EAS secrets, or repo),
       `GROQ_API_KEY` (AI chat/voice/drug/burnout),
       `GEMINI_API_KEY` (meal/lab/glucometer scans — separate key from Groq),
-      `ARKESEL_API_KEY`, `ARKESEL_SENDER_ID` (primary SMS provider — see
+      `ARKESEL_API_KEY`, `ARKESEL_SENDER_ID` (OPTIONAL SMS provider — alerts work via Expo push + Resend without it; see
       Arkesel setup below; caregiver/emergency SMS. Without them: honest
-      503, never fake success. Twilio env `TWILIO_ACCOUNT_SID` /
-      `TWILIO_AUTH_TOKEN` / `TWILIO_FROM_NUMBER` is an optional fallback only,
-      used if Arkesel is unconfigured or a send fails),
+      503, never fake success. There is no Twilio fallback and no Twilio env
+      vars — do not set any),
       `RESEND_API_KEY` + `RESEND_FROM_EMAIL` on a **verified domain**
       (`onboarding@resend.dev` only delivers to the Resend account owner),
       optional `RESEND_EMERGENCY_FROM_EMAIL`, `CORS_ALLOWED_ORIGINS`
@@ -157,7 +180,7 @@ same Google Play account.
 - [ ] Rate limits are in-memory: fine for ONE api-server instance. If you
       scale to multiple instances, move limits to Redis/Upstash first.
 
-## Arkesel SMS setup (Emmanuel — primary SMS provider)
+## Arkesel SMS setup (Emmanuel — OPTIONAL, only if enabling SMS alerts)
 - [ ] Sign up at arkesel.com and generate the Main API key
       (Dashboard → SMS API).
 - [ ] Buy an SMS bundle (~GHS 20 to start) via MoMo

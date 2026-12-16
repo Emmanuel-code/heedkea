@@ -161,11 +161,12 @@ export default function LockScreen() {
     }
     const verdict = verifyPinDetailed(entered, stored);
     if (verdict === "ok_must_reset") {
-      // Legacy weak/plaintext PIN: it was correct, so no lockout — but a
-      // new, stronger PIN must be set before entering.
+      // Weak PIN, or an older storage format (plaintext/early hash): it was
+      // correct, so no lockout — but a new PIN in the current stronger
+      // format must be set before entering. The old value is never kept.
       setPin("");
       setMode("set_new");
-      setError("That PIN is too easy to guess. Set a new 6-digit PIN for this phone to continue.");
+      setError("Set a new 6-digit PIN for this phone to continue (your old PIN needs a security upgrade, or was too easy to guess).");
       await AsyncStorage.multiRemove([ATTEMPTS_KEY, LOCKOUT_UNTIL_KEY]).catch(() => { });
       setAttempts(0);
     } else if (verdict === "ok") {

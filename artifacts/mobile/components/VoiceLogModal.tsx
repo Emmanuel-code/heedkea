@@ -8,10 +8,11 @@ import { useApp } from '@/context/AppContext';
 import { transcribeAudio } from '@/services/aiService';
 import * as Haptics from 'expo-haptics';
 import { router } from 'expo-router';
+import { parseVoiceReadingFallback } from '@/lib/units';
 
 export function VoiceLogModal({ visible, onClose }: { visible: boolean; onClose: () => void }) {
   const colors = useColors();
-  const { processVoiceCommand, isPro, apiKey } = useApp();
+  const { processVoiceCommand, addGlucoseReading, addBPReading, emergencyNumber, isPro, apiKey } = useApp();
   const [status, setStatus] = useState<'idle' | 'recording' | 'processing' | 'success' | 'error'>('idle');
   const [message, setMessage] = useState('');
   const pulseAnim = useRef(new Animated.Value(1)).current;
@@ -126,7 +127,62 @@ export function VoiceLogModal({ visible, onClose }: { visible: boolean; onClose:
         return;
       }
       setMessage("Understanding: \"" + transcript + "\"");
+      // Crisis-range readings (glucose 650/15, BP 280/170) and spoken unit
+      // variants ("millimoles per litre") are dropped by the AI parser's
+      // narrower ranges. Log those locally first — addGlucoseReading /
+      // addBPReading accept the full loggable range and fire the critical
+      // caregiver alert — then still run the normal path for any other
+      // reading in the same sentence (it will reject the crisis value it
+      // cannot handle, so nothing double-logs).
+      const fallback = parseVoiceReadingFallback(transcript);
+      const localLogged: string[] = [];
+      let crisisLogged = false;
+      const logFallback = (onlyCrisisRange = false) => {
+        // In crisis mode log only the out-of-AI-range reading; a normal
+        // second reading in the same sentence goes through the normal
+        // path below, so it is not logged twice.
+        const glucoseIsCrisisRange =
+          fallback.glucoseMgDl !== undefined &&
+          (fallback.glucoseMgDl < 20 || fallback.glucoseMgDl > 600);
+        const bpIsCrisisRange =
+          fallback.systolic !== undefined && fallback.diastolic !== undefined &&
+          (fallback.systolic > 260 || fallback.diastolic > 160 ||
+           fallback.systolic < 60 || fallback.diastolic < 30);
+        if (fallback.glucoseMgDl !== undefined &&
+            (!onlyCrisisRange || glucoseIsCrisisRange) &&
+            addGlucoseReading(fallback.glucoseMgDl, undefined, "Voice Log")) {
+          localLogged.push(`Glucose ${fallback.glucoseMgDl} mg/dL`);
+          if (fallback.glucoseMgDl < 70 || fallback.glucoseMgDl > 250) crisisLogged = true;
+        }
+        if (fallback.systolic !== undefined && fallback.diastolic !== undefined &&
+            (!onlyCrisisRange || bpIsCrisisRange) &&
+            addBPReading(fallback.systolic, fallback.diastolic, undefined, "Voice Log")) {
+          localLogged.push(`Blood Pressure ${fallback.systolic}/${fallback.diastolic}`);
+          if (fallback.systolic >= 180 || fallback.diastolic >= 120 ||
+              fallback.systolic < 80 || fallback.diastolic < 50) crisisLogged = true;
+        }
+      };
+      if (fallback.crisisRange) logFallback(true);
       const result = await processVoiceCommand(transcript);
+      // Unit-variant-only reading the AI path could not understand:
+      // log it locally rather than dropping it.
+      if (!result.ok && !fallback.crisisRange && fallback.unitVariant) logFallback();
+      if (localLogged.length > 0) {
+        if (closedRef.current) return;
+        setStatus('success');
+        setMessage(
+          `Logged: ${localLogged.join(", ")}` +
+          (crisisLogged
+            ? `. This is a critical reading — follow your clinician's plan now, and call ${emergencyNumber} or seek emergency care if you feel unwell.`
+            : "")
+        );
+        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+        // Crisis message stays on screen until the user closes it.
+        if (!crisisLogged) {
+          successTimerRef.current = setTimeout(() => { if (!closedRef.current) onClose(); }, 2500);
+        }
+        return;
+      }
       if (closedRef.current) return;
       if (result.ok) {
         setStatus('success');

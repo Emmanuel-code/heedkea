@@ -40,6 +40,7 @@ export default function SOSScreen() {
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [countdown, setCountdown] = useState(5);
 
+  const sendingRef = useRef(false);
   const pulseAnim = useRef(new Animated.Value(1)).current;
   const countdownRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
@@ -52,8 +53,17 @@ export default function SOSScreen() {
     Date.now() - ts > 60 * 60 * 1000
       ? ` (logged ${new Date(ts).toLocaleString()} — may not be current)`
       : ` (logged ${new Date(ts).toLocaleTimeString()})`;
+  // Headline the crisis-relevant reading: BP conditions headline BP,
+  // diabetes headlines glucose; otherwise whichever is most recent.
+  // (Glucose-first always mislabelled a BP crisis with an old glucose.)
+  const preferBP =
+    condition === "hypertension" || condition === "hypotension" ||
+    (!!latestBP && (!latestGlucose || latestBP.timestamp > latestGlucose.timestamp) &&
+      condition !== "type1_diabetes" && condition !== "type2_diabetes");
   const readingValue =
-    latestGlucose
+    preferBP && latestBP
+      ? `BP: ${latestBP.systolic}/${latestBP.diastolic} mmHg${staleNote(latestBP.timestamp)}`
+      : latestGlucose
       ? `Glucose: ${formatGlucose(latestGlucose.value, profile.glucoseUnit || "mmol/L")}${staleNote(latestGlucose.timestamp)}`
       : latestBP
       ? `BP: ${latestBP.systolic}/${latestBP.diastolic} mmHg${staleNote(latestBP.timestamp)}`
@@ -131,9 +141,16 @@ export default function SOSScreen() {
   };
 
   const handleSOS = async () => {
+    if (sendingRef.current) return; // double-tap / countdown+send-now race
+    sendingRef.current = true;
     try {
       setPhase("locating");
-      const { address } = await getCurrentLocationAddress();
+      // Location must never block the alert: no permission prompt (service
+      // only uses an existing grant) and a hard 2.5s cap, then send without.
+      const address = await Promise.race([
+        getCurrentLocationAddress().then((r) => r.address).catch(() => "Location unavailable"),
+        new Promise<string>((r) => setTimeout(() => r("Location unavailable (sent without waiting)"), 2500)),
+      ]);
       setLocationAddress(address);
 
       setPhase("broadcasting");
@@ -154,7 +171,16 @@ export default function SOSScreen() {
       setResult(null);
       setPhase("complete");
       Alert.alert("SOS problem", `Something went wrong and no alert was confirmed. Call ${emergencyNumber} now.`);
+    } finally {
+      sendingRef.current = false;
     }
+  };
+
+  // Send-now: skip the accidental-tap countdown when it is a real emergency.
+  const sendSOSNow = () => {
+    if (countdownRef.current) clearInterval(countdownRef.current);
+    countdownRef.current = null;
+    void handleSOS();
   };
 
   const handleRepeatScript = () => {
@@ -251,20 +277,36 @@ export default function SOSScreen() {
                 {phase === "broadcasting" && "Alerting caregivers..."}
                 {phase === "speaking" && "Playing emergency script..."}
                 {phase === "complete" && (result?.status === "server_dispatched"
-                  ? "Emergency alert sent"
+                  ? result.partialDelivery
+                    ? "Alert sent to some caregivers"
+                    : "Emergency alert sent"
                   : result?.status === "compose_opened"
                     ? "Message prepared — press Send"
-                    : "Nobody was alerted")}
+                    : result?.status === "unknown"
+                      ? "Sending not confirmed"
+                      : result?.status === "cooldown"
+                        ? "Caregivers already alerted"
+                        : "Nobody was alerted")}
               </Text>
               {phase === "confirming" && (
-                <TouchableOpacity
-                  style={styles.cancelBtn}
-                  onPress={cancelSOSConfirm}
-                  accessibilityLabel="Cancel SOS"
-                  accessibilityRole="button"
-                >
-                  <Text style={styles.cancelBtnText}>Cancel SOS</Text>
-                </TouchableOpacity>
+                <>
+                  <TouchableOpacity
+                    style={[styles.cancelBtn, { backgroundColor: "#DC2626" }]}
+                    onPress={sendSOSNow}
+                    accessibilityLabel="Send SOS now"
+                    accessibilityRole="button"
+                  >
+                    <Text style={[styles.cancelBtnText, { color: "#fff" }]}>Send SOS now</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    style={styles.cancelBtn}
+                    onPress={cancelSOSConfirm}
+                    accessibilityLabel="Cancel SOS"
+                    accessibilityRole="button"
+                  >
+                    <Text style={styles.cancelBtnText}>Cancel SOS</Text>
+                  </TouchableOpacity>
+                </>
               )}
             </View>
           )}

@@ -180,7 +180,7 @@ export default function DigitalTwinScreen() {
   }, [scenario, condition, glucoseReadings, bpReadings, apiKey, latestReading, isGlucose]);
 
   const riskColor = result
-    ? result.overallRisk === "safe" ? "#047857" : result.overallRisk === "caution" ? "#B45309" : "#B91C1C"
+    ? result.overallRisk === "safe" ? "#047857" : result.overallRisk === "caution" ? "#B45309" : result.overallRisk === "unknown" ? "#6B7280" : "#B91C1C"
     : colors.primary;
 
 
@@ -318,7 +318,7 @@ export default function DigitalTwinScreen() {
           <View style={[styles.resultCard, { backgroundColor: colors.card, borderColor: riskColor + "40" }]}>
             <View style={[styles.riskBadge, { backgroundColor: riskColor + "15" }]}>
               <Ionicons
-                name={result.overallRisk === "safe" ? "checkmark-circle" : result.overallRisk === "caution" ? "warning" : "alert-circle"}
+                name={result.overallRisk === "safe" ? "checkmark-circle" : result.overallRisk === "caution" ? "warning" : result.overallRisk === "unknown" ? "help-circle" : "alert-circle"}
                 size={22}
                 color={riskColor}
               />
@@ -327,7 +327,9 @@ export default function DigitalTwinScreen() {
                   ? "LOWER-RISK ESTIMATE — NOT A GUARANTEE"
                   : result.overallRisk === "caution"
                     ? "CAUTION ESTIMATE"
-                    : "HIGH-RISK ESTIMATE"}
+                    : result.overallRisk === "unknown"
+                      ? "NOT ENOUGH DATA — NO ESTIMATE"
+                      : "HIGH-RISK ESTIMATE"}
               </Text>
             </View>
 

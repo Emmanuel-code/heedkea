@@ -14,7 +14,7 @@
  */
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { supabase } from "@/lib/supabase";
-import { addToSyncQueue, getSyncQueue, getSyncQueueStatus } from "@/lib/syncQueue";
+import { addToSyncQueue, getSyncQueue, getSyncQueueStatus, LOCAL_OWNER } from "@/lib/syncQueue";
 import type {
   GlucoseReading,
   BPReading,
@@ -50,6 +50,20 @@ const TOMBSTONE_TABLES: Record<Tombstone["type"], string> = {
   medication: "medications",
   health_event: "health_events",
 };
+
+/** Demo seed records are tagged isDemo and must never upload to an account. */
+export const isDemoRecord = (r: unknown): boolean =>
+  !!r && typeof r === "object" && ((r as any).isDemo === true || (r as any).demo === true);
+const withoutDemo = <T,>(rows: T[]): T[] => rows.filter((r) => !isDemoRecord(r));
+
+/** Preserve a corrupt storage blob under a side key before anything overwrites it. */
+async function preserveCorrupt(key: string, raw: string | null): Promise<void> {
+  if (!raw) return;
+  const backupKey = `${key}_corrupt_backup`;
+  const existing = await AsyncStorage.getItem(backupKey).catch(() => null);
+  if (existing === raw) return;
+  await AsyncStorage.setItem(existing ? `${backupKey}_${Date.now()}` : backupKey, raw).catch(() => {});
+}
 
 async function getUserId(): Promise<string | null> {
   const { data } = await supabase.auth.getSession();
@@ -87,9 +101,11 @@ async function upsertRows(
 
 async function enqueue(
   type: "glucose" | "bp" | "symptom" | "alert" | "medication" | "profile",
-  data: unknown
+  data: unknown,
+  ownerId: string = LOCAL_OWNER
 ): Promise<void> {
-  await addToSyncQueue({ type, action: "upsert", data }).catch(() => {});
+  if (isDemoRecord(data)) return; // demo seed data never uploads
+  await addToSyncQueue({ type, action: "upsert", data, ownerId }).catch(() => {});
 }
 
 /**
@@ -104,14 +120,14 @@ async function writeWithQueue(
 ): Promise<DbWriteResult> {
   const userId = await getUserId();
   if (!userId) {
-    await enqueue(type, queueData);
+    await enqueue(type, queueData, LOCAL_OWNER);
     return { ok: false, queued: true, reason: "no_session" };
   }
   try {
     await write(userId);
     return OK;
   } catch (error) {
-    await enqueue(type, queueData);
+    await enqueue(type, queueData, userId);
     throw error;
   }
 }
@@ -119,16 +135,16 @@ async function writeWithQueue(
 // ─── Tombstones ──────────────────────────────────────────────────────────────
 
 async function readTombstones(): Promise<Tombstone[]> {
+  const raw = await AsyncStorage.getItem(TOMBSTONE_KEY).catch(() => null);
   try {
-    const raw = await AsyncStorage.getItem(TOMBSTONE_KEY);
     const parsed: unknown = raw ? JSON.parse(raw) : [];
-    return Array.isArray(parsed)
-      ? parsed.filter(
-          (t): t is Tombstone =>
-            Boolean(t) && typeof t === "object" && typeof (t as Tombstone).id === "string"
-        )
-      : [];
+    if (!Array.isArray(parsed)) throw new Error("tombstones not an array");
+    return parsed.filter(
+      (t): t is Tombstone =>
+        Boolean(t) && typeof t === "object" && typeof (t as Tombstone).id === "string"
+    );
   } catch {
+    await preserveCorrupt(TOMBSTONE_KEY, raw);
     return [];
   }
 }
@@ -350,6 +366,8 @@ export async function upsertGlucoseReadingsBatch(
 ): Promise<DbWriteResult> {
   const userId = await getUserId();
   if (!userId) return { ok: false, queued: false, reason: "no_session" };
+  readings = withoutDemo(readings);
+  readings = withoutDemo(readings);
   if (!readings.length) return OK;
   for (let i = 0; i < readings.length; i += PAGE_SIZE) {
     await upsertRows(
@@ -468,6 +486,7 @@ export async function upsertSymptomEntriesBatch(
 ): Promise<DbWriteResult> {
   const userId = await getUserId();
   if (!userId) return { ok: false, queued: false, reason: "no_session" };
+  entries = withoutDemo(entries);
   if (!entries.length) return OK;
   for (let i = 0; i < entries.length; i += PAGE_SIZE) {
     await upsertRows(
@@ -518,11 +537,12 @@ function medicationRow(medication: Medication, userId: string): Record<string, u
 export async function upsertMedications(
   medications: Medication[]
 ): Promise<DbWriteResult> {
+  medications = withoutDemo(medications);
   if (!medications.length) return OK;
   const userId = await getUserId();
   if (!userId) {
     // Offline/local med edits enqueue like readings do (audit #11).
-    for (const medication of medications) await enqueue("medication", medication);
+    for (const medication of medications) await enqueue("medication", medication, LOCAL_OWNER);
     return { ok: false, queued: true, reason: "no_session" };
   }
   try {
@@ -534,7 +554,7 @@ export async function upsertMedications(
     }
     return OK;
   } catch (error) {
-    for (const medication of medications) await enqueue("medication", medication);
+    for (const medication of medications) await enqueue("medication", medication, userId);
     throw error;
   }
 }
@@ -586,6 +606,7 @@ export async function insertAlert(alert: Alert): Promise<DbWriteResult> {
 export async function upsertAlertsBatch(alerts: Alert[]): Promise<DbWriteResult> {
   const userId = await getUserId();
   if (!userId) return { ok: false, queued: false, reason: "no_session" };
+  alerts = withoutDemo(alerts);
   if (!alerts.length) return OK;
   for (let i = 0; i < alerts.length; i += PAGE_SIZE) {
     await upsertRows(
@@ -693,11 +714,13 @@ export function mergeById<T extends { id: string; timestamp?: number }>(
 }
 
 async function readLocalArray<T>(key: string): Promise<T[]> {
+  const raw = await AsyncStorage.getItem(key).catch(() => null);
   try {
-    const raw = await AsyncStorage.getItem(key);
     const parsed: unknown = raw ? JSON.parse(raw) : [];
-    return Array.isArray(parsed) ? (parsed as T[]) : [];
+    if (!Array.isArray(parsed)) throw new Error("local list not an array");
+    return withoutDemo(parsed as T[]);
   } catch {
+    await preserveCorrupt(key, raw);
     return [];
   }
 }
@@ -720,10 +743,6 @@ export async function fetchAllUserData() {
     fetchAlerts(),
   ]);
 
-  const pendingTombstones = userId ? await reconcileTombstones(userId) : await readTombstones();
-  const tombstonesFor = (type: Tombstone["type"]) =>
-    pendingTombstones.filter((t) => t.type === type);
-
   const [storedCloudUserId, envModeRaw] = await AsyncStorage.multiGet([
     "cloudUserId",
     "envMode",
@@ -733,7 +752,17 @@ export async function fetchAllUserData() {
   const isDemo = envModeRaw ? envModeRaw.includes("demo") : false;
   const mergeLocal = localBelongsToUser && !isDemo;
 
-  const queue = await getSyncQueue().catch(() => []);
+  // Tombstones from a previous account / demo session must not delete or
+  // suppress this account's records, and are left stored, not reconciled
+  // (reconciling would clear them under the wrong user).
+  const pendingTombstones =
+    userId && mergeLocal ? await reconcileTombstones(userId) : [];
+  const tombstonesFor = (type: Tombstone["type"]) =>
+    pendingTombstones.filter((t) => t.type === type);
+
+  // Only this account's queued ops may influence the merge (a previous
+  // account's pending profile/readings must not leak into this restore).
+  const queue = userId ? await getSyncQueue(userId).catch(() => []) : [];
   const pendingIdsFor = (type: string) =>
     new Set(
       queue

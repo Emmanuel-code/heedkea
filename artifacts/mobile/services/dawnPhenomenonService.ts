@@ -24,7 +24,7 @@ interface ReadingWithTime {
 export function analyzeDawnPhenomenon(
   glucoseReadings: { value: number; timestamp: number }[]
 ): DawnPhenomenonResult {
-  glucoseReadings = (glucoseReadings ?? []).filter((r) => r && Number.isFinite(r.value) && r.value >= 20 && r.value <= 600);
+  glucoseReadings = (glucoseReadings ?? []).filter((r) => r && Number.isFinite(r.value) && r.value >= 10 && r.value <= 1000);
   if (glucoseReadings.length < 5) {
     return {
       detected: false,
@@ -105,18 +105,31 @@ export function analyzeDawnPhenomenon(
     likely: `Your logged glucose tends to rise about ${Math.round(avgRise)} mg/dL in the early morning on ${daysWithPattern} of ${daysAnalyzed} days analyzed. This pattern can be consistent with the dawn phenomenon — discuss it with your clinician; this app cannot diagnose it.`,
   };
 
-  const actionTips =
-    detected
+  // A morning rise can also be a rebound after an overnight LOW. Tips that
+  // cut bedtime carbs or add bedtime exercise can worsen nocturnal
+  // hypoglycaemia, so they are never suggested here.
+  const nocturnalLow = glucoseReadings.some((r) => {
+    const h = new Date(r.timestamp).getHours();
+    return h >= 0 && h <= 5 && r.value < 70;
+  });
+  const actionTips = nocturnalLow
+    ? [
+        "Your logs include an overnight low (under 70 mg/dL). Treat lows as your clinician taught you and keep fast-acting carbohydrate by your bed.",
+        "Do NOT skip a bedtime snack or add bedtime exercise to chase the morning rise — that can make overnight lows worse.",
+        "Do not change bedtime insulin or medication doses yourself. Discuss the overnight low and the morning rise together with your clinician promptly.",
+        "Keep a log of bedtime, overnight and morning readings to share with your care team.",
+      ]
+    : detected
       ? [
-          "Discuss adjusting your bedtime insulin or medication timing with your doctor.",
-          "Avoid high-carb snacks before bed — they can amplify the dawn rise.",
-          "A short 10-minute walk before bed can sometimes blunt the morning spike.",
+          "First check for overnight lows (for example a 2–3am reading on a few nights, if your clinician agrees): a morning rise can follow a night-time low, and the fix is different.",
+          "Keep fast-acting carbohydrate by your bed in case of an overnight low.",
+          "Do not change bedtime insulin or medication doses, skip a bedtime snack your plan includes, or add bedtime exercise based on this pattern — discuss any change with your clinician first.",
           "Keep a log of your bedtime and morning readings to share with your care team.",
         ]
       : ["Continue logging early morning readings for more accurate analysis."];
 
   const clinicalContext = detected
-    ? `The Dawn Phenomenon occurs naturally due to cortisol and growth hormone surges between 2am–8am. These hormones signal the liver to release glucose, raising blood sugar. It is NOT a sign you did anything wrong — it is a normal physiological process that is more pronounced in people with diabetes. Management typically involves adjusting medication timing or basal insulin dose.`
+    ? `The Dawn Phenomenon occurs naturally due to cortisol and growth hormone surges between 2am–8am. These hormones signal the liver to release glucose, raising blood sugar. It is NOT a sign you did anything wrong — it is a normal physiological process that is more pronounced in people with diabetes. A similar morning rise can follow an overnight low, so overnight readings matter before any change. Any medication timing or basal insulin change is your clinician's call — do not adjust doses yourself based on this pattern.`
     : "";
 
   return {
@@ -125,7 +138,9 @@ export function analyzeDawnPhenomenon(
     avgRiseAmount: avgRise > 0 ? Math.round(avgRise) : undefined,
     daysAnalyzed,
     daysWithPattern,
-    explanation: explanationMap[confidence],
+    explanation: nocturnalLow && confidence !== "none"
+      ? explanationMap[confidence] + " Note: your logs also include an overnight low, which can itself cause a morning rise — discuss both with your clinician."
+      : explanationMap[confidence],
     actionTips,
     clinicalContext,
   };

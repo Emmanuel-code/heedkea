@@ -29,7 +29,14 @@ export default function LogA1CScreen() {
   const [submitting, setSubmitting] = useState(false);
 
   const handleSave = async () => {
-    const numVal = parseFloat(value);
+    if (submitting) return;
+    // Strict parse: parseFloat("5.7abc") would silently log 5.7.
+    const trimmed = value.trim();
+    if (!/^\d+(\.\d+)?$/.test(trimmed)) {
+      Alert.alert("Invalid Value", "Please enter the A1C as a plain number, e.g. 5.7 — no letters or symbols.");
+      return;
+    }
+    const numVal = Number(trimmed);
     if (!isPlausibleA1C(numVal)) {
       Alert.alert("Invalid Value", "Please enter a valid A1C percentage between 3 and 20 (e.g. 5.7).");
       return;
@@ -39,8 +46,13 @@ export default function LogA1CScreen() {
       const a1cData = { value: numVal, timestamp: Date.now() };
       await AsyncStorage.setItem("latestA1C", JSON.stringify(a1cData));
       // Dated history record in the synced store — previous values are
-      // kept, and it appears in History + CSV + backup.
-      addHealthEvent({ kind: "a1c", a1cValue: numVal });
+      // kept, and it appears in History + CSV + backup. A rejected event
+      // is a failure, never a success.
+      const saved = addHealthEvent({ kind: "a1c", a1cValue: numVal });
+      if (!saved) {
+        await AsyncStorage.removeItem("latestA1C").catch(() => {});
+        throw new Error("a1c-event-rejected");
+      }
     } catch {
       // Failure must never look like success.
       setSubmitting(false);

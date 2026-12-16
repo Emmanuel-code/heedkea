@@ -38,7 +38,7 @@ export default function TermsOfServiceScreen() {
     },
     {
       title: "7. Data Privacy",
-      body: "Your use of the application is also governed by our Privacy Policy, which details how we collect, use, and protect your personal and health information. The Privacy Policy is available within the app under Settings → Privacy Policy.",
+      body: "Your use of the application is also governed by our Privacy Policy, which details how we collect, use, and protect your personal and health information, who it is shared with (including Supabase, Expo push, Resend, our AI providers Groq and Google Gemini, and Arkesel only if SMS alerts are enabled), and how to delete your account and data. The Privacy Policy is available within the app under Settings → Privacy Policy; account deletion is in Settings and via the Delete Account web page linked from the store listing. Privacy contact (data controller): heedkea@gmail.com.",
     },
     {
       title: "8. Termination",

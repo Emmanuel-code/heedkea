@@ -30,6 +30,18 @@ export async function ensureNotificationPermission(): Promise<boolean> {
 }
 
 /**
+ * Last push-registration failure, for UI surfacing. A missing EAS
+ * projectId used to return a silent null, so in-app caregiver alerts
+ * looked configured while they could never arrive. Callers check
+ * getPushRegistrationError() after a null token and warn visibly;
+ * permission-denied / web / simulator are expected and stay quiet here.
+ */
+let lastPushRegistrationError: string | null = null;
+export function getPushRegistrationError(): string | null {
+  return lastPushRegistrationError;
+}
+
+/**
  * Register for Expo push (caregiver in-app alerts) and return the token,
  * or null honestly: web/simulator, permission denied, or no EAS projectId
  * configured (app.json extra.eas.projectId — set by `eas init`).
@@ -56,11 +68,21 @@ export async function registerForPushNotificationsAsync(): Promise<string | null
   const projectId =
     Constants.expoConfig?.extra?.eas?.projectId ??
     (Constants as any).easConfig?.projectId;
-  if (!projectId) return null;
+  if (!projectId) {
+    lastPushRegistrationError =
+      "In-app push alerts are not configured in this build (missing EAS projectId), so caregivers cannot receive in-app alerts from this phone. Email/SMS alerts still work — please tell HEEDKEA support.";
+    console.warn("[notifications]", lastPushRegistrationError);
+    return null;
+  }
   try {
     const token = await Notifications.getExpoPushTokenAsync({ projectId });
+    lastPushRegistrationError = token.data ? null : "Push token was empty; in-app caregiver alerts may not arrive on this phone.";
+    if (!token.data) console.warn("[notifications]", lastPushRegistrationError);
     return token.data ?? null;
-  } catch {
+  } catch (err) {
+    lastPushRegistrationError =
+      "Push registration failed, so in-app caregiver alerts may not arrive on this phone. Email/SMS alerts still work.";
+    console.warn("[notifications] getExpoPushTokenAsync failed:", err);
     return null;
   }
 }

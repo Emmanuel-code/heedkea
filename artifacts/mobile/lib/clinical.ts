@@ -377,14 +377,55 @@ export function isWeakPin(pin: string): boolean {
   return false;
 }
 
-/** Stored format: v2$<salt>$<sha256(salt:pin)> — the PIN itself is never stored. */
+/**
+ * Stored format v3: v3$<iterations>$<salt>$<iterated sha256(salt:pin)>.
+ * The PIN itself is never stored, and no code path stores it as a fallback
+ * (lib/pinStorage refuses non-hash values). expo-crypto is not a dependency
+ * of this app, so the salt uses the platform CSPRNG when one is exposed
+ * (globalThis.crypto.getRandomValues) and only falls back to Math.random
+ * for salt uniqueness — a salt is not a secret. Iterating the hash makes
+ * offline guessing of a 6-digit PIN from a leaked hash far more expensive
+ * than the old single-round v2.
+ */
+export const PIN_HASH_ITERATIONS = 10000;
+
+function randomSalt(): string {
+  const c: any = (globalThis as any).crypto;
+  if (c && typeof c.getRandomValues === "function") {
+    const bytes = new Uint8Array(16);
+    c.getRandomValues(bytes);
+    return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+  }
+  let s = "";
+  while (s.length < 32) s += Math.random().toString(36).slice(2);
+  return (s + Date.now().toString(36)).slice(0, 40);
+}
+
+function iteratedPinHash(pin: string, salt: string, iterations: number): string {
+  let hash = sha256Hex(`${salt}:${pin}`);
+  for (let i = 1; i < iterations; i++) hash = sha256Hex(`${salt}:${hash}`);
+  return hash;
+}
+
 export function hashPin(pin: string, salt?: string): string {
-  const s = salt ?? Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
-  return `v2$${s}$${sha256Hex(`${s}:${pin}`)}`;
+  const s = salt ?? randomSalt();
+  return `v3$${PIN_HASH_ITERATIONS}$${s}$${iteratedPinHash(pin, s, PIN_HASH_ITERATIONS)}`;
 }
 
 export function isHashedPin(stored: string | null | undefined): boolean {
-  return !!stored && stored.startsWith("v2$");
+  return !!stored && (stored.startsWith("v3$") || stored.startsWith("v2$"));
+}
+
+/** True only for the current iterated format; v2/plaintext must be upgraded. */
+export function isCurrentPinHash(stored: string | null | undefined): boolean {
+  return !!stored && stored.startsWith("v3$");
+}
+
+function timingSafeEqual(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
 }
 
 /**
@@ -396,17 +437,26 @@ export function isHashedPin(stored: string | null | undefined): boolean {
  */
 export function verifyPin(entered: string, stored: string | null | undefined): boolean {
   if (!stored || !/^\d{6}$/.test(entered)) return false;
-  if (isHashedPin(stored)) {
-    const [, salt, hash] = stored.split("$");
-    return !!salt && !!hash && sha256Hex(`${salt}:${entered}`) === hash;
+  if (stored.startsWith("v3$")) {
+    const [, iterRaw, salt, hash] = stored.split("$");
+    const iterations = Number(iterRaw);
+    if (!salt || !hash || !Number.isInteger(iterations) || iterations < 1 || iterations > 1000000) return false;
+    return timingSafeEqual(iteratedPinHash(entered, salt, iterations), hash);
   }
-  return entered === stored;
+  if (stored.startsWith("v2$")) {
+    const [, salt, hash] = stored.split("$");
+    return !!salt && !!hash && timingSafeEqual(sha256Hex(`${salt}:${entered}`), hash);
+  }
+  // Legacy plaintext (pre-hash builds): accepted ONLY so the caller can
+  // force-set a new PIN before entry (verifyPinDetailed -> ok_must_reset).
+  // It is never written back; storage refuses non-hash values.
+  return timingSafeEqual(entered, stored);
 }
 
 export type PinVerifyResult = "ok" | "ok_must_reset" | "wrong";
 export function verifyPinDetailed(entered: string, stored: string | null | undefined): PinVerifyResult {
   if (!verifyPin(entered, stored)) return "wrong";
-  return isWeakPin(entered) || !isHashedPin(stored) ? "ok_must_reset" : "ok";
+  return isWeakPin(entered) || !isCurrentPinHash(stored) ? "ok_must_reset" : "ok";
 }
 
 /** Escalating lockout: 30s, 60s, 120s … capped at 30 minutes. */

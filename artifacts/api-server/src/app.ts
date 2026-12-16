@@ -15,9 +15,19 @@ app.disable("x-powered-by");
 // Setting it higher than the real chain re-opens XFF spoofing; leaving it 0
 // behind a proxy keys anonymous limits on the proxy IP (shared bucket).
 const trustProxyRaw = process.env.TRUST_PROXY;
+// Safe default 0. "true" (trust every hop = XFF spoofable) is clamped to 1;
+// only an explicit small hop count is honoured.
+const trustProxyParsed =
+  trustProxyRaw === undefined || trustProxyRaw === "false"
+    ? 0
+    : trustProxyRaw === "true"
+      ? 1
+      : Number(trustProxyRaw);
 const trustProxy =
-  trustProxyRaw === undefined ? 0 : trustProxyRaw === "true" ? true : trustProxyRaw === "false" ? false : Number(trustProxyRaw);
-app.set("trust proxy", Number.isNaN(trustProxy as number) ? 0 : trustProxy);
+  Number.isFinite(trustProxyParsed) && trustProxyParsed > 0
+    ? Math.min(Math.floor(trustProxyParsed), 5)
+    : 0;
+app.set("trust proxy", trustProxy);
 
 // CORS: exact origins only. No wildcard *.supabase.co (anyone
 // can register a subdomain there), and no credentials — auth is a Bearer
@@ -35,8 +45,11 @@ app.use(
       if (!origin) return callback(null, true); // native app / curl
       const allowed =
         configuredOrigins.includes(origin) ||
-        /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin) ||
-        (!isProduction && /^exp:\/\//.test(origin)); // Expo Go, dev only
+        // Localhost / Expo Go origins are development-only; in production a
+        // browser origin must be explicitly configured.
+        (!isProduction &&
+          (/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin) ||
+            /^exp:\/\//.test(origin)));
       if (allowed) {
         callback(null, true);
       } else {
@@ -82,23 +95,34 @@ app.use(
   }),
 );
 
-// AI routes carry base64 meal/lab images (client compresses first), so they
-// get a 12 MB JSON cap; every other route stays at 1 MB. The AI parser runs
-// first and marks the body parsed, so the smaller parser skips AI requests.
-app.use("/api/ai", express.json({ limit: process.env.AI_JSON_BODY_LIMIT || "12mb" }));
-app.use(express.json({ limit: process.env.JSON_BODY_LIMIT || "1mb" }));
-app.use(express.urlencoded({ extended: false, limit: "100kb" }));
+// Global ceiling FIRST, before body parsing, so floods are shed before we
+// spend memory parsing multi-MB JSON. Auth has not run yet, so this keys
+// by IP/device and is deliberately generous (Ghana CGNAT shares IPs); the
+// strict per-account caps live on the routes, after requireAuth.
+// /api/healthz is exempt so platform probes never trip it.
+const globalLimit = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  maxAuthed: 600,
+  maxAnonymous: 600,
+  message: "Too many requests. Please wait and try again.",
+});
+app.use("/api", (req, res, next) => {
+  if (req.method === "GET" && req.path === "/healthz") return next();
+  return globalLimit(req, res, next);
+});
 
-// Global ceiling on top of the stricter per-route limits.
-app.use(
-  "/api",
-  rateLimit({
-    windowMs: 15 * 60 * 1000,
-    maxAuthed: 600,
-    maxAnonymous: 300,
-    message: "Too many requests. Please wait and try again.",
-  }),
-);
+// AI routes carry base64 meal/lab images (client compresses/resizes first,
+// client base64 cap 6M chars), so they get a 7 MB JSON cap; every other
+// route stays at 1 MB. Env overrides may only LOWER these caps.
+function cappedBodyLimit(envValue: string | undefined, maxMb: number): string {
+  const m = envValue?.trim().toLowerCase().match(/^(\d+(?:\.\d+)?)(kb|mb)$/);
+  if (!m) return `${maxMb}mb`;
+  const mb = m[2] === "kb" ? Number(m[1]) / 1024 : Number(m[1]);
+  return `${Math.min(Math.max(mb, 0.05), maxMb)}mb`;
+}
+app.use("/api/ai", express.json({ limit: cappedBodyLimit(process.env.AI_JSON_BODY_LIMIT, 7) }));
+app.use(express.json({ limit: cappedBodyLimit(process.env.JSON_BODY_LIMIT, 1) }));
+app.use(express.urlencoded({ extended: false, limit: "100kb" }));
 
 app.get("/privacy", (_req, res) => {
   res.setHeader("Content-Type", "text/html; charset=utf-8");
@@ -193,7 +217,7 @@ app.use((err: Error & { status?: number; type?: string }, req: Request, res: Res
     error: status === 413 ? "payload_too_large" : status === 400 ? "invalid_json" : status === 403 ? "forbidden" : "server_error",
     message:
       status === 413
-        ? "Request body too large. AI scans accept up to 12 MB \u2014 try a smaller or compressed photo."
+        ? "Request body too large. AI scans accept up to about 4.5 MB \u2014 try a smaller or compressed photo."
         : status === 400
           ? "Request body is not valid JSON."
           : status === 403

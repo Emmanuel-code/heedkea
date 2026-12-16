@@ -4,8 +4,9 @@ import {
   asyncHandler,
   boundedString,
   fetchWithTimeout,
-  optionalAuth,
   rateLimit,
+  requireAuth,
+  requirePro,
 } from "../lib/security.js";
 
 const router = Router();
@@ -19,40 +20,37 @@ const router = Router();
  * canned answer dressed up as AI. The two deterministic features (drug
  * formulary, digital-twin heuristic) still run and label themselves.
  *
- * Auth: JWT preferred (higher per-user limits). Local mode has no account,
- * so anonymous calls are allowed under strict per-IP caps — documented in
- * lib/security.ts. Payloads are size-capped and validated so bad input
- * returns 400, never a crash.
+ * Auth (audit P0): a Supabase JWT is REQUIRED on every route — no
+ * anonymous path (that was an open proxy billed to the server keys;
+ * local-mode users sign in to use AI). PRO features (chat, lab, meal
+ * vision, voice transcribe/parse — matching lib/purchases.ts
+ * PRO_FEATURES) additionally require a server-verified entitlement via
+ * requirePro; glucometer/BP vision, drug check, digital twin and burnout
+ * stay free for signed-in users. Limits are per user account.
  */
 
 const GROQ_CHAT_MODEL = process.env.GROQ_CHAT_MODEL || "llama-3.3-70b-versatile";
 const GROQ_TRANSCRIBE_MODEL = process.env.GROQ_TRANSCRIBE_MODEL || "whisper-large-v3-turbo";
 const GEMINI_MODEL = process.env.GEMINI_MODEL || "gemini-2.0-flash";
 
-// Anonymous caps are sized for Ghana CGNAT (many real users share one IP):
-// per-device when the client sends x-device-id, with a higher per-IP
-// ceiling bounding total abuse. Signed-in limits are per account.
+// Per-account hourly caps (auth runs first, so the limiter keys by user id).
 const aiLimit = rateLimit({
   windowMs: 60 * 60 * 1000,
-  maxAuthed: 120,
-  maxAnonymous: 60,
-  maxAnonymousIpCeiling: 300,
+  maxAuthed: 60,
   message: "AI request limit reached for this hour. Please wait and try again.",
 });
 const visionLimit = rateLimit({
   windowMs: 60 * 60 * 1000,
-  maxAuthed: 40,
-  maxAnonymous: 24,
-  maxAnonymousIpCeiling: 120,
+  maxAuthed: 30,
   message: "Scan limit reached for this hour. Please wait and try again.",
 });
 const transcribeLimit = rateLimit({
   windowMs: 60 * 60 * 1000,
-  maxAuthed: 60,
-  maxAnonymous: 30,
-  maxAnonymousIpCeiling: 150,
+  maxAuthed: 30,
   message: "Voice transcription limit reached for this hour. Please wait and try again.",
 });
+
+const aiAuth = requireAuth("Sign in to use AI features. AI needs a HEEDKEA account.");
 
 function aiNotConfigured(res: Response, provider: "Groq" | "Gemini") {
   return res.status(503).json({
@@ -225,7 +223,8 @@ function sanitizeContext(raw: unknown): Required<Omit<ClinicalContext, "userName
 
 router.post(
   "/ai/chat",
-  optionalAuth(),
+  aiAuth,
+  requirePro("AI companion chat"),
   aiLimit,
   asyncHandler(async (req, res) => {
     const body = (req.body ?? {}) as Record<string, unknown>;
@@ -323,7 +322,7 @@ const LIMITED_SUMMARY =
 
 router.post(
   "/ai/drug-interactions",
-  optionalAuth(),
+  aiAuth,
   aiLimit,
   asyncHandler(async (req, res) => {
     const body = (req.body ?? {}) as Record<string, unknown>;
@@ -404,7 +403,7 @@ Only list interactions you are confident about. An empty list means none found, 
 
 router.post(
   "/ai/digital-twin",
-  optionalAuth(),
+  aiAuth,
   aiLimit,
   asyncHandler(async (req, res) => {
     const body = (req.body ?? {}) as Record<string, unknown>;
@@ -513,7 +512,7 @@ const VISION_MIME_TYPES = new Set([
   "image/heif",
   "application/pdf",
 ]);
-const MAX_BASE64_CHARS = 11_000_000; // ~8.25 MB decoded; 12 MB AI JSON cap is the outer bound
+const MAX_BASE64_CHARS = 6_000_000; // ~4.5 MB decoded; matches client imagePrep cap, 7 MB AI JSON cap is the outer bound
 
 async function handleVision(kind: string, reqBody: unknown, res: Response) {
   const spec = VISION_PROMPTS[kind];
@@ -527,7 +526,7 @@ async function handleVision(kind: string, reqBody: unknown, res: Response) {
       ok: false,
       success: false,
       error: "payload_too_large",
-      message: "Image is too large (scans accept up to about 8 MB). Try a smaller or compressed photo.",
+      message: "Image is too large (scans accept up to about 4.5 MB). Try a smaller or compressed photo.",
     });
   }
   if (!/^[A-Za-z0-9+/=\s]+$/.test(base64Data.slice(0, 4096))) {
@@ -568,10 +567,17 @@ async function handleVision(kind: string, reqBody: unknown, res: Response) {
 
 router.post(
   "/ai/vision",
-  optionalAuth(),
+  aiAuth,
   visionLimit,
-  asyncHandler(async (req, res) => {
+  asyncHandler(async (req, res, next) => {
     const kind = boundedString((req.body as Record<string, unknown>)?.kind, 30) ?? "";
+    // Meal scan is PRO; glucometer/BP screen scan stays free (signed-in).
+    // Lab via this route is PRO too, same as the /ai/lab alias.
+    if (kind === "food" || kind === "lab") {
+      return requirePro(kind === "food" ? "AI meal scan" : "Lab result AI analysis")(
+        req, res, () => handleVision(kind, req.body, res).catch(next),
+      );
+    }
     return handleVision(kind, req.body, res);
   }),
 );
@@ -579,7 +585,8 @@ router.post(
 // Lab alias — same handler, kind fixed server-side.
 router.post(
   "/ai/lab",
-  optionalAuth(),
+  aiAuth,
+  requirePro("Lab result AI analysis"),
   visionLimit,
   asyncHandler(async (req, res) => handleVision("lab", req.body, res)),
 );
@@ -599,7 +606,8 @@ const AUDIO_MIME_TYPES = new Set([
 
 router.post(
   "/ai/transcribe",
-  optionalAuth(),
+  aiAuth,
+  requirePro("Voice logging"),
   transcribeLimit,
   asyncHandler(async (req, res) => {
     const body = (req.body ?? {}) as Record<string, unknown>;
@@ -672,7 +680,8 @@ router.post(
 
 router.post(
   "/ai/parse-voice",
-  optionalAuth(),
+  aiAuth,
+  requirePro("Voice logging"),
   aiLimit,
   asyncHandler(async (req, res) => {
     const transcript = boundedString((req.body as Record<string, unknown>)?.transcript, 2000);
@@ -701,7 +710,7 @@ const SENTIMENTS = new Set(["positive", "neutral", "negative", "distressed"]);
 
 router.post(
   "/ai/burnout",
-  optionalAuth(),
+  aiAuth,
   aiLimit,
   asyncHandler(async (req, res) => {
     const transcript = boundedString((req.body as Record<string, unknown>)?.transcript, 4000);

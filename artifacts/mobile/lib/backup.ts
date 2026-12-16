@@ -25,8 +25,28 @@ export interface HeedkeaBackup {
   emergencyCountry: string | null;
 }
 
+const MAX_BACKUP_RECORDS = 20000;
 const arr = (v: unknown): Array<Record<string, unknown>> =>
-  Array.isArray(v) ? v.filter((x): x is Record<string, unknown> => !!x && typeof x === "object") : [];
+  Array.isArray(v)
+    ? v.filter((x): x is Record<string, unknown> => !!x && typeof x === "object").slice(0, MAX_BACKUP_RECORDS)
+    : [];
+/** Mergeable lists: only records with a string id can merge safely. */
+const arrWithId = (v: unknown): Array<Record<string, unknown>> =>
+  arr(v).filter((x) => typeof x.id === "string" && x.id.length > 0);
+
+/**
+ * A backup file is untrusted input (anyone can hand the user a file):
+ * trust-bearing profile fields never import — a crafted backup must not
+ * grant PRO, enable a PIN lock this phone has no PIN for, or carry a PIN.
+ */
+function sanitizeBackupProfile(profile: Record<string, unknown> | null): Record<string, unknown> | null {
+  if (!profile) return null;
+  const {
+    pinEnabled: _pin, pin: _pinValue, subscriptionType: _sub,
+    subscriptionExpiry: _exp, isPro: _pro, ...rest
+  } = profile;
+  return rest;
+}
 
 export function buildBackup(
   input: Omit<HeedkeaBackup, "app" | "version" | "exportedAt" | "labResults" | "journalEntries" | "emergencyCountry"> &
@@ -50,13 +70,16 @@ export function parseBackup(json: string): HeedkeaBackup {
   if (!b || typeof b !== "object" || b.app !== "heedkea" || typeof b.version !== "number") {
     throw new Error("That file is not a HEEDKEA backup.");
   }
+  if (!Number.isInteger(b.version) || b.version < 1) {
+    throw new Error("That file is not a HEEDKEA backup.");
+  }
   if (b.version > BACKUP_VERSION) {
     throw new Error("That backup was made by a newer version of HEEDKEA. Update the app, then import again.");
   }
   const hydration: Record<string, number> = {};
   if (b.hydration && typeof b.hydration === "object") {
     for (const [k, v] of Object.entries(b.hydration)) {
-      if (/^hydration_\d{4}-\d{2}-\d{2}$/.test(k) && typeof v === "number" && Number.isFinite(v)) {
+      if (/^hydration_\d{4}-\d{2}-\d{2}$/.test(k) && typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= 50) {
         hydration[k] = v;
       }
     }
@@ -64,19 +87,24 @@ export function parseBackup(json: string): HeedkeaBackup {
   return {
     app: "heedkea",
     version: b.version,
-    exportedAt: typeof b.exportedAt === "number" ? b.exportedAt : 0,
-    condition: typeof b.condition === "string" ? b.condition : null,
-    profile: b.profile && typeof b.profile === "object" ? (b.profile as Record<string, unknown>) : null,
-    glucoseReadings: arr(b.glucoseReadings),
-    bpReadings: arr(b.bpReadings),
-    symptomEntries: arr(b.symptomEntries),
-    healthEvents: arr(b.healthEvents),
-    medications: arr(b.medications),
-    alerts: arr(b.alerts),
+    exportedAt: typeof b.exportedAt === "number" && Number.isFinite(b.exportedAt) && b.exportedAt > 0 ? b.exportedAt : 0,
+    condition: typeof b.condition === "string" && b.condition.length <= 64 ? b.condition : null,
+    profile: sanitizeBackupProfile(
+      b.profile && typeof b.profile === "object" && !Array.isArray(b.profile)
+        ? (b.profile as Record<string, unknown>) : null,
+    ),
+    glucoseReadings: arrWithId(b.glucoseReadings),
+    bpReadings: arrWithId(b.bpReadings),
+    symptomEntries: arrWithId(b.symptomEntries),
+    healthEvents: arrWithId(b.healthEvents),
+    medications: arrWithId(b.medications),
+    alerts: arrWithId(b.alerts),
     hydration,
     labResults: arr(b.labResults),
     journalEntries: arr(b.journalEntries),
-    emergencyCountry: typeof b.emergencyCountry === "string" ? b.emergencyCountry : null,
+    emergencyCountry:
+      typeof b.emergencyCountry === "string" && (/^[A-Z]{2}$/.test(b.emergencyCountry) || b.emergencyCountry === "OTHER")
+        ? b.emergencyCountry : null,
   };
 }
 

@@ -280,7 +280,9 @@ export default function VoiceJournalScreen() {
       setStatusMsg(analysis.entry.insight);
 
       if (analysis.needsIntervention && analysis.interventionMessage) {
-        interventionTimerRef.current = setTimeout(() => setInterventionModal(analysis.interventionMessage!), 1000);
+        // Self-harm / crisis entries surface immediately, not after a delay.
+        const delay = analysis.entry.burnoutScore >= 10 ? 0 : 1000;
+        interventionTimerRef.current = setTimeout(() => setInterventionModal(analysis.interventionMessage!), delay);
       }
     } catch (err) {
       setStatus("error");

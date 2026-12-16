@@ -2,15 +2,17 @@ import { Router, type IRouter } from "express";
 import { probeSupabase } from "../lib/supabase.js";
 import { asyncHandler } from "../lib/security.js";
 import { arkeselConfigured } from "../lib/sms.js";
+import { logger } from "../lib/logger.js";
 
 const router: IRouter = Router();
 
 /**
- * Real health check: probes Supabase Auth and reports which optional
- * integrations are configured (booleans only — never key material).
- * Always 200 while the process serves, with status "degraded" when a
- * dependency is missing/unreachable, so the platform does not restart-loop
- * a server that is correctly reporting its own misconfiguration.
+ * Health check: probes Supabase Auth, but discloses NOTHING about server
+ * configuration to callers (audit P1 — which integrations/keys are missing
+ * is an attacker's shopping list). Detail goes to the server log only.
+ * Always 200 while the process serves, status "degraded" when a dependency
+ * is missing/unreachable, so the platform does not restart-loop a server
+ * that is correctly reporting its own misconfiguration.
  */
 router.get(
   "/healthz",
@@ -39,11 +41,10 @@ router.get(
     // SMS is optional (email + push are primary): not a degraded reason.
     if (checks.push !== "configured") degradedReasons.push("push_not_configured");
     if (checks.accountDeletion !== "complete") degradedReasons.push("supabase_service_role_not_configured");
-    res.json({
-      status: degradedReasons.length > 0 ? "degraded" : "ok",
-      checks,
-      ...(degradedReasons.length > 0 ? { degradedReasons } : {}),
-    });
+    if (degradedReasons.length > 0) {
+      logger.warn({ checks, degradedReasons }, "healthz degraded");
+    }
+    res.json({ status: degradedReasons.length > 0 ? "degraded" : "ok" });
   }),
 );
 

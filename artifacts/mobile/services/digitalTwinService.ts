@@ -31,7 +31,7 @@ export interface DigitalTwinResult {
   peakHour?: number;
   troughValue?: number;
   troughHour?: number;
-  overallRisk: "safe" | "caution" | "danger";
+  overallRisk: "safe" | "caution" | "danger" | "unknown";
   narrative: string;
   actionTips: string[];
   disclaimer: string;
@@ -40,6 +40,28 @@ export interface DigitalTwinResult {
 
 const DIGITAL_TWIN_DISCLAIMER =
   "⚠️ Educational simulation only. Not a medical device or predictive calculator of actual metabolic outcomes. Do not use for medication or insulin dosing.";
+
+function unknownResult(
+  scenario: WhatIfScenario,
+  condition: string,
+  baselineValue: number,
+  message: string
+): DigitalTwinResult {
+  // No-data / invalid input is UNKNOWN risk — never "safe". A NaN baseline
+  // previously produced NaN points whose comparisons all read as safe.
+  return {
+    success: false,
+    scenario,
+    condition,
+    baselineValue: Number.isFinite(baselineValue) ? baselineValue : 0,
+    predictions: [],
+    overallRisk: "unknown",
+    narrative: message,
+    actionTips: ["Log a real reading first, then run the estimate again.", "Follow your clinician's plan in the meantime."],
+    disclaimer: DIGITAL_TWIN_DISCLAIMER,
+    errorMessage: message,
+  };
+}
 
 function buildLocalPrediction(
   scenario: WhatIfScenario,
@@ -125,7 +147,18 @@ export async function runWhatIfSimulation(
     sleepHours: Math.min(24, Math.max(0, scenario.sleepHours || 0)),
     stressLevel: Math.min(5, Math.max(1, scenario.stressLevel || 1)),
   };
-  const readingValues = recentReadings.filter((r) => r && r.value >= 20 && r.value <= 600).slice(0, 10).map((r) => r.value);
+  const isBP = condition.includes("hypertension") || condition.includes("hypotension");
+  const readingValues = (recentReadings ?? [])
+    .filter((r) => r && Number.isFinite(r.value) && r.value >= 10 && r.value <= (isBP ? 350 : 1000))
+    .slice(0, 10).map((r) => r.value);
+  const baselinePlausible =
+    Number.isFinite(baselineValue) &&
+    baselineValue >= (isBP ? 30 : 10) &&
+    baselineValue <= (isBP ? 350 : 1000);
+  if (!baselinePlausible) {
+    return unknownResult(scenario, condition, baselineValue,
+      "No usable current reading, so risk cannot be assessed — this is not a safe result. Log a real reading first.");
+  }
 
   // ── Step 1: Query backend Digital Twin Proxy ──────────────────────────
   const serverUrl = process.env.EXPO_PUBLIC_API_URL;
@@ -148,7 +181,18 @@ export async function runWhatIfSimulation(
 
       if (res.ok) {
         const data = await res.json();
-        return { ...data, disclaimer: DIGITAL_TWIN_DISCLAIMER };
+        // Never trust a server payload blindly: NaN points or an
+        // unrecognised risk must not render as "safe".
+        const points = Array.isArray(data?.predictions)
+          ? data.predictions.filter((pt: any) => pt && Number.isFinite(pt.predictedValue))
+          : [];
+        if (points.length === 0) {
+          return unknownResult(scenario, condition, baselineValue,
+            "The estimate came back unreadable, so risk cannot be assessed — this is not a safe result.");
+        }
+        let risk = ["safe", "caution", "danger"].includes(data.overallRisk) ? data.overallRisk : "unknown";
+        if (readingValues.length === 0 && risk === "safe") risk = "unknown";
+        return { ...data, predictions: points, overallRisk: risk, disclaimer: DIGITAL_TWIN_DISCLAIMER };
       }
     } catch (e) {
       console.warn("[DigitalTwin] Backend proxy failed, falling back:", e);
@@ -156,5 +200,16 @@ export async function runWhatIfSimulation(
   }
 
   // No client AI key (audit #6): server heuristic above, else local heuristic.
-  return buildLocalPrediction(scenario, condition, baselineValue, readingValues);
+  const local = buildLocalPrediction(scenario, condition, baselineValue, readingValues);
+  if (readingValues.length === 0 && local.overallRisk === "safe") {
+    // Estimate from a baseline alone, with no logged readings behind it,
+    // must not be presented as safe.
+    return {
+      ...local,
+      overallRisk: "unknown",
+      narrative:
+        "No recent logged readings behind this estimate, so risk cannot be assessed as safe. " + local.narrative,
+    };
+  }
+  return local;
 }

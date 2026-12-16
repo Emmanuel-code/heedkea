@@ -5,7 +5,7 @@ import * as Speech from 'expo-speech';
 import { generateId } from '@/lib/clinical';
 import { supabase } from '@/lib/supabase';
 import { normalizePhoneForSms, normalizePhoneForWhatsApp } from '@/lib/phone';
-import { summarizeChannelStatus } from '@/lib/caregiverLinks';
+import { summarizeChannelStatus, summarizePartialDelivery } from '@/lib/caregiverAlertStatus';
 
 /** Ghana emergency number. Used everywhere in this app. */
 /** Fallback only. The user's country number (lib/emergencyNumber.ts,
@@ -41,6 +41,10 @@ export interface SOSResult {
   contactsNotified: number;
   /** Compose screens opened for the user to press Send themselves. */
   composeOpened: number;
+  /** Caregivers the dispatch attempted (server cap applied). */
+  contactsAttempted?: number;
+  /** True when some attempted caregivers/channels were not confirmed. */
+  partialDelivery?: boolean;
   locationShared: boolean;
   ttsPlayed: boolean;
   locationAddress?: string;
@@ -65,7 +69,11 @@ export async function persistIncident(incident: EmergencyIncident): Promise<void
   try {
     const raw = await AsyncStorage.getItem(INCIDENTS_KEY);
     let list: EmergencyIncident[] = [];
-    try { list = raw ? JSON.parse(raw) : []; } catch { list = []; }
+    try { list = raw ? JSON.parse(raw) : []; } catch {
+      // Preserve the corrupt blob instead of overwriting it below.
+      if (raw) await AsyncStorage.setItem(`${INCIDENTS_KEY}_corrupt_backup`, raw).catch(() => {});
+      list = [];
+    }
     if (!Array.isArray(list)) list = [];
     list.unshift(incident);
     await AsyncStorage.setItem(INCIDENTS_KEY, JSON.stringify(list.slice(0, 50)));
@@ -81,12 +89,10 @@ export async function getCurrentLocationAddress(): Promise<{ coords: Location.Lo
   const withTimeout = <T,>(p: Promise<T>, ms: number): Promise<T | null> =>
     Promise.race([p.catch(() => null), new Promise<null>((r) => setTimeout(() => r(null), ms))]);
   try {
-    let perm = await Location.getForegroundPermissionsAsync().catch(() => null);
-    // Ask at the SOS moment only — never background tracking. Deny still
-    // sends the SOS, just without location.
-    if (perm && perm.status !== 'granted' && perm.canAskAgain) {
-      perm = await Location.requestForegroundPermissionsAsync().catch(() => perm);
-    }
+    // Never prompt mid-emergency: a permission dialog blocks the SOS.
+    // Only an already-granted permission is used; otherwise the alert
+    // sends immediately without location.
+    const perm = await Location.getForegroundPermissionsAsync().catch(() => null);
     if (!perm || perm.status !== 'granted') {
       return { coords: null, address: 'Location not shared (permission not granted)' };
     }
@@ -120,9 +126,11 @@ export function describeEmergencyResult(result: SOSResult): string { return resu
  * Keyed on the EVENT (reading id / symptom id / explicit eventKey), not on
  * message text — the critical-log auto-dispatch, the modal "Trigger SOS"
  * and the safety-check escalation for the same reading are one event and
- * dispatch once. The dedupe is armed only AFTER a successful dispatch
- * (server confirmed, or compose opened), so a failed dispatch stays
- * retryable. Persisted so killing the app cannot re-fire it. */
+ * dispatch once. The dedupe is armed only AFTER the server actually
+ * confirmed sending to at least one contact. A compose screen opened is
+ * NOT sent (the user may never press Send), so it never arms the dedupe
+ * and a retry stays allowed; failed/unknown likewise stay retryable.
+ * Persisted so killing the app cannot re-fire a confirmed dispatch. */
 interface DedupeRecord { at: number; status: EmergencyStatus; message: string; contactsNotified: number }
 
 async function readDedupe(): Promise<Record<string, DedupeRecord>> {
@@ -130,7 +138,11 @@ async function readDedupe(): Promise<Record<string, DedupeRecord>> {
     const raw = await AsyncStorage.getItem(DEDUPE_KEY);
     const parsed = raw ? JSON.parse(raw) : {};
     return parsed && typeof parsed === 'object' ? parsed : {};
-  } catch { return {}; }
+  } catch {
+    const raw = await AsyncStorage.getItem(DEDUPE_KEY).catch(() => null);
+    if (raw) await AsyncStorage.setItem(`${DEDUPE_KEY}_corrupt_backup`, raw).catch(() => {});
+    return {};
+  }
 }
 
 async function armDedupe(eventKey: string, record: DedupeRecord): Promise<void> {
@@ -177,7 +189,9 @@ export function broadcastEmergencyAlert(
   // Concurrent calls for the same event (auto-dispatch + modal SOS racing
   // before the first finishes) share ONE dispatch.
   const eventKey = options?.eventKey;
-  if (eventKey && !options?.force) {
+  // force bypasses the persisted dedupe, never the in-flight guard:
+  // a double-tap SOS must not dispatch twice concurrently.
+  if (eventKey) {
     const existing = inFlight.get(eventKey);
     if (existing) return existing;
     const promise = broadcastEmergencyAlertInner(patientName, contacts, message, readingValue, locationAddress, options)
@@ -209,7 +223,7 @@ async function broadcastEmergencyAlertInner(
       readingValue, message, contactsNotified: result.contactsNotified,
       composeOpened: result.composeOpened, locationAddress,
     });
-    if (result.status === 'server_dispatched' || result.status === 'compose_opened') {
+    if (result.status === 'server_dispatched' && result.contactsNotified > 0) {
       await armDedupe(eventKey, {
         at: Date.now(), status: result.status,
         message: result.message, contactsNotified: result.contactsNotified,
@@ -268,10 +282,13 @@ async function broadcastEmergencyAlertInner(
         const data = await res.json().catch(() => ({}));
         const confirmed = typeof data?.contactsNotified === 'number' ? data.contactsNotified : 0;
         if (confirmed > 0) {
+          const partialNote = summarizePartialDelivery(data?.results, confirmed, serverContacts.length);
           return finish({
             status: 'server_dispatched', contactsNotified: confirmed, composeOpened: 0,
+            contactsAttempted: serverContacts.length,
+            partialDelivery: partialNote.length > 0 || overCap > 0,
             locationShared: !!locationAddress, serverDispatched: true, locationAddress,
-            message: `Emergency alert sent by the server to ${confirmed} contact${confirmed === 1 ? '' : 's'}${summarizeChannelStatus(data?.results)}.${overCapNote} Sent does not prove they saw it — if nobody responds, call ${emergencyNumber}.`,
+            message: `Emergency alert sent by the server to ${confirmed} contact${confirmed === 1 ? '' : 's'}${summarizeChannelStatus(data?.results)}.${partialNote}${overCapNote} Sent does not prove they saw it — if nobody responds, call ${emergencyNumber}.`,
           });
         }
         serverFailureNote = 'The server could not confirm delivery to any caregiver. ';

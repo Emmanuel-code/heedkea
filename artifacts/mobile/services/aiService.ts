@@ -252,7 +252,7 @@ export interface ParsedLog {
 const MMOL_TO_MGDL = 18.0182;
 
 function plausibleGlucoseMgDl(value: number): boolean {
-  return Number.isFinite(value) && value >= 20 && value <= 600;
+  return Number.isFinite(value) && value >= 10 && value <= 1000;
 }
 
 /**
@@ -268,7 +268,7 @@ function parseVoiceLogLocally(transcript: string): ParsedLog {
   if (bp) {
     const systolic = parseInt(bp[1], 10);
     const diastolic = parseInt(bp[2], 10);
-    if (systolic >= 60 && systolic <= 260 && diastolic >= 30 && diastolic <= 160 && systolic > diastolic) {
+    if (systolic >= 30 && systolic <= 350 && diastolic >= 15 && diastolic <= 250 && systolic > diastolic) {
       result.systolic = systolic;
       result.diastolic = diastolic;
       result.success = true;
@@ -320,8 +320,8 @@ export async function parseVoiceLog(
     if (
       systolic !== null &&
       diastolic !== null &&
-      systolic >= 60 && systolic <= 260 &&
-      diastolic >= 30 && diastolic <= 160 &&
+      systolic >= 30 && systolic <= 350 &&
+      diastolic >= 15 && diastolic <= 250 &&
       systolic > diastolic
     ) {
       result.systolic = systolic;

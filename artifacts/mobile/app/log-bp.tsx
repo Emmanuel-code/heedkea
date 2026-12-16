@@ -54,7 +54,10 @@ export default function LogBPScreen() {
     }
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
     if (bpAlertLevel(sys, dia, profile) === "critical") {
-      setCriticalType(sys < 90 || dia < 60 ? "low" : "high");
+      // Crisis check FIRST: 190/55 is hypertensive crisis, not "Critical
+      // Low" — a low diastolic must not mask a crisis systolic (or the
+      // reverse: 150/125). Only a non-crisis critical reading is "low".
+      setCriticalType(sys >= 180 || dia >= 120 ? "high" : "low");
       setShowCriticalModal(true);
       const result = await broadcastEmergency(
         `Critical blood pressure detected (${sys}/${dia} mmHg)`,

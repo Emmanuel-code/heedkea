@@ -4,6 +4,18 @@
 -- and recreated. Re-run after pulling schema changes (audit 2026-12-11:
 -- marketplace self-activation hole closed; updated_at/deleted_at added for
 -- merge sync + tombstones).
+--
+-- ⚠ ACTION REQUIRED (security audit 2026-12-16): re-run this WHOLE file in
+-- the Supabase SQL Editor. Until you do, the live database still allows:
+-- a patient accepting their own caregiver invite, an unconfirmed-email
+-- account accepting invites, and any client setting user_profiles.is_pro.
+-- After re-running: is_pro can ONLY be set by the service role (dashboard
+-- SQL / RevenueCat webhook / api-server with REVENUECAT_SECRET_API_KEY);
+-- the app's client-synced is_pro writes are silently pinned, so wire the
+-- RevenueCat webhook (or set REVENUECAT_SECRET_API_KEY on the api-server)
+-- or real subscribers will look free to the server. Existing rows with a
+-- client-set is_pro=true are NOT auto-cleared — audit them manually:
+--   select id, name, is_pro from public.user_profiles where is_pro;
 
 -- Enable UUID extension
 create extension if not exists "uuid-ossp";
@@ -36,7 +48,7 @@ create table if not exists public.user_profiles (
   notifications_enabled boolean default true,
   auth_mode text default 'local',
   sync_enabled boolean default true,
-  is_pro boolean default false, -- client-synced; no server entitlement check yet
+  is_pro boolean default false, -- SERVER-OWNED: pinned by trigger below; service role only
   created_at timestamptz default now(),
   updated_at timestamptz default now()
 );
@@ -45,6 +57,34 @@ alter table public.user_profiles enable row level security;
 drop policy if exists "Users can manage own profile" on public.user_profiles;
 create policy "Users can manage own profile"
   on public.user_profiles for all using (auth.uid() = id) with check (auth.uid() = id);
+
+-- is_pro is an entitlement, not a preference (audit P0): clients must never
+-- set it (the app syncs it from RevenueCat client-side — that write is now
+-- pinned/ignored). Only the service role (RevenueCat webhook, dashboard
+-- SQL) may change it. RLS cannot compare old/new, so a trigger pins it,
+-- same pattern as shops.approved.
+create or replace function public.protect_is_pro_column()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  if coalesce(auth.role(), '') = 'service_role' or auth.uid() is null then
+    return new; -- service role / dashboard SQL
+  end if;
+  if tg_op = 'INSERT' then
+    new.is_pro := false;
+  elsif tg_op = 'UPDATE' then
+    new.is_pro := old.is_pro;
+  end if;
+  return new;
+end;
+$$;
+drop trigger if exists protect_is_pro_column on public.user_profiles;
+create trigger protect_is_pro_column
+  before insert or update on public.user_profiles
+  for each row execute function public.protect_is_pro_column();
 
 -- ─── Glucose readings ─────────────────────────────────────────────────────────
 create table if not exists public.glucose_readings (
@@ -343,24 +383,69 @@ create index if not exists caregiver_links_caregiver_user
   on public.caregiver_links(caregiver_user_id, status);
 
 alter table public.caregiver_links enable row level security;
+
+-- Confirmed-email check (audit P0): the JWT carries no email_confirmed_at
+-- claim, so read auth.users via a security-definer helper. An account
+-- whose email is unconfirmed must not see or accept invites addressed to
+-- that email (anyone can sign up with someone else's address).
+create or replace function public.current_user_email_confirmed()
+returns boolean
+language sql
+security definer
+set search_path = public, auth
+stable
+as $$
+  select exists (
+    select 1 from auth.users
+    where id = auth.uid() and email_confirmed_at is not null
+  );
+$$;
+revoke all on function public.current_user_email_confirmed() from public;
+grant execute on function public.current_user_email_confirmed() to authenticated;
+
+-- Patient: split policies (audit P0 — the old "for all" policy let the
+-- patient UPDATE status='accepted' on their own invite, manufacturing
+-- caregiver consent). Insert is pinned to pending/unclaimed; transitions
+-- are further pinned by the guard trigger below.
 drop policy if exists "Patient manages own caregiver links" on public.caregiver_links;
-create policy "Patient manages own caregiver links"
-  on public.caregiver_links for all
+drop policy if exists "Patient sees own caregiver links" on public.caregiver_links;
+create policy "Patient sees own caregiver links"
+  on public.caregiver_links for select using (auth.uid() = patient_id);
+drop policy if exists "Patient creates pending caregiver invite" on public.caregiver_links;
+create policy "Patient creates pending caregiver invite"
+  on public.caregiver_links for insert
+  with check (
+    auth.uid() = patient_id
+    and status = 'pending'
+    and caregiver_user_id is null
+  );
+drop policy if exists "Patient updates own caregiver links" on public.caregiver_links;
+create policy "Patient updates own caregiver links"
+  on public.caregiver_links for update
   using (auth.uid() = patient_id)
-  with check (auth.uid() = patient_id);
+  with check (auth.uid() = patient_id and status in ('pending', 'revoked'));
+drop policy if exists "Patient deletes own caregiver links" on public.caregiver_links;
+create policy "Patient deletes own caregiver links"
+  on public.caregiver_links for delete using (auth.uid() = patient_id);
+
 drop policy if exists "Caregiver sees invites for their email" on public.caregiver_links;
 create policy "Caregiver sees invites for their email"
   on public.caregiver_links for select
   using (
-    auth.uid() = caregiver_user_id
-    or lower(coalesce(auth.jwt() ->> 'email', '')) = caregiver_email
+    public.current_user_email_confirmed()
+    and (
+      auth.uid() = caregiver_user_id
+      or lower(coalesce(auth.jwt() ->> 'email', '')) = caregiver_email
+    )
   );
 drop policy if exists "Caregiver responds to invite" on public.caregiver_links;
 create policy "Caregiver responds to invite"
   on public.caregiver_links for update
   using (
     status = 'pending'
+    and public.current_user_email_confirmed()
     and lower(coalesce(auth.jwt() ->> 'email', '')) = caregiver_email
+    and auth.uid() <> patient_id
   )
   with check (
     caregiver_user_id = auth.uid()
@@ -372,23 +457,84 @@ create policy "Caregiver leaves accepted link"
   on public.caregiver_links for update
   using (status = 'accepted' and auth.uid() = caregiver_user_id)
   with check (status = 'revoked' and caregiver_user_id = auth.uid());
+-- Caregiver may delete their own link row (account deletion without
+-- service role); patient delete is covered above.
+drop policy if exists "Caregiver deletes own link" on public.caregiver_links;
+create policy "Caregiver deletes own link"
+  on public.caregiver_links for delete using (auth.uid() = caregiver_user_id);
 
--- Column guard: a responding caregiver may only set status/responded_at/
--- caregiver_user_id(=self)/updated_at — never rewrite patient or email.
+-- Transition guard (defence in depth under the policies; RLS WITH CHECK
+-- cannot see the old row):
+--  * INSERT (non-service): patient creates pending + unclaimed only.
+--  * PATIENT update: may rename / revoke (pending|accepted -> revoked)
+--    or edit a still-pending invite. NEVER set accepted/declined, never
+--    set caregiver_user_id, never change patient/email. A patient who is
+--    also the invited email is treated as patient (no self-accept).
+--  * CAREGIVER update: pending -> accepted/declined (confirmed email,
+--    claims the row as self) or accepted -> revoked (leave). Nothing else;
+--    identity columns immutable.
 create or replace function public.guard_caregiver_link_response()
 returns trigger language plpgsql as $$
 begin
-  if auth.uid() is not null and auth.uid() <> old.patient_id then
-    if new.patient_id <> old.patient_id
-       or new.caregiver_email <> old.caregiver_email
-       or new.caregiver_name <> old.caregiver_name
-       or new.patient_name <> old.patient_name
-       or new.created_at <> old.created_at then
-      raise exception 'caregiver may only accept or decline the invite';
+  if coalesce(auth.role(), '') = 'service_role' or auth.uid() is null then
+    new.updated_at = now();
+    return new; -- service role / dashboard SQL
+  end if;
+  if tg_op = 'INSERT' then
+    if new.patient_id <> auth.uid() then
+      raise exception 'patient_id must be the inviting user';
     end if;
-    if new.caregiver_user_id is distinct from auth.uid() then
-      raise exception 'caregiver_user_id must be the responding user';
+    if new.status <> 'pending' or new.caregiver_user_id is not null then
+      raise exception 'caregiver invites are created pending and unclaimed';
     end if;
+    new.responded_at := null;
+    new.updated_at = now();
+    return new;
+  end if;
+  -- UPDATE
+  if new.patient_id <> old.patient_id
+     or new.caregiver_email <> old.caregiver_email
+     or new.created_at <> old.created_at then
+    raise exception 'caregiver link identity columns are immutable';
+  end if;
+  if auth.uid() = old.patient_id then
+    if new.status in ('accepted', 'declined') then
+      raise exception 'only the caregiver can accept or decline an invite';
+    end if;
+    if new.caregiver_user_id is distinct from old.caregiver_user_id then
+      raise exception 'patient cannot set the caregiver user';
+    end if;
+    if not (
+      (old.status = 'pending' and new.status in ('pending', 'revoked'))
+      or (old.status = 'accepted' and new.status = 'revoked')
+      or (old.status in ('declined', 'revoked') and new.status = old.status)
+    ) then
+      raise exception 'invalid caregiver link transition for patient';
+    end if;
+  elsif lower(coalesce(auth.jwt() ->> 'email', '')) = old.caregiver_email
+        or auth.uid() = old.caregiver_user_id then
+    if new.caregiver_name <> old.caregiver_name
+       or new.patient_name <> old.patient_name then
+      raise exception 'caregiver may only accept, decline or leave';
+    end if;
+    if old.status = 'pending' and new.status in ('accepted', 'declined') then
+      if not public.current_user_email_confirmed() then
+        raise exception 'confirm your email before responding to a caregiver invite';
+      end if;
+      if new.caregiver_user_id is distinct from auth.uid() then
+        raise exception 'caregiver_user_id must be the responding user';
+      end if;
+      new.responded_at := now();
+    elsif old.status = 'accepted' and new.status = 'revoked'
+          and auth.uid() = old.caregiver_user_id then
+      if new.caregiver_user_id is distinct from old.caregiver_user_id then
+        raise exception 'caregiver_user_id is immutable';
+      end if;
+    else
+      raise exception 'invalid caregiver link transition for caregiver';
+    end if;
+  else
+    raise exception 'not a party to this caregiver link';
   end if;
   new.updated_at = now();
   return new;
@@ -396,7 +542,7 @@ end;
 $$;
 drop trigger if exists caregiver_links_guard on public.caregiver_links;
 create trigger caregiver_links_guard
-  before update on public.caregiver_links
+  before insert or update on public.caregiver_links
   for each row execute function public.guard_caregiver_link_response();
 
 -- ─── Expo push tokens (one row per device token) ───────────────────────────
@@ -444,3 +590,10 @@ create policy "Caregiver sees deliveries to them"
 drop policy if exists "Patient records own alert deliveries" on public.alert_deliveries;
 create policy "Patient records own alert deliveries"
   on public.alert_deliveries for insert with check (auth.uid() = patient_id);
+-- Own-row delete so account deletion completes without the service role.
+drop policy if exists "Patient deletes own alert deliveries" on public.alert_deliveries;
+create policy "Patient deletes own alert deliveries"
+  on public.alert_deliveries for delete using (auth.uid() = patient_id);
+drop policy if exists "Caregiver deletes deliveries to them" on public.alert_deliveries;
+create policy "Caregiver deletes deliveries to them"
+  on public.alert_deliveries for delete using (auth.uid() = caregiver_user_id);

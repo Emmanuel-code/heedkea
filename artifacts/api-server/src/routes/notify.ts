@@ -8,6 +8,8 @@ import {
   boundedString,
   escapeHtml,
   fetchWithTimeout,
+  fieldTooLong,
+  hasProEntitlement,
   headerSafe,
   isValidEmail,
   rateLimit,
@@ -36,13 +38,15 @@ const router = Router();
  *   links + email (Resend) fallback; SMS is optional Arkesel only.
  *   Per-channel status (sent/failed/no_app/not_configured) is returned
  *   and recorded in alert_deliveries — never a blended fake "sent".
- * - Recipients are normalized (Ghana local 0… -> 233…) and, when the
- *   account has caregivers stored in user_profiles, BOUND to them: a
- *   recipient that is not a stored caregiver is refused. When no stored
- *   caregivers exist (not yet synced) binding cannot be verified, so the
- *   strict caps below are the guard — residual risk: a signed-in account
- *   with no stored caregivers can message arbitrary recipients up to the
- *   caps until caregivers sync.
+ * - Recipients are normalized (Ghana local 0… -> 233…) and BOUND,
+ *   fail-closed (audit P0): a caller-supplied recipient is messaged only
+ *   if they are a caregiver saved in user_profiles or an ACCEPTED
+ *   caregiver link (pending invites have not consented to alerts). No
+ *   stored caregivers, or the binding lookup failing, REFUSES
+ *   caller-supplied recipients — never an arbitrary-recipient fallback.
+ *   Accepted links merged server-side in dispatchContacts are bound by
+ *   construction and still alert. The ONLY arbitrary-recipient path is
+ *   /caregivers/invite (an invitation, capped, no health data).
  * - Caps per account (in-memory, single-instance; reset on restart):
  *   <=20 messages/hour, <=50/day, <=10 unique recipients/day, and per
  *   recipient <=5/hour and <=10/day. A "message" is one SMS or one email.
@@ -219,12 +223,14 @@ function reserveMessage(userId: string, recipientKey: string): string | null {
 
 // ─── Caregiver binding ───────────────────────────────────────────────────────
 interface BoundRecipients {
-  /** null = binding unverifiable (no stored caregivers / lookup failed). */
-  phones: Set<string> | null;
-  emails: Set<string> | null;
+  phones: Set<string>;
+  emails: Set<string>;
+  /** false = lookup failed/no profile: caller-supplied recipients refused. */
+  verified: boolean;
 }
 
-async function loadBoundRecipients(req: { headers: { authorization?: string } }): Promise<BoundRecipients> {
+async function loadBoundRecipients(req: { headers: { authorization?: string }; authUserId?: string }): Promise<BoundRecipients> {
+  const fail: BoundRecipients = { phones: new Set(), emails: new Set(), verified: false };
   try {
     const token = (req.headers.authorization ?? "").replace(/^Bearer\s+/i, "");
     const client = createAuthedSupabaseClient(token);
@@ -232,7 +238,7 @@ async function loadBoundRecipients(req: { headers: { authorization?: string } })
       .from("user_profiles")
       .select("caregiver_phone, caregiver_email, caregivers")
       .maybeSingle();
-    if (error || !data) return { phones: null, emails: null };
+    if (error || !data) return fail;
     const phones = new Set<string>();
     const emails = new Set<string>();
     const add = (phone: unknown, email: unknown) => {
@@ -248,22 +254,20 @@ async function loadBoundRecipients(req: { headers: { authorization?: string } })
         if (cg && typeof cg === "object") add(cg.phone, cg.email);
       }
     }
-    // Invited/linked caregivers are bound recipients too, even before the
-    // profile caregivers list syncs.
-    try {
-      const { data: links } = await client
-        .from("caregiver_links")
-        .select("caregiver_email")
-        .in("status", ["pending", "accepted"]);
-      for (const l of links ?? []) {
-        if (typeof l.caregiver_email === "string") emails.add(l.caregiver_email.toLowerCase());
-      }
-    } catch { /* table may not exist until schema re-run */ }
-    if (phones.size === 0 && emails.size === 0) return { phones: null, emails: null };
-    return { phones, emails };
+    // ACCEPTED links only: a pending invite has not consented to alerts.
+    const { data: links, error: linksError } = await client
+      .from("caregiver_links")
+      .select("caregiver_email")
+      .eq("patient_id", req.authUserId ?? "")
+      .eq("status", "accepted");
+    if (linksError) return fail;
+    for (const l of links ?? []) {
+      if (typeof l.caregiver_email === "string") emails.add(l.caregiver_email.toLowerCase());
+    }
+    return { phones, emails, verified: true };
   } catch (err) {
-    logger.warn({ err }, "Caregiver binding lookup failed; caps-only dispatch");
-    return { phones: null, emails: null };
+    logger.warn({ err }, "Caregiver binding lookup failed; refusing caller-supplied recipients (fail-closed)");
+    return fail;
   }
 }
 
@@ -283,6 +287,9 @@ interface DispatchContact {
   phone?: string; // normalized 233… when valid
   email?: string;
   invalid?: string;
+  /** Server-merged ACCEPTED link: bound by construction, skips the
+   *  caller-supplied recipient binding check. Never set from request data. */
+  trusted?: boolean;
 }
 
 /**
@@ -316,8 +323,18 @@ async function dispatchContacts(args: {
       const have = new Set(args.contacts.map((c) => (c.email ?? "").toLowerCase()));
       for (const l of links ?? []) {
         const email = typeof l.caregiver_email === "string" ? l.caregiver_email.toLowerCase() : "";
-        if (email && !have.has(email)) {
-          args.contacts.push({ name: l.caregiver_name || "Caregiver", email });
+        if (!email) continue;
+        if (have.has(email)) {
+          // Caller named an accepted caregiver: the server-verified link
+          // binds that email even if the profile lookup failed. (Phone on
+          // the same contact stays bound-checked separately — trusted
+          // only waives the check for channels present here: email/push.
+          // To keep that exact, only mark trusted when no phone is set.)
+          for (const c of args.contacts) {
+            if ((c.email ?? "").toLowerCase() === email && !c.phone) c.trusted = true;
+          }
+        } else {
+          args.contacts.push({ name: l.caregiver_name || "Caregiver", email, trusted: true });
           have.add(email);
         }
       }
@@ -339,9 +356,11 @@ async function dispatchContacts(args: {
         const email = contact.email;
         jobs.push(
           (async () => {
-            if (args.bound.emails && !args.bound.emails.has(email.toLowerCase())) {
+            if (!contact.trusted && !args.bound.emails.has(email.toLowerCase())) {
               result.channelStatus.email = "skipped";
-              result.failures.push("recipient_not_a_stored_caregiver");
+              result.failures.push(
+                args.bound.verified ? "recipient_not_a_stored_caregiver" : "recipient_binding_unavailable",
+              );
               return;
             }
             const cap = reserveMessage(args.userId, `email:${email.toLowerCase()}`);
@@ -370,8 +389,11 @@ async function dispatchContacts(args: {
         const phone = contact.phone;
         jobs.push(
           (async () => {
-            if (args.bound.phones && !args.bound.phones.has(phone)) {
-              result.failures.push("recipient_not_a_stored_caregiver");
+            if (!contact.trusted && !args.bound.phones.has(phone)) {
+              result.channelStatus.sms = "skipped";
+              result.failures.push(
+                args.bound.verified ? "recipient_not_a_stored_caregiver" : "recipient_binding_unavailable",
+              );
               return;
             }
             const cap = reserveMessage(args.userId, `sms:${phone}`);
@@ -507,6 +529,13 @@ router.post(
   caregiverLimit,
   asyncHandler(async (req, res) => {
     const body = (req.body ?? {}) as Record<string, unknown>;
+    if (
+      fieldTooLong(body.caregiverName, 120) || fieldTooLong(body.caregiverEmail, 254) ||
+      fieldTooLong(body.caregiverPhone, 25) || fieldTooLong(body.patientName, 120) ||
+      fieldTooLong(body.message, 1000) || fieldTooLong(body.level, 20)
+    ) {
+      return res.status(400).json({ ok: false, error: "invalid_payload", message: "A field is too long (names up to 120 characters, message up to 1000)." });
+    }
     const caregiverName = boundedString(body.caregiverName, 120) ?? "Caregiver";
     const caregiverEmail = boundedString(body.caregiverEmail, 254) ?? undefined;
     const caregiverPhoneRaw = boundedString(body.caregiverPhone, 25) ?? undefined;
@@ -554,7 +583,7 @@ router.post(
     if (result.channels.length === 0) {
       const notConfigured = result.failures.length > 0 && result.failures.every((f) => f.endsWith("not_configured"));
       const capped = result.failures.some((f) => f.endsWith("_cap"));
-      const unbound = result.failures.includes("recipient_not_a_stored_caregiver");
+      const unbound = result.failures.includes("recipient_not_a_stored_caregiver") || result.failures.includes("recipient_binding_unavailable");
       return res.status(notConfigured ? 503 : capped ? 429 : unbound ? 403 : 502).json({
         ok: false,
         error: notConfigured
@@ -569,7 +598,7 @@ router.post(
           : capped
             ? "Alert message limit reached for this account or recipient. Please wait before sending more, or contact your caregiver directly."
             : unbound
-              ? "That recipient is not one of your stored caregivers, so the server will not message them. Add them as a caregiver in the app first."
+              ? "That recipient is not one of your stored or accepted caregivers, so the server will not message them. Add them as a caregiver in the app first (and make sure your caregivers have synced)."
               : "Notification delivery failed.",
         failures: result.failures,
         results: [result],
@@ -596,6 +625,13 @@ router.post(
   emergencyLimit,
   asyncHandler(async (req, res) => {
     const body = (req.body ?? {}) as Record<string, unknown>;
+    if (
+      fieldTooLong(body.patientName, 120) || fieldTooLong(body.message, 1000) ||
+      fieldTooLong(body.readingValue, 200) || fieldTooLong(body.locationAddress, 300) ||
+      (Array.isArray(body.contacts) && body.contacts.length > 50)
+    ) {
+      return res.status(400).json({ ok: false, error: "invalid_payload", message: "A field is too long (name up to 120 characters, message up to 1000, at most 50 contacts listed)." });
+    }
     const patientName = boundedString(body.patientName, 120) ?? "Patient";
     const message = boundedString(body.message, 1000) ?? "Immediate attention required.";
     const readingValue = boundedString(body.readingValue, 200) ?? undefined;
@@ -614,6 +650,8 @@ router.post(
     const parsed: DispatchContact[] = (body.contacts as unknown[]).map((raw) => {
       if (!raw || typeof raw !== "object") return { name: "Emergency contact", invalid: "contact_not_an_object" };
       const c = raw as Record<string, unknown>;
+      if (fieldTooLong(c.name, 120) || fieldTooLong(c.phone, 25) || fieldTooLong(c.email, 254))
+        return { name: "Emergency contact", invalid: "contact_field_too_long" };
       const name = boundedString(c.name, 120) ?? "Emergency contact";
       const phoneRaw = boundedString(c.phone, 25) ?? undefined;
       const email = boundedString(c.email, 254) ?? undefined;
@@ -716,6 +754,9 @@ router.post(
   caregiverLimit,
   asyncHandler(async (req, res) => {
     const body = (req.body ?? {}) as Record<string, unknown>;
+    if (fieldTooLong(body.email, 254) || fieldTooLong(body.name, 120) || fieldTooLong(body.patientName, 120)) {
+      return res.status(400).json({ ok: false, error: "invalid_payload", message: "A field is too long (names up to 120 characters)." });
+    }
     const emailRaw = boundedString(body.email, 254) ?? "";
     const email = emailRaw.trim().toLowerCase();
     const caregiverName = boundedString(body.name, 120) ?? "";
@@ -752,13 +793,14 @@ router.post(
       return res.json({ ok: true, status: "accepted", emailSent: false, message: "This caregiver already accepted and receives in-app alerts." });
     }
     // Free plan = 1 caregiver total (saved contacts + invites). PRO lifts
-    // it; is_pro is client-synced (no server entitlement check yet).
+    // it; entitlement is server-verified (RevenueCat / trigger-pinned
+    // is_pro — never a client-asserted field).
     if (!existing) {
       const { data: prof } = await client
         .from("user_profiles")
-        .select("caregiver_phone, caregiver_email, caregivers, is_pro")
+        .select("caregiver_phone, caregiver_email, caregivers")
         .maybeSingle();
-      if (!prof?.is_pro) {
+      if (!(await hasProEntitlement(req))) {
         const identities = new Set<string>();
         const addId = (phone: unknown, email: unknown) => {
           const e = typeof email === "string" ? email.trim().toLowerCase() : "";

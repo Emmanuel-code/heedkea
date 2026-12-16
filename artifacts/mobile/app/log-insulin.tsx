@@ -28,12 +28,8 @@ export default function LogInsulinScreen() {
   const [notes, setNotes] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
-  const handleSave = async () => {
-    const doseNum = parseFloat(dose);
-    if (!isPlausibleInsulinDose(doseNum)) {
-      Alert.alert("Check the dose", "Please enter an insulin dose between 0.1 and 100 units. If your dose is outside this, check the number and log it in notes with your clinician's guidance.");
-      return;
-    }
+  const doSave = async (doseNum: number) => {
+    if (submitting) return;
     setSubmitting(true);
     // Insulin is its own event — never a 0 mg/dL glucose reading.
     const saved = addHealthEvent({
@@ -52,6 +48,36 @@ export default function LogInsulinScreen() {
     setTimeout(() => {
       router.back();
     }, 500);
+  };
+
+  const handleSave = async () => {
+    if (submitting) return;
+    // Strict parse: parseFloat("10abc") === 10 and parseFloat("1e2") === 100
+    // would silently log a dose the user did not type.
+    const trimmed = dose.trim();
+    if (!/^\d+(\.\d+)?$/.test(trimmed)) {
+      Alert.alert("Check the dose", "Please enter the dose as a plain number of units, e.g. 10 or 10.5 — no letters or symbols.");
+      return;
+    }
+    const doseNum = Number(trimmed);
+    if (!isPlausibleInsulinDose(doseNum)) {
+      Alert.alert("Check the dose", "Please enter an insulin dose between 0.1 and 100 units. If your dose is outside this, check the number and log it in notes with your clinician's guidance.");
+      return;
+    }
+    // Large single doses get an explicit confirm — a stray extra digit
+    // (100 instead of 10) must not log silently.
+    if (doseNum > 30) {
+      Alert.alert(
+        "Large dose — is this right?",
+        `${doseNum} units is a large single insulin dose. Only log it if that is exactly what you took, as prescribed. If it was a typo, go back and correct it.`,
+        [
+          { text: "Correct it", style: "cancel" },
+          { text: `Yes, log ${doseNum} units`, style: "destructive", onPress: () => doSave(doseNum) },
+        ]
+      );
+      return;
+    }
+    doSave(doseNum);
   };
 
   const types = [

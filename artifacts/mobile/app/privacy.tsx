@@ -14,7 +14,7 @@ export default function PrivacyPolicyScreen() {
   const sections = [
     {
       title: "1. Information We Collect",
-      body: "HEEDKEA stores health data you enter or scan: glucose and blood pressure readings, medication schedules, symptoms, lab documents and photos you upload, voice recordings you make for voice logging, and profile details such as your name, age, condition, and caregiver contact details. If you use SOS, HEEDKEA accesses your device location at that moment to include it in the emergency message. HEEDKEA is for adults aged 18 and over.",
+      body: "HEEDKEA is provided by its developer (the data controller for account and cloud data), contactable at heedkea@gmail.com. HEEDKEA stores health data you enter or scan: glucose and blood pressure readings, medication schedules, symptoms, lab documents and photos you upload, voice recordings you make for voice logging, and profile details such as your name, age, condition, and caregiver contact details. If you use SOS, HEEDKEA accesses your device location at that moment to include it in the emergency message. HEEDKEA is for adults aged 18 and over.",
     },
     {
       title: "2. Where Your Data Goes (Third Parties)",
@@ -34,7 +34,7 @@ export default function PrivacyPolicyScreen() {
     },
     {
       title: "6. Data Retention and Deletion",
-      body: "Local data stays on your device until you delete it in Settings or uninstall the app. No account means your data exists only on that phone: it does not move to a new phone by itself, so export a backup or create a cloud account before changing phones. If you have a cloud account, signing in on a new phone restores your synced records; your PIN is per-device and must be set again on the new phone. HEEDKEA PRO is restored separately: sign in with the same Google Play (or Apple ID) account you subscribed with and tap Restore Purchases. Deleting your account in Settings deletes your cloud health records and local data; if any part of deletion fails, the app will tell you. You may also email us to request deletion of any remaining account data, and we will complete it within 30 days.",
+      body: "Local data stays on your device until you delete it in Settings or uninstall the app. No account means your data exists only on that phone: it does not move to a new phone by itself, so export a backup or create a cloud account before changing phones. If you have a cloud account, signing in on a new phone restores your synced records; your PIN is per-device and must be set again on the new phone. HEEDKEA PRO is restored separately: sign in with the same Google Play (or Apple ID) account you subscribed with and tap Restore Purchases. Cloud records are kept until you delete your account or ask us to delete them; caregiver push-notification tokens and alert delivery history are kept while the caregiver link exists and are deleted with the account. AI providers (Groq, Google Gemini) process the text, audio, or images you submit to produce the response you asked for, under their own retention policies; HEEDKEA does not keep copies of submitted audio or images on its server. Subscription and purchase records are kept by Google Play / the App Store and RevenueCat as required for billing and tax, even after account deletion — deleting your HEEDKEA account does not cancel a store subscription, so cancel it in the store first if you no longer want it. Backups you export are under your control. Deleting your account in Settings deletes your cloud health records and local data; if any part of deletion fails, the app will tell you. You can also request deletion without the app via the Delete Account web page linked from the store listing, or by emailing heedkea@gmail.com from your account email; we will complete verified requests within 30 days.",
     },
     {
       title: "7. Medical Disclaimer",
@@ -54,7 +54,7 @@ export default function PrivacyPolicyScreen() {
     },
     {
       title: "11. Contact Us",
-      body: "For privacy-related questions or data deletion requests, contact us at heedkea@gmail.com.",
+      body: "Data controller: the HEEDKEA developer. For privacy-related questions, data access, or deletion requests, contact heedkea@gmail.com. We respond within 30 days.",
     },
   ];
 

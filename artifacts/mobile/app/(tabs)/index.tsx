@@ -1453,7 +1453,7 @@ export default function DashboardScreen() {
 
         {/* ── Condition-specific cards stacked vertically for responsiveness ── */}
         <View style={{ gap: 16 }}>
-          {cards.includes("risk_prediction") && (
+          {cards.includes("trend_summary") && (
             <RiskCard condition={condition ?? "other"} riskLevel={riskLevel} accentColor={accentColor} />
           )}
           {cards.includes("insulin_reminder") && (

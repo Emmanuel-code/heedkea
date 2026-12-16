@@ -24,6 +24,14 @@ export interface PinSaveResult {
 }
 
 export async function savePinVerified(hashedPin: string): Promise<PinSaveResult> {
+  if (!/^v[23]\$/.test(hashedPin)) {
+    // Never a plaintext fallback: if it is not a salted hash, store nothing.
+    return {
+      ok: false,
+      usedFallback: false,
+      message: "Your PIN could not be saved securely on this device, so no PIN lock was turned on. Please try again.",
+    };
+  }
   await savePIN(hashedPin).catch(() => {});
   const readBack = await getPIN().catch(() => null);
   if (readBack === hashedPin) {

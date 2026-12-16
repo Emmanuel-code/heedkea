@@ -6,9 +6,17 @@ const PIN_KEY = 'heedkea_user_pin';
 const API_KEY_SECURE_KEY = 'heedkea_api_key';
 
 export async function savePIN(pin: string): Promise<void> {
+  // Only a salted hash may ever be stored — refuse plaintext outright so no
+  // caller/fallback can persist the PIN itself (audit: plaintext PIN).
+  if (!/^v[23]\$/.test(pin)) {
+    throw new Error('Refusing to store a PIN that is not a salted hash.');
+  }
   try {
     if (Platform.OS === 'web') {
-      await AsyncStorage.setItem(PIN_KEY, pin);
+      // Web has no SecureStore; AsyncStorage there is plain localStorage.
+      // Throw so lib/pinStorage takes its verified fallback AND warns the
+      // user it is stored less securely, instead of claiming secure storage.
+      throw new Error('SecureStore unavailable on web');
     } else {
       await SecureStore.setItemAsync(PIN_KEY, pin);
     }
@@ -49,6 +57,8 @@ export async function deletePIN(): Promise<void> {
 export async function saveSecure(key: string, value: string): Promise<void> {
   try {
     if (Platform.OS === 'web') {
+      // Not secure storage on web (plain localStorage) — say so in logs.
+      console.warn(`[secureStorage] web fallback: "${key}" stored in AsyncStorage, not secure storage.`);
       await AsyncStorage.setItem(`heedkea_secure_${key}`, value);
     } else {
       await SecureStore.setItemAsync(`heedkea_secure_${key}`, value);

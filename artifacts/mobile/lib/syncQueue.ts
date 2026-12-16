@@ -31,13 +31,22 @@ export type SyncOperation = {
   retryCount: number;
   status: "pending" | "failed";
   lastError?: string;
+  /** Earliest time the next attempt may run (exponential backoff). */
+  nextRetryAt?: number;
 };
+
+/** Backoff before retry N: 30s, 60s, 120s … capped at 30 minutes. Pure. */
+export function syncRetryDelayMs(retryCount: number): number {
+  return Math.min(30 * 60 * 1000, 30_000 * Math.pow(2, Math.max(0, retryCount - 1)));
+}
 
 export interface SyncQueueStatus {
   pending: number;
   failed: number;
   total: number;
   failedOperations: SyncOperation[];
+  /** Earliest backoff expiry among queued ops, for scheduling a retry. */
+  nextRetryAt?: number;
 }
 
 const QUEUE_KEY = "heedkea_sync_queue";
@@ -81,7 +90,13 @@ async function readQueueRaw(): Promise<SyncOperation[]> {
         Boolean(op) && typeof op === "object" && typeof (op as SyncOperation).id === "string"
     );
   } catch {
-    await AsyncStorage.setItem(CORRUPT_BACKUP_KEY, raw).catch(() => {});
+    // Preserve the corrupt blob for recovery; never overwrite an earlier
+    // preserved blob with a newer one (both may hold unsynced records).
+    const existing = await AsyncStorage.getItem(CORRUPT_BACKUP_KEY).catch(() => null);
+    if (existing !== raw) {
+      const key = existing ? `${CORRUPT_BACKUP_KEY}_${Date.now()}` : CORRUPT_BACKUP_KEY;
+      await AsyncStorage.setItem(key, raw).catch(() => {});
+    }
     return [];
   }
 }
@@ -108,12 +123,16 @@ export async function addToSyncQueue(
     const key = dedupeKey(op);
     if (key) {
       const existing = queue.find(
-        (queued) => queued.status === "pending" && dedupeKey(queued) === key && opOwner(queued) === ownerId
+        (queued) => dedupeKey(queued) === key && opOwner(queued) === ownerId
       );
       if (existing) {
-        // Newest data wins; id/retryCount preserved for the processor.
+        // Newest data wins; id preserved for the processor. A fresh edit
+        // re-arms a failed op (its stale copy must not resurrect later and
+        // overwrite this edit when failed ops are retried).
         existing.data = op.data;
         existing.timestamp = Date.now();
+        existing.status = "pending";
+        existing.nextRetryAt = undefined;
         await writeQueue(queue);
         return existing;
       }
@@ -139,10 +158,12 @@ export async function addToSyncQueue(
  */
 export async function getSyncQueue(ownerId?: string): Promise<SyncOperation[]> {
   const queue = await readQueueRaw();
+  const now = Date.now();
   return queue.filter(
     (op) =>
       op.status === "pending" &&
       (op.retryCount ?? 0) < MAX_SYNC_RETRIES &&
+      (!op.nextRetryAt || op.nextRetryAt <= now) &&
       (ownerId === undefined || opOwner(op) === ownerId)
   );
 }
@@ -161,7 +182,11 @@ export async function getSyncQueueStatus(): Promise<SyncQueueStatus> {
   const queue = await readQueueRaw();
   const failedOperations = queue.filter((op) => op.status === "failed");
   const pending = queue.filter((op) => op.status === "pending").length;
-  return { pending, failed: failedOperations.length, total: queue.length, failedOperations };
+  const retryTimes = queue.map((op) => op.nextRetryAt).filter((t): t is number => !!t && t > Date.now());
+  return {
+    pending, failed: failedOperations.length, total: queue.length, failedOperations,
+    nextRetryAt: retryTimes.length ? Math.min(...retryTimes) : undefined,
+  };
 }
 
 export async function removeFromSyncQueue(id: string): Promise<void> {
@@ -188,6 +213,7 @@ export async function incrementRetryCount(
       updated = {
         ...op,
         retryCount,
+        nextRetryAt: Date.now() + syncRetryDelayMs(retryCount),
         status: retryCount >= MAX_SYNC_RETRIES ? "failed" : "pending",
         lastError:
           error instanceof Error ? error.message : error ? String(error) : op.lastError,
@@ -204,17 +230,25 @@ export async function getFailedOperations(): Promise<SyncOperation[]> {
   return queue.filter((op) => op.status === "failed");
 }
 
-/** Re-arm failed ops (e.g. after connectivity/account is restored). */
-export async function retryFailedOperations(): Promise<number> {
+/**
+ * Re-arm failed ops whose backoff has elapsed (called on init / back
+ * online / sign-in by the queue processor, so failed is never permanently
+ * dead). Owner-scoped when `ownerId` is given: another account's failed
+ * ops are never re-armed for upload under this account.
+ */
+export async function retryFailedOperations(ownerId?: string): Promise<number> {
   return withQueueLock(async () => {
     const queue = await readQueueRaw();
+    const now = Date.now();
     let rearmed = 0;
     const next = queue.map((op) => {
       if (op.status !== "failed") return op;
+      if (ownerId !== undefined && opOwner(op) !== ownerId) return op;
+      if (op.nextRetryAt && op.nextRetryAt > now) return op; // still backing off
       rearmed += 1;
-      return { ...op, status: "pending" as const, retryCount: 0, lastError: undefined };
+      return { ...op, status: "pending" as const, retryCount: 0, lastError: undefined, nextRetryAt: undefined };
     });
-    await writeQueue(next);
+    if (rearmed) await writeQueue(next);
     return rearmed;
   });
 }

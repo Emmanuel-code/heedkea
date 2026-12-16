@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { asyncHandler, requireAuth } from "../lib/security.js";
+import { asyncHandler, rateLimit, requireAuth } from "../lib/security.js";
 import { createAuthedSupabaseClient, createServiceSupabaseClient } from "../lib/supabase.js";
 
 const router = Router();
@@ -12,23 +12,44 @@ const router = Router();
  * Arkesel balance. Phone sign-in codes are Supabase Auth's job; those
  * paths now 404 like any unknown route.
  *
- * Deletion completeness:
- * - With SUPABASE_SERVICE_ROLE_KEY set: every row the user owns is deleted
- *   with the service-role client (health tables, shop inventory, shops,
- *   profile) and the Supabase auth user itself is removed via the Admin
- *   API. Response ok:true only if all of that succeeded.
- * - Without it: rows are deleted RLS-scoped to the caller's JWT (health
- *   tables, own shops + their inventory, profile), but the auth identity
- *   cannot be removed from here. The response is an honest partial:
- *   ok:false, partial:true, remaining:["auth_user", ...]. HTTP stays 200
- *   because the health data IS gone and the client should still wipe local
- *   data; row-deletion failures are 502 so the client stops and retries.
+ * Deletion completeness (audit P0 — ALL user tables, not just health):
+ * health_events, caregiver_links (as patient AND as caregiver),
+ * alert_deliveries (as patient AND as caregiver), push_tokens, shops +
+ * inventory, the five health tables, profile, then the auth user.
+ * - With SUPABASE_SERVICE_ROLE_KEY set: all of the above + auth user via
+ *   Admin API. ok:true only if everything succeeded.
+ * - Without it: RLS-scoped deletes (schema grants own-row delete on
+ *   alert_deliveries/caregiver_links for this), auth identity remains —
+ *   honest partial, HTTP 200 so the client still wipes local data;
+ *   row failures are 502 so the client stops and retries.
+ *
+ * Re-auth: a Supabase access token alone cannot prove recent password
+ * entry (iat is just token issue; silent refresh keeps it fresh), so
+ * recent-auth MUST be enforced client-side before calling this (re-enter
+ * password/PIN in Settings — client slice). Server-side we accept an
+ * optional explicit confirmation ({confirm:"DELETE"} body or
+ * X-Confirm-Delete: DELETE header); when sent it must match. It is not
+ * yet required because the shipped client sends neither — requiring it
+ * now would break deletion entirely. Tighten to required once the
+ * client sends it.
  */
 router.delete(
   "/auth/account",
   requireAuth("Sign in required to delete your account."),
+  rateLimit({ windowMs: 60 * 60 * 1000, maxAuthed: 5, message: "Too many deletion attempts. Please wait and try again." }),
   asyncHandler(async (req, res) => {
     const userId = req.authUserId!;
+    const confirmBody = (req.body as { confirm?: unknown } | undefined)?.confirm;
+    const confirmHeader = req.headers["x-confirm-delete"];
+    if (
+      (confirmBody !== undefined && confirmBody !== "DELETE") ||
+      (confirmHeader !== undefined && confirmHeader !== "DELETE")
+    ) {
+      return res.status(400).json({
+        ok: false, error: "confirmation_mismatch",
+        message: "Account deletion was not confirmed. Nothing was deleted.",
+      });
+    }
     const token = (req.headers.authorization ?? "").replace(/^Bearer\s+/i, "");
     const serviceClient = createServiceSupabaseClient();
     const client = serviceClient ?? createAuthedSupabaseClient(token);
@@ -53,7 +74,19 @@ router.delete(
       if (shopsError) failures.push("shops");
     }
 
-    const tables = ["glucose_readings", "bp_readings", "symptom_entries", "medications", "alerts"];
+    // Alert history first (FK to caregiver_links), then links both ways.
+    for (const column of ["patient_id", "caregiver_user_id"] as const) {
+      const { error } = await client.from("alert_deliveries").delete().eq(column, userId);
+      if (error && !failures.includes("alert_deliveries")) failures.push("alert_deliveries");
+    }
+    for (const column of ["patient_id", "caregiver_user_id"] as const) {
+      const { error } = await client.from("caregiver_links").delete().eq(column, userId);
+      if (error && !failures.includes("caregiver_links")) failures.push("caregiver_links");
+    }
+    const tables = [
+      "glucose_readings", "bp_readings", "symptom_entries", "medications",
+      "alerts", "health_events", "push_tokens",
+    ];
     for (const table of tables) {
       const { error } = await client.from(table).delete().eq("user_id", userId);
       if (error) failures.push(table);
@@ -93,8 +126,8 @@ router.delete(
         remaining,
         authUserDeleted,
         message: serviceClient
-          ? "Health records, shops and profile deleted, but the sign-in identity could not be removed. Contact support to finish deletion."
-          : "Health records, shops and profile deleted. The sign-in identity could not be removed automatically (server admin key SUPABASE_SERVICE_ROLE_KEY not configured) — contact support to finish deletion.",
+          ? "Health records, caregiver links, alert history, push tokens, shops and profile deleted, but the sign-in identity could not be removed. Contact support to finish deletion."
+          : "Health records, caregiver links, alert history, push tokens, shops and profile deleted. The sign-in identity could not be removed automatically (server admin key SUPABASE_SERVICE_ROLE_KEY not configured) — contact support to finish deletion.",
       });
     }
     return res.json({

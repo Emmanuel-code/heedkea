@@ -246,7 +246,7 @@ export default function PaywallScreen() {
         {/* Mandatory Apple 3.1.2 & Google Subscriptions Disclosure & Legal Links */}
         <View style={styles.legalFooter}>
           <Text style={styles.legalDisclosure}>
-            Payment will be charged to your Apple ID / Google Play account at confirmation of purchase. Subscription automatically renews unless cancelled at least 24 hours before the end of the current period. Manage or cancel your subscription anytime in your account settings.
+            HEEDKEA is a personal tracking and information tool. It does not diagnose, predict, or treat any condition. Payment will be charged to your Apple ID / Google Play account at confirmation of purchase. Subscription automatically renews unless cancelled at least 24 hours before the end of the current period. Manage or cancel your subscription anytime in your account settings.
           </Text>
           <View style={styles.legalLinksRow}>
             <TouchableOpacity onPress={() => router.push("/terms" as any)} accessibilityRole="link" accessibilityLabel="Terms of Use" style={styles.legalLinkBtn}>

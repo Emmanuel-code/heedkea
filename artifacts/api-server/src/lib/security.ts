@@ -1,5 +1,6 @@
 import type { NextFunction, Request, RequestHandler, Response } from "express";
-import { verifySupabaseJwt } from "./supabase.js";
+import { createAuthedSupabaseClient, verifySupabaseJwt } from "./supabase.js";
+import { logger } from "./logger.js";
 
 /**
  * Shared security primitives: auth, rate limiting, validation, escaping.
@@ -9,11 +10,10 @@ import { verifySupabaseJwt } from "./supabase.js";
  *   SMS/email alerts need an account; local-mode users get an honest 401
  *   and must use the on-device WhatsApp/SMS compose fallback. There is no
  *   anonymous or shared-secret path — that was the SMS cannon.
- * - AI proxy: JWT preferred (higher limits, keyed by user id). The app's
- *   local mode has no account, so a documented anonymous path remains with
- *   strict per-IP caps and small payloads so local-mode AI keeps working
- *   without handing out an open LLM proxy. If an Authorization header IS
- *   sent it must be valid — a bad token is a 401, never a silent downgrade.
+ * - AI proxy: JWT REQUIRED on every route (audit P0 — the former anonymous
+ *   path was an open LLM/vision proxy billed to the server keys; local-mode
+ *   users must sign in to use AI). PRO features additionally require a
+ *   server-verified entitlement (requirePro below).
  */
 
 declare global {
@@ -21,6 +21,8 @@ declare global {
   namespace Express {
     interface Request {
       authUserId?: string;
+      authUserEmail?: string | null;
+      authEmailConfirmed?: boolean;
     }
   }
 }
@@ -54,35 +56,88 @@ export function requireAuth(message = "Sign in required. Server alerts need an a
       return;
     }
     req.authUserId = result.user.id;
+    req.authUserEmail = result.user.email ?? null;
+    req.authEmailConfirmed = Boolean(result.user.email_confirmed_at);
     next();
   };
 }
 
-/** JWT if presented (must be valid); anonymous otherwise. AI routes only. */
-export function optionalAuth(): RequestHandler {
-  return async (req: Request, res: Response, next: NextFunction) => {
-    const token = bearerToken(req);
-    if (!token) {
-      next();
-      return;
-    }
-    const result = await verifySupabaseJwt(token);
-    if (!result.ok) {
-      // A presented-but-invalid token must not silently become anonymous.
-      // If Supabase is unconfigured server-side, fall through to the strict
-      // anonymous caps rather than breaking local-mode AI entirely.
-      if (result.reason === "invalid") {
-        res.status(401).json({
-          ok: false,
-          error: "unauthorized",
-          message: "Your session has expired. Sign in again.",
-        });
-        return;
+// ─── PRO entitlement (server-verified, never client-asserted) ───────────────
+// Source of truth, in order:
+//  1. RevenueCat REST (authoritative) when REVENUECAT_SECRET_API_KEY is set
+//     server-side. The app configures RevenueCat with appUserID = Supabase
+//     user id (lib/purchases.ts logIn), so the subscriber lookup is keyed
+//     by the JWT user id. Entitlement id "pro" must be active/unexpired.
+//  2. user_profiles.is_pro — trustworthy ONLY because supabase_schema.sql
+//     pins that column with a trigger (clients cannot set it; service role
+//     / dashboard only). Until that schema is re-run in Supabase AND a
+//     RevenueCat webhook (or the secret key above) writes entitlement
+//     server-side, is_pro may be stale/false for real subscribers — see
+//     the schema header. A client-sent isPro/is_pro field is NEVER read.
+const proCache = new Map<string, { pro: boolean; expiresAt: number }>();
+const PRO_CACHE_MS = 5 * 60 * 1000;
+
+export async function hasProEntitlement(req: Request): Promise<boolean> {
+  const userId = req.authUserId;
+  if (!userId) return false;
+  const cached = proCache.get(userId);
+  if (cached && Date.now() < cached.expiresAt) return cached.pro;
+  let pro: boolean | null = null;
+  const rcKey = process.env.REVENUECAT_SECRET_API_KEY;
+  if (rcKey) {
+    try {
+      const resp = await fetchWithTimeout(
+        `https://api.revenuecat.com/v1/subscribers/${encodeURIComponent(userId)}`,
+        { headers: { Authorization: `Bearer ${rcKey}`, "Content-Type": "application/json" } },
+        6_000,
+      );
+      if (resp.ok) {
+        const data: unknown = await resp.json().catch(() => null);
+        const ent = (data as { subscriber?: { entitlements?: Record<string, { expires_date?: string | null }> } })
+          ?.subscriber?.entitlements?.pro;
+        pro = Boolean(ent && (!ent.expires_date || Date.parse(ent.expires_date) > Date.now()));
+      } else {
+        logger.warn({ status: resp.status }, "RevenueCat entitlement lookup rejected; falling back to is_pro");
       }
-      next();
+    } catch (err) {
+      logger.warn({ err }, "RevenueCat entitlement lookup failed; falling back to is_pro");
+    }
+  }
+  if (pro === null) {
+    try {
+      const token = bearerToken(req);
+      if (!token) return false;
+      const { data, error } = await createAuthedSupabaseClient(token)
+        .from("user_profiles")
+        .select("is_pro")
+        .eq("id", userId)
+        .maybeSingle();
+      pro = !error && data?.is_pro === true;
+    } catch {
+      pro = false; // fail closed
+    }
+  }
+  if (proCache.size > 10_000) proCache.clear();
+  proCache.set(userId, { pro, expiresAt: Date.now() + PRO_CACHE_MS });
+  return pro;
+}
+
+/** Require a server-verified PRO entitlement. Must run after requireAuth. */
+export function requirePro(feature = "This AI feature"): RequestHandler {
+  return async (req: Request, res: Response, next: NextFunction) => {
+    if (!req.authUserId) {
+      res.status(401).json({ ok: false, error: "unauthorized", message: "Sign in to use AI features." });
       return;
     }
-    req.authUserId = result.user.id;
+    if (!(await hasProEntitlement(req))) {
+      res.status(403).json({
+        ok: false,
+        success: false,
+        error: "pro_required",
+        message: `${feature} is a HEEDKEA PRO feature. Upgrade to PRO to use it.`,
+      });
+      return;
+    }
     next();
   };
 }
@@ -195,6 +250,11 @@ export function boundedString(value: unknown, maxLength: number): string | null 
   const trimmed = value.trim();
   if (trimmed.length === 0) return null;
   return trimmed.slice(0, maxLength);
+}
+
+/** True when a present string field exceeds its cap (reject, don't truncate). */
+export function fieldTooLong(value: unknown, maxLength: number): boolean {
+  return typeof value === "string" && value.trim().length > maxLength;
 }
 
 export function isValidEmail(value: string): boolean {
