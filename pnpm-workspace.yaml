@@ -31,6 +31,10 @@ minimumReleaseAgeExclude: []
 
 packages:
   - artifacts/*
+  # Dead-weight artifacts intentionally dropped from the lockfile; excluding
+  # them here keeps `pnpm install --frozen-lockfile` (Render/CI) in sync.
+  - '!artifacts/mockup-sandbox'
+  - '!artifacts/shop-portal'
   - lib/*
   - lib/integrations/*
   - scripts
