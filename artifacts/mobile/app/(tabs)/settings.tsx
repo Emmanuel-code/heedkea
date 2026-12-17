@@ -1077,6 +1077,27 @@ export default function SettingsScreen() {
         },
       ],
     },
+    {
+      title: "About",
+      items: [
+        {
+          label: "About HEEDKEA",
+          value: "Meet Emmanuel — developer & nurse",
+          icon: "heart",
+          iconColor: colors.destructive,
+          onPress: () => {
+            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+            router.push("/about" as any);
+          },
+        },
+        {
+          label: "Version",
+          value: "HEEDKEA v1.0.1 · Track. Notice. Stay Prepared.",
+          icon: "information-circle",
+          iconColor: colors.primary,
+        },
+      ],
+    },
   ];
 
   return (
@@ -1423,7 +1444,7 @@ export default function SettingsScreen() {
         </TouchableOpacity>
 
         <Text style={[styles.version, { color: colors.mutedForeground }]}>
-          HEEDKEA v1.0.0 · Track. Notice. Stay Prepared.
+          HEEDKEA v1.0.1 · Track. Notice. Stay Prepared.
         </Text>
       </ScrollView>
       </KeyboardAvoidingView>
