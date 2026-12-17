@@ -243,6 +243,8 @@ export interface AppState {
   lastSyncedAt: number | null;
   syncEnabled: boolean;
   isPro: boolean;
+  /** Promo-code unlock for the signed-in account (separate from store PRO). */
+  promoPro: boolean;
   /** True only with a signed-in account: automatic caregiver alerts can send. */
   automaticAlertsAvailable: boolean;
   /** Plain warning for local-mode users, for caregiver/settings screens. */
@@ -356,6 +358,8 @@ interface AppContextType extends AppState {
   /** Distinct failure codes: unavailable vs nothing-to-restore vs cancelled. */
   purchasePro: (pack: any) => Promise<PurchaseOutcome>;
   restorePro: () => Promise<PurchaseOutcome>;
+  /** Redeem a developer promo code; unlocks PRO for this account. */
+  redeemPromoCode: (code: string) => Promise<{ ok: boolean; message: string }> ;
   setGlucoseUnit: (unit: GlucoseUnit) => void;
   setEnvMode: (mode: EnvMode) => void;
   exportDataAsCSV: () => Promise<void>;
@@ -424,6 +428,7 @@ const defaultState: AppState = {
   lastSyncedAt: null,
   syncEnabled: true,
   isPro: false,
+  promoPro: false,
   automaticAlertsAvailable: false,
   automaticAlertsWarning:
     "Automatic caregiver alerts need a HEEDKEA account. Without one, HEEDKEA prepares a WhatsApp/SMS message for you to press Send yourself — nobody is alerted until you do.",
@@ -587,7 +592,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         const purchases = require("@/lib/purchases");
         purchases.revalidatePro().then(async (isPro: boolean | null) => {
           if (typeof isPro === "boolean") {
-            setState((p) => ({ ...p, isPro }));
+            setState((p) => ({ ...p, isPro: isPro || p.promoPro }));
             await purchases.persistProState(isPro).catch(() => { });
           }
         }).catch(() => { });
@@ -602,7 +607,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         "isOnboarded", "isAuthenticated", "condition", "phoneNumber", "profile",
         "glucoseReadings", "healthEvents", "bpReadings", "symptomEntries", "medications", "alerts",
         "apiMode", "apiKey", "tourCompleted", "userRole", "agents",
-        "authMode", "cloudUserId", "lastSyncedAt", "syncEnabled", "isPro", "envMode", EMERGENCY_COUNTRY_STORAGE_KEY, BACKUP_LAST_EXPORT_KEY,
+        "authMode", "cloudUserId", "lastSyncedAt", "syncEnabled", "isPro", "promoProAccountId", "envMode", EMERGENCY_COUNTRY_STORAGE_KEY, BACKUP_LAST_EXPORT_KEY,
       ];
       // Load local cache + check Supabase session in parallel
       const [results, { data: sessionData }] = await Promise.all([
@@ -676,6 +681,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       updates.lastBackupExportAt = safeParse(data[BACKUP_LAST_EXPORT_KEY], null);
       updates.syncEnabled = safeParse(data.syncEnabled, true);
       updates.isPro = safeParse(data.isPro, false);
+      // Promo unlock is tied to the account that redeemed it.
+      const sessionUserId = sessionData.session?.user?.id ?? null;
+      updates.promoPro = Boolean(data.promoProAccountId && sessionUserId && data.promoProAccountId === sessionUserId);
+      if (updates.promoPro) updates.isPro = true;
       // Emergency country: the user's saved choice wins; otherwise
       // derive from device locale/region, then timezone. Never from
       // a phone number or login method.
@@ -833,17 +842,34 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         await purchases.initPurchases(updates.cloudUserId || undefined).catch(() => false);
         const persisted = await purchases.loadPersistedPro().catch(() => null);
         if (typeof persisted === "boolean") {
-          setState((p) => ({ ...p, isPro: persisted }));
+          setState((p) => ({ ...p, isPro: persisted || p.promoPro }));
         }
         const revalidated = await purchases.revalidatePro().catch(() => null);
         if (typeof revalidated === "boolean") {
-          setState((p) => ({ ...p, isPro: revalidated }));
+          setState((p) => ({ ...p, isPro: revalidated || p.promoPro }));
           await purchases.persistProState(revalidated).catch(() => { });
         }
         purchases.subscribeProChanges((isPro: boolean) => {
-          setState((p) => ({ ...p, isPro }));
+          setState((p) => ({ ...p, isPro: isPro || p.promoPro }));
           purchases.persistProState(isPro).catch(() => { });
         });
+        // Promo status from server (new phone/reinstall): only ever
+        // grants here; a failed check keeps the cached state.
+        try {
+          const { getApiUrl } = require("@/lib/aiClient");
+          const apiUrl = getApiUrl();
+          const { data: sess } = await supabase.auth.getSession();
+          if (apiUrl && sess.session?.access_token) {
+            const res = await fetch(`${apiUrl}/api/promo/status`, {
+              headers: { Authorization: `Bearer ${sess.session.access_token}` },
+            });
+            const body: any = await res.json().catch(() => null);
+            if (res.ok && body?.promoPro === true) {
+              await AsyncStorage.setItem("promoProAccountId", sess.session.user.id).catch(() => {});
+              setState((p) => ({ ...p, promoPro: true, isPro: true }));
+            }
+          }
+        } catch { /* offline/unconfigured: cached promo state stands */ }
       } catch (e) {
         console.warn("Purchases init failed", e);
       }
@@ -1723,7 +1749,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       await AsyncStorage.multiRemove(["isAuthenticated", "cloudUserId", "syncEnabled", "authMode", "lastSyncedAt", "expoPushToken"]).catch(() => { });
       setState((p) => ({
         ...p, isAuthenticated: false, authMode: "local", syncEnabled: false,
-        cloudUserId: null, automaticAlertsAvailable: false,
+        cloudUserId: null, automaticAlertsAvailable: false, promoPro: false, isPro: p.promoPro ? false : p.isPro,
         automaticAlertsWarning: defaultState.automaticAlertsWarning,
         localBackupWarning: defaultState.localBackupWarning,
       }));
@@ -1762,7 +1788,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       "isAuthenticated", "isOnboarded", "condition", "cloudUserId", "phoneNumber",
       "syncEnabled", "lastSyncedAt", "authMode", "profile", "glucoseReadings",
       "healthEvents", "bpReadings", "symptomEntries", "medications", "alerts",
-      "latestA1C", "isPro", "tourCompleted", "userRole", "agents", "emergencyIncidents",
+      "latestA1C", "isPro", "promoProAccountId", "tourCompleted", "userRole", "agents", "emergencyIncidents",
       "pinAttempts", "pinLockoutUntil", "heedkea_tombstones", "emergencyDispatchDedupeV1", EMERGENCY_COUNTRY_STORAGE_KEY,
       "healthkitImportedSampleIds", "biometricsEnabled", "hydrationEntries",
       "labResultsHistory", "burnoutEntries", "expoPushToken", "passwordResetPendingV1",
@@ -1877,6 +1903,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       medications: [],
       alerts: [],
       isPro: false,
+      promoPro: false,
       isLocked: false,
       pendingSyncCount: 0,
     }));
@@ -2003,7 +2030,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       await persistProState(!!status.isPro).catch(() => { });
       setState(p => ({
         ...p,
-        isPro: status.isPro,
+        isPro: status.isPro || p.promoPro,
         profile: {
           ...p.profile,
           subscriptionType: status.type,
@@ -2032,7 +2059,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       await persistProState(!!status.isPro).catch(() => { });
       setState(p => ({
         ...p,
-        isPro: status.isPro,
+        isPro: status.isPro || p.promoPro,
         profile: {
           ...p.profile,
           subscriptionType: status.type,
@@ -2051,6 +2078,35 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       // "Subscriptions unavailable in this build" must not be reported
       // as "nothing to restore" (see lib/purchaseResult.ts).
       return classifyPurchaseFailure(e, "restore");
+    }
+  }, []);
+
+  const redeemPromoCode = useCallback(async (code: string): Promise<{ ok: boolean; message: string }> => {
+    const { normalizePromoCode, promoErrorMessage, PROMO_PRO_STORAGE_KEY } = require("@/lib/promoCode");
+    const normalized = normalizePromoCode(code);
+    if (!normalized) return { ok: false, message: "That promo code is not valid. Check it and try again." };
+    const { data: sess } = await supabase.auth.getSession().catch(() => ({ data: { session: null } }));
+    if (!sess.session?.access_token) {
+      return { ok: false, message: "Sign in first, then enter your promo code. Promo PRO is tied to your HEEDKEA account." };
+    }
+    const { getApiUrl } = require("@/lib/aiClient");
+    const apiUrl = getApiUrl();
+    if (!apiUrl) return { ok: false, message: "Promo codes are not available in this build yet." };
+    try {
+      const res = await fetch(`${apiUrl}/api/promo/redeem`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${sess.session.access_token}` },
+        body: JSON.stringify({ code: normalized }),
+      });
+      const body: any = await res.json().catch(() => null);
+      if (!res.ok || body?.ok !== true) {
+        return { ok: false, message: promoErrorMessage(res.status, body?.message) };
+      }
+      await AsyncStorage.setItem(PROMO_PRO_STORAGE_KEY, sess.session.user.id).catch(() => {});
+      setState((p) => ({ ...p, promoPro: true, isPro: true }));
+      return { ok: true, message: body.alreadyRedeemed ? "Promo PRO was already active on this account." : "HEEDKEA PRO unlocked with your promo code." };
+    } catch {
+      return { ok: false, message: "Promo code could not be checked right now. Check your connection and try again." };
     }
   }, []);
 
@@ -2394,7 +2450,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setAuthMode, setPin, lock, unlock,
     setCloudUserId, setSyncEnabled, syncToCloud, restoreFromCloud,
     completeAccountSignIn, clearPasswordReset, clearAuthLinkError, dismissPinSetup,
-    setIsPro, purchasePro, restorePro, setGlucoseUnit, setEnvMode,
+    setIsPro, purchasePro, restorePro, redeemPromoCode, setGlucoseUnit, setEnvMode,
     exportDataAsCSV, exportBackup, importBackup, processVoiceCommand, broadcastEmergency,
     syncHealthData, getForecast, analyzeDocument,
   };

@@ -109,7 +109,7 @@ export default function SettingsScreen() {
     resetTour, userRole, setUserRole, agents,
     authMode, cloudUserId, lastSyncedAt, syncEnabled, isSyncing,
     setPin, setSyncEnabled, syncToCloud, lock,
-    isPro, restorePro, setGlucoseUnit, glucoseReadings, bpReadings, symptomEntries, clearAllData, deleteAccount,
+    isPro, promoPro, restorePro, redeemPromoCode, setGlucoseUnit, glucoseReadings, bpReadings, symptomEntries, clearAllData, deleteAccount,
     syncHealthData, emergencyCountry, emergencyNumber, setEmergencyCountry, lastBackupExportAt,
     apiKey, setApiKey,
   } = app;
@@ -151,6 +151,9 @@ export default function SettingsScreen() {
   const [exporting, setExporting] = useState(false);
   const [backupBusy, setBackupBusy] = useState(false);
   const [restoring, setRestoring] = useState(false);
+  const [showPromo, setShowPromo] = useState(false);
+  const [promoInput, setPromoInput] = useState("");
+  const [promoBusy, setPromoBusy] = useState(false);
   const [healthSyncing, setHealthSyncing] = useState(false);
   const [healthSyncStatus, setHealthSyncStatus] = useState<string | null>(null);
   const [showCountryPicker, setShowCountryPicker] = useState(false);
@@ -272,6 +275,24 @@ export default function SettingsScreen() {
       Alert.alert("Restore failed", "Purchases could not be restored. Check your connection, make sure you are signed in with the same Google Play account you subscribed with, and try again.");
     } finally {
       setRestoring(false);
+    }
+  };
+
+  const handleRedeemPromo = async () => {
+    if (promoBusy) return;
+    setPromoBusy(true);
+    try {
+      const result = await redeemPromoCode(promoInput);
+      if (result.ok) {
+        setPromoInput("");
+        setShowPromo(false);
+        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+        Alert.alert("HEEDKEA PRO unlocked", result.message);
+      } else {
+        Alert.alert("Promo code", result.message);
+      }
+    } finally {
+      setPromoBusy(false);
     }
   };
 
@@ -893,10 +914,17 @@ export default function SettingsScreen() {
       items: [
         {
           label: "Current Plan",
-          value: isPro ? `PRO${profile.subscriptionType !== "free" ? " " + profile.subscriptionType.toUpperCase() : ""}` : "Free Member",
+          value: isPro ? (promoPro && profile.subscriptionType === "free" ? "PRO · Promo" : `PRO${profile.subscriptionType !== "free" ? " " + profile.subscriptionType.toUpperCase() : ""}`) : "Free Member",
           icon: "star",
           iconColor: isPro ? "#B45309" : colors.mutedForeground,
           onPress: !isPro ? () => router.push("/paywall" as any) : undefined,
+        },
+        {
+          label: "Promo Code",
+          value: promoPro ? "Promo PRO active on this account" : "Have a code? Unlock PRO",
+          icon: "gift",
+          iconColor: colors.primary,
+          onPress: () => { setPromoInput(""); setShowPromo(true); },
         },
         {
           label: restoring ? "Restoring…" : "Restore Purchases",
@@ -1455,6 +1483,51 @@ export default function SettingsScreen() {
                 </TouchableOpacity>
               ))}
           </ScrollView>
+        </View>
+      </Modal>
+
+      {/* Promo code modal */}
+      <Modal visible={showPromo} animationType="slide" presentationStyle="pageSheet" onRequestClose={() => setShowPromo(false)}>
+        <View style={[styles.modalContainer, { backgroundColor: colors.background, paddingTop: Math.max(insets.top, 16), paddingBottom: insets.bottom + 16 }]}>
+          <View style={styles.modalHeader}>
+            <TouchableOpacity
+              onPress={() => setShowPromo(false)}
+              accessibilityRole="button"
+              accessibilityLabel="Close promo code"
+              style={styles.modalCloseBtn}
+            >
+              <Ionicons name="close" size={22} color={colors.mutedForeground} />
+            </TouchableOpacity>
+            <Text style={[styles.modalTitle, { color: colors.foreground }]} accessibilityRole="header">Promo Code</Text>
+            <View style={styles.modalHeaderSpacer} />
+          </View>
+          <Text style={[styles.modalSubtitle, { color: colors.mutedForeground }]}>
+            {promoPro
+              ? "Promo PRO is already active on this account. You can enter another code, but it will not change your plan."
+              : "Enter your promo code to unlock HEEDKEA PRO on this account. You must be signed in — promo PRO stays with your account, not this phone."}
+          </Text>
+          <TextInput
+            style={[styles.editInput, { backgroundColor: colors.muted, borderColor: colors.border, color: colors.foreground, marginVertical: 16 }]}
+            value={promoInput}
+            onChangeText={setPromoInput}
+            placeholder="Enter promo code"
+            placeholderTextColor={colors.mutedForeground}
+            accessibilityLabel="Promo code"
+            autoCapitalize="characters"
+            autoCorrect={false}
+            autoFocus
+          />
+          <TouchableOpacity
+            style={[styles.modalBtn, { backgroundColor: colors.primary, opacity: promoBusy || !promoInput.trim() ? 0.5 : 1 }]}
+            onPress={handleRedeemPromo}
+            disabled={promoBusy || !promoInput.trim()}
+            accessibilityRole="button"
+            accessibilityLabel="Unlock PRO with promo code"
+          >
+            {promoBusy
+              ? <ActivityIndicator color="#fff" />
+              : <Text style={[styles.modalBtnText, { color: "#fff" }]}>Unlock PRO</Text>}
+          </TouchableOpacity>
         </View>
       </Modal>
 

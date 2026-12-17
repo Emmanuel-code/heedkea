@@ -597,3 +597,95 @@ create policy "Patient deletes own alert deliveries"
 drop policy if exists "Caregiver deletes deliveries to them" on public.alert_deliveries;
 create policy "Caregiver deletes deliveries to them"
   on public.alert_deliveries for delete using (auth.uid() = caregiver_user_id);
+
+-- ─── Promo codes (developer-shared PRO unlock) ──────────────────────────────
+-- Codes are stored ONLY as SHA-256 hashes of the normalized code
+-- (trimmed, uppercased, spaces removed). No plaintext code exists in the
+-- app, the repo, or this database. To create/share a code, pick a LONG
+-- random one (16+ chars, e.g. WORD-WORD-1234-5678) and run in the SQL
+-- editor — replace the placeholder, never commit a real code:
+--   insert into public.promo_codes (code_hash, label, max_redemptions)
+--   values (encode(sha256(convert_to(upper(replace('YOUR-LONG-CODE-HERE',' ','')), 'UTF8')), 'hex'),
+--           'dev share', null);
+-- max_redemptions null = unlimited (dev/family); set a number for a
+-- limited giveaway. Revoke anytime: update promo_codes set active=false
+-- where label='dev share'; (already-redeemed accounts keep PRO until
+-- their promo_redemptions row + is_pro are cleared manually.)
+create table if not exists public.promo_codes (
+  code_hash text primary key,
+  label text default '',
+  max_redemptions integer,
+  redemption_count integer not null default 0,
+  active boolean not null default true,
+  expires_at timestamptz,
+  created_at timestamptz default now()
+);
+alter table public.promo_codes enable row level security;
+-- No policies: clients can neither read hashes nor write codes. Only the
+-- service role (api-server) and dashboard SQL touch this table.
+
+create table if not exists public.promo_redemptions (
+  user_id uuid primary key references auth.users(id) on delete cascade,
+  code_hash text not null references public.promo_codes(code_hash),
+  redeemed_at timestamptz default now()
+);
+alter table public.promo_redemptions enable row level security;
+drop policy if exists "Users see own promo redemption" on public.promo_redemptions;
+create policy "Users see own promo redemption"
+  on public.promo_redemptions for select using (auth.uid() = user_id);
+-- No insert/update/delete policies: a client can never grant itself promo.
+
+-- Atomic redemption: validate code, record redemption once per account,
+-- count it once, set is_pro. Executable by service_role ONLY so clients
+-- cannot bypass the api-server rate limit by calling the RPC directly.
+create or replace function public.redeem_promo_code(p_user_id uuid, p_code_hash text)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_code public.promo_codes%rowtype;
+  v_inserted boolean := false;
+begin
+  if exists (select 1 from public.promo_redemptions where user_id = p_user_id) then
+    insert into public.user_profiles (id, is_pro) values (p_user_id, true)
+    on conflict (id) do update set is_pro = true;
+    return jsonb_build_object('ok', true, 'already_redeemed', true);
+  end if;
+
+  select * into v_code from public.promo_codes
+   where code_hash = p_code_hash and active
+   for update;
+  if not found then
+    return jsonb_build_object('ok', false, 'reason', 'invalid');
+  end if;
+  if v_code.expires_at is not null and v_code.expires_at <= now() then
+    return jsonb_build_object('ok', false, 'reason', 'expired');
+  end if;
+  if v_code.max_redemptions is not null
+     and v_code.redemption_count >= v_code.max_redemptions then
+    return jsonb_build_object('ok', false, 'reason', 'exhausted');
+  end if;
+
+  insert into public.promo_redemptions (user_id, code_hash)
+  values (p_user_id, p_code_hash)
+  on conflict (user_id) do nothing
+  returning true into v_inserted;
+
+  if coalesce(v_inserted, false) then
+    update public.promo_codes
+       set redemption_count = redemption_count + 1
+     where code_hash = p_code_hash;
+  end if;
+
+  -- Profile row may not exist yet for a fresh account; create the shell
+  -- so the entitlement has somewhere to live (sync fills the rest).
+  insert into public.user_profiles (id, is_pro) values (p_user_id, true)
+  on conflict (id) do update set is_pro = true;
+
+  return jsonb_build_object('ok', true, 'already_redeemed', not coalesce(v_inserted, false));
+end;
+$$;
+revoke all on function public.redeem_promo_code(uuid, text) from public, anon, authenticated;
+grant execute on function public.redeem_promo_code(uuid, text) to service_role;

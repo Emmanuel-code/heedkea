@@ -63,12 +63,14 @@ export function requireAuth(message = "Sign in required. Server alerts need an a
 }
 
 // ─── PRO entitlement (server-verified, never client-asserted) ───────────────
-// Source of truth, in order:
-//  1. RevenueCat REST (authoritative) when REVENUECAT_SECRET_API_KEY is set
-//     server-side. The app configures RevenueCat with appUserID = Supabase
-//     user id (lib/purchases.ts logIn), so the subscriber lookup is keyed
-//     by the JWT user id. Entitlement id "pro" must be active/unexpired.
-//  2. user_profiles.is_pro — trustworthy ONLY because supabase_schema.sql
+// Entitlement is an OR of two server-verified sources (either grants):
+//  1. RevenueCat REST when REVENUECAT_SECRET_API_KEY is set server-side.
+//     The app configures RevenueCat with appUserID = Supabase user id
+//     (lib/purchases.ts logIn), so the subscriber lookup is keyed by the
+//     JWT user id. Entitlement id "pro" must be active/unexpired.
+//  2. user_profiles.is_pro — set server-side only (promo-code redemption
+//     RPC, RevenueCat webhook, dashboard). Trustworthy ONLY because
+//     supabase_schema.sql
 //     pins that column with a trigger (clients cannot set it; service role
 //     / dashboard only). Until that schema is re-run in Supabase AND a
 //     RevenueCat webhook (or the secret key above) writes entitlement
@@ -103,7 +105,10 @@ export async function hasProEntitlement(req: Request): Promise<boolean> {
       logger.warn({ err }, "RevenueCat entitlement lookup failed; falling back to is_pro");
     }
   }
-  if (pro === null) {
+  if (pro !== true) {
+    // RevenueCat said no (or could not answer): a promo-code grant lives
+    // in is_pro and must still count. Store expiry therefore never
+    // strips promo PRO, and promo never fakes a store subscription.
     try {
       const token = bearerToken(req);
       if (!token) return false;
@@ -112,14 +117,19 @@ export async function hasProEntitlement(req: Request): Promise<boolean> {
         .select("is_pro")
         .eq("id", userId)
         .maybeSingle();
-      pro = !error && data?.is_pro === true;
+      pro = pro === true || (!error && data?.is_pro === true);
     } catch {
-      pro = false; // fail closed
+      pro = pro === true; // fail closed unless the store already granted
     }
   }
   if (proCache.size > 10_000) proCache.clear();
   proCache.set(userId, { pro, expiresAt: Date.now() + PRO_CACHE_MS });
   return pro;
+}
+
+/** Drop a cached entitlement (e.g. right after a promo redemption). */
+export function clearProCache(userId: string): void {
+  proCache.delete(userId);
 }
 
 /** Require a server-verified PRO entitlement. Must run after requireAuth. */

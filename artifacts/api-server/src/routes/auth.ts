@@ -85,7 +85,7 @@ router.delete(
     }
     const tables = [
       "glucose_readings", "bp_readings", "symptom_entries", "medications",
-      "alerts", "health_events", "push_tokens",
+      "alerts", "health_events", "push_tokens", "promo_redemptions",
     ];
     for (const table of tables) {
       const { error } = await client.from(table).delete().eq("user_id", userId);

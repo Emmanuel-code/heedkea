@@ -3,6 +3,7 @@ import healthRouter from "./health.js";
 import notifyRouter from "./notify.js";
 import authRouter from "./auth.js";
 import aiRouter from "./ai.js";
+import promoRouter from "./promo.js";
 
 // The former sync (sync.ts) and portal (portal.ts) routers had zero client
 // callers and were pure attack surface (audit #5) — deleted. The app syncs
@@ -15,5 +16,6 @@ router.use(healthRouter);
 router.use(notifyRouter);
 router.use(authRouter);
 router.use(aiRouter);
+router.use(promoRouter);
 
 export default router;
