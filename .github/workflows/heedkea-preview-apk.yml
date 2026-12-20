@@ -1,0 +1,65 @@
+name: HEEDKEA preview APK (EAS local)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/heedkea-preview-apk.yml"
+      - "artifacts/mobile/eas.json"
+      - "artifacts/mobile/app.json"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+      EXPO_PUBLIC_API_URL: https://heedkea.onrender.com
+      EXPO_PUBLIC_SUPABASE_URL: ${{ secrets.EXPO_PUBLIC_SUPABASE_URL }}
+      EXPO_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.EXPO_PUBLIC_SUPABASE_ANON_KEY }}
+      EXPO_PUBLIC_REVENUECAT_ANDROID_KEY: ${{ secrets.EXPO_PUBLIC_REVENUECAT_ANDROID_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Require EXPO_TOKEN secret
+        run: |
+          if [ -z "$EXPO_TOKEN" ]; then
+            echo "::error::EXPO_TOKEN secret is missing in Emmanuel-code/heedkea. Add the same Expo access token used for Intimate as a repository Actions secret named EXPO_TOKEN, then rerun this workflow."
+            exit 1
+          fi
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: pnpm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Install workspace deps
+        run: pnpm install --frozen-lockfile --filter @workspace/mobile...
+      - name: Link EAS project if needed
+        working-directory: artifacts/mobile
+        run: |
+          if ! grep -q '"projectId"' app.json; then
+            npx -y eas-cli@latest init --force --non-interactive
+          fi
+          grep -A3 '"eas"' app.json || true
+      - name: Build preview APK locally on GitHub runner
+        working-directory: artifacts/mobile
+        run: npx -y eas-cli@latest build --local --non-interactive --platform android --profile preview --output "$GITHUB_WORKSPACE/heedkea-preview.apk"
+      - name: Verify APK
+        run: |
+          ls -lh heedkea-preview.apk
+          "$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)/aapt" dump badging heedkea-preview.apk | head -5
+      - uses: actions/upload-artifact@v4
+        with:
+          name: heedkea-preview-apk
+          path: heedkea-preview.apk
+          if-no-files-found: error
+          retention-days: 14
