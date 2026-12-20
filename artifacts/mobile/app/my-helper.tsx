@@ -191,6 +191,16 @@ export default function MyHelperScreen() {
         </View>
       )}
 
+      <Text style={[styles.h1, { color: colors.foreground, marginTop: 12 }]}>Talk to a Heedkea doctor</Text>
+      <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border, gap: 6 }]}>
+        <Text style={[styles.cardTitle, { color: colors.foreground }]}>Coming soon</Text>
+        <Text style={[styles.body, { color: colors.mutedForeground }]}>
+          Book an appointment with a Heedkea doctor — coming soon as part of the subscription.
+          It is not open yet, so there is no booking or payment here today.
+          For urgent help, press SOS or go to the nearest hospital.
+        </Text>
+      </View>
+
       <Text style={[styles.body, { color: colors.mutedForeground }]}>
         Danger readings: HEEDKEA first asks you “Are you okay?”. If you do not answer,
         or danger repeats, your helper gets a message. SOS calls your helper and the emergency number.
