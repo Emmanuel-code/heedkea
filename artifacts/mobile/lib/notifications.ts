@@ -92,25 +92,85 @@ export const medicationReminderId = (medId: string, time: string) => `med-${medI
 export const checkInReminderId = (hour: number) => `checkin-${hour}`;
 
 /** Schedules a recurring medication reminder. Invalid times (e.g. 99:99) are refused. */
-export async function scheduleMedicationReminder(medId: string, medName: string, time: string) {
-  if (Platform.OS === 'web') return null;
+export type ReminderResult =
+  | { ok: true; id: string }
+  | { ok: false; reason: 'web' | 'bad_time' | 'no_permission' | 'error'; message: string };
+
+/** Android channel must exist before scheduling, or reminders land silent. */
+export async function ensureMedicineChannel() {
+  if (Platform.OS !== 'android') return;
+  await Notifications.setNotificationChannelAsync('medicine', {
+    name: 'Medicine reminders',
+    importance: Notifications.AndroidImportance.MAX,
+    vibrationPattern: [0, 300, 200, 300],
+    sound: 'default',
+    bypassDnd: false,
+  }).catch(() => {});
+  await Notifications.setNotificationCategoryAsync('medicine', [
+    { identifier: 'taken', buttonTitle: 'I took it', options: { opensAppToForeground: false } },
+    { identifier: 'snooze', buttonTitle: 'Remind me in 10 minutes', options: { opensAppToForeground: false } },
+  ]).catch(() => {});
+}
+
+export async function scheduleMedicationReminder(medId: string, medName: string, time: string): Promise<ReminderResult> {
+  if (Platform.OS === 'web') return { ok: false, reason: 'web', message: 'Reminders do not work in the web version.' };
   const parsed = parseValidTime(time);
-  if (!parsed) return null;
-  if (!(await ensureNotificationPermission())) return null; // denied: honest no-op
-  return Notifications.scheduleNotificationAsync({
-    identifier: medicationReminderId(medId, time),
+  if (!parsed) return { ok: false, reason: 'bad_time', message: 'That time is not right.' };
+  if (!(await ensureNotificationPermission())) {
+    return { ok: false, reason: 'no_permission', message: 'Phone notifications are OFF for HEEDKEA, so medicine reminders cannot ring. Turn them on in phone Settings → Apps → HEEDKEA → Notifications.' };
+  }
+  try {
+    await ensureMedicineChannel();
+    const id = await Notifications.scheduleNotificationAsync({
+      identifier: medicationReminderId(medId, time),
+      content: {
+        title: 'Medicine time',
+        body: `Time to take your ${medName}.`,
+        data: { medId, type: 'medication', time },
+        categoryIdentifier: 'medicine',
+        sound: 'default',
+        ...(Platform.OS === 'android' ? { channelId: 'medicine' } : {}),
+      } as any,
+      trigger: {
+        type: Notifications.SchedulableTriggerInputTypes.CALENDAR,
+        hour: parsed.hour,
+        minute: parsed.minute,
+        repeats: true,
+        ...(Platform.OS === 'android' ? { channelId: 'medicine' } : {}),
+      } as any,
+    });
+    // Verify it really landed in the OS schedule — never claim success blind.
+    const scheduled = await Notifications.getAllScheduledNotificationsAsync().catch(() => []);
+    if (!scheduled.some((n) => n.identifier === medicationReminderId(medId, time))) {
+      return { ok: false, reason: 'error', message: 'The phone did not save the reminder. Check battery settings allow HEEDKEA to run.' };
+    }
+    return { ok: true, id };
+  } catch {
+    return { ok: false, reason: 'error', message: 'The reminder could not be set on this phone.' };
+  }
+}
+
+/** Snooze a dose reminder by 10 minutes (one-off). */
+export async function snoozeMedicationReminder(medId: string, medName: string) {
+  if (Platform.OS === 'web') return;
+  await ensureMedicineChannel();
+  await Notifications.scheduleNotificationAsync({
+    identifier: `med-snooze-${medId}-${Date.now()}`,
     content: {
-      title: 'Medication Reminder',
+      title: 'Medicine time',
       body: `Time to take your ${medName}.`,
       data: { medId, type: 'medication' },
-    },
+      categoryIdentifier: 'medicine',
+      sound: 'default',
+      ...(Platform.OS === 'android' ? { channelId: 'medicine' } : {}),
+    } as any,
     trigger: {
-      type: Notifications.SchedulableTriggerInputTypes.CALENDAR,
-      hour: parsed.hour,
-      minute: parsed.minute,
-      repeats: true,
-    },
-  });
+      type: Notifications.SchedulableTriggerInputTypes.TIME_INTERVAL,
+      seconds: 600,
+      repeats: false,
+      ...(Platform.OS === 'android' ? { channelId: 'medicine' } : {}),
+    } as any,
+  }).catch(() => {});
 }
 
 /** Cancel only medication reminders (not check-ins / other notifications). */
@@ -168,4 +228,53 @@ export async function scheduleCheckInReminder(condition: string) {
 export async function cancelAllNotifications() {
   if (Platform.OS === 'web') return;
   await Notifications.cancelAllScheduledNotificationsAsync();
+}
+
+/** Alert ladder step 1: ask the patient. Helper dispatch for critical
+ * readings stays immediate — asking never delays danger alerts. */
+export async function askPatientAreYouOkay(message: string) {
+  if (Platform.OS === 'web') return;
+  if (!(await ensureNotificationPermission())) return;
+  await ensureMedicineChannel();
+  await Notifications.setNotificationCategoryAsync('are-you-okay', [
+    { identifier: 'im-okay', buttonTitle: 'I am okay', options: { opensAppToForeground: true } },
+    { identifier: 'need-help', buttonTitle: 'I need help', options: { opensAppToForeground: true } },
+  ]).catch(() => {});
+  await Notifications.scheduleNotificationAsync({
+    identifier: `are-you-okay-${Date.now()}`,
+    content: {
+      title: 'Are you okay?',
+      body: message,
+      data: { type: 'are-you-okay' },
+      categoryIdentifier: 'are-you-okay',
+      sound: 'default',
+      ...(Platform.OS === 'android' ? { channelId: 'alerts' } : {}),
+    } as any,
+    trigger: null,
+  }).catch(() => {});
+}
+
+/** Weekly Sunday 6pm: prompt to send helper the week summary.
+ * (No server cron yet — this is an on-phone reminder, not auto-send.) */
+export async function scheduleWeeklyHelperSummary() {
+  if (Platform.OS === 'web') return;
+  if (!(await ensureNotificationPermission())) return;
+  await Notifications.scheduleNotificationAsync({
+    identifier: 'weekly-helper-summary',
+    content: {
+      title: 'Sunday summary',
+      body: 'Send your helper this week\'s summary from My Helper.',
+      data: { type: 'weekly-summary' },
+      sound: 'default',
+      ...(Platform.OS === 'android' ? { channelId: 'alerts' } : {}),
+    } as any,
+    trigger: {
+      type: Notifications.SchedulableTriggerInputTypes.CALENDAR,
+      weekday: 1, // Sunday
+      hour: 18,
+      minute: 0,
+      repeats: true,
+      ...(Platform.OS === 'android' ? { channelId: 'alerts' } : {}),
+    } as any,
+  }).catch(() => {});
 }

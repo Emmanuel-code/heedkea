@@ -281,6 +281,13 @@ export default function CaregiversScreen() {
         </TouchableOpacity>
         <Text style={[styles.headerTitle, { color: colors.foreground }]}>Circle of Care</Text>
         <TouchableOpacity
+          onPress={() => router.push("/my-helper" as any)}
+          accessibilityRole="button"
+          style={{ marginTop: 14, minHeight: 68, borderRadius: 16, backgroundColor: colors.primary, alignItems: "center", justifyContent: "center", paddingHorizontal: 16 }}
+        >
+          <Text style={{ color: "#fff", fontSize: 19, fontFamily: "Inter_700Bold" }}>My Helper — QR code & doctor share</Text>
+        </TouchableOpacity>
+        <TouchableOpacity
           onPress={handleAddPress}
           style={[styles.addBtn, { backgroundColor: colors.accent + '15' }]}
           accessibilityRole="button"

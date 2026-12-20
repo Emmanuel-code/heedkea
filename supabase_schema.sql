@@ -689,3 +689,36 @@ end;
 $$;
 revoke all on function public.redeem_promo_code(uuid, text) from public, anon, authenticated;
 grant execute on function public.redeem_promo_code(uuid, text) to service_role;
+
+-- ── Smart Connect: My Helper + Doctor share ─────────────────────────
+alter table public.caregiver_links
+  add column if not exists permission text not null default 'danger_only'
+  check (permission in ('danger_only', 'see_readings', 'help_medicines'));
+
+create table if not exists public.helper_invites (
+  id uuid primary key default uuid_generate_v4(),
+  patient_id uuid not null references auth.users(id) on delete cascade,
+  patient_name text default '',
+  code_hash text not null,
+  permission text not null default 'danger_only'
+    check (permission in ('danger_only', 'see_readings', 'help_medicines')),
+  expires_at timestamptz not null,
+  used_at timestamptz,
+  created_at timestamptz default now()
+);
+create index if not exists helper_invites_code on public.helper_invites(code_hash);
+alter table public.helper_invites enable row level security;
+-- No client policies: only the service role (api-server) reads/writes.
+
+create table if not exists public.doctor_shares (
+  id uuid primary key default uuid_generate_v4(),
+  patient_id uuid not null references auth.users(id) on delete cascade,
+  token_hash text not null,
+  summary jsonb not null,
+  expires_at timestamptz not null,
+  revoked_at timestamptz,
+  created_at timestamptz default now()
+);
+create index if not exists doctor_shares_token on public.doctor_shares(token_hash);
+alter table public.doctor_shares enable row level security;
+-- No client policies: only the service role (api-server) reads/writes.

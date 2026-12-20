@@ -22,12 +22,33 @@ import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { AppProvider, useApp } from "@/context/AppContext";
 import LockScreen from "./lock";
 import { NotificationBanner } from "@/components/NotificationBanner";
+import * as Notifications from "expo-notifications";
+import { snoozeMedicationReminder } from "@/lib/notifications";
+import { localDateKey } from "@/lib/clinical";
 
 SplashScreen.preventAutoHideAsync();
 
 function RootLayoutNav() {
   const colors = useColors();
-  const { isOnboarded, isAuthenticated, condition, isLoading, isLocked, lock, profile, passwordResetPending, authLinkError, clearAuthLinkError, pinSetupNeeded, dismissPinSetup } = useApp();
+  const { medications, toggleMedicationTaken, isOnboarded, isAuthenticated, condition, isLoading, isLocked, lock, profile, passwordResetPending, authLinkError, clearAuthLinkError, pinSetupNeeded, dismissPinSetup } = useApp();
+
+  // Medicine reminder actions: "I took it" marks today's dose;
+  // "Remind me in 10 minutes" snoozes once.
+  useEffect(() => {
+    const sub = Notifications.addNotificationResponseReceivedListener((resp) => {
+      const data: any = resp.notification.request.content.data;
+      if (data?.type !== "medication" || !data.medId) return;
+      const med = medications.find((m) => m.id === data.medId);
+      if (!med) return;
+      if (resp.actionIdentifier === "snooze") {
+        snoozeMedicationReminder(med.id, med.name).catch(() => {});
+      } else if (resp.actionIdentifier === "taken") {
+        const idx = data.time ? med.times.indexOf(data.time) : 0;
+        if (idx >= 0) toggleMedicationTaken(med.id, localDateKey(), idx);
+      }
+    });
+    return () => sub.remove();
+  }, [medications, toggleMedicationTaken]);
 
   // Root/system background follows the theme. Without this the area
   // below the app (Android navigation bar, overscroll, transitions)

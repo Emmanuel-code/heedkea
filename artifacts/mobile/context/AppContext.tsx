@@ -53,7 +53,10 @@ import {
   scheduleMedicationReminder,
   cancelAllNotifications,
   cancelMedicationReminders,
-  scheduleCheckInReminder
+  scheduleCheckInReminder,
+  snoozeMedicationReminder,
+  askPatientAreYouOkay,
+  scheduleWeeklyHelperSummary
 } from "@/lib/notifications";
 import { broadcastEmergencyAlert, EmergencyContact, SOSResult } from "@/services/emergencyService";
 import { HealthBridge } from "@/lib/health";
@@ -70,7 +73,7 @@ import { generatePrediction } from "@/services/predictionService";
 import { analyzeLabResult } from "@/services/labAnalysisService";
 // Note: Purchases are handled via dynamic imports to prevent Web crashes
 
-export type UserRole = "user" | "agent" | "admin";
+export type UserRole = "user" | "agent" | "admin" | "helper";
 export type CaregiverContactMethod = "sms" | "call" | "both" | "in_app";
 export type AuthMode = "local" | "account";
 
@@ -890,6 +893,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       // Reminders must survive restore/reinstall of state, not only add/remove.
       if (updates.medications?.length && updates.profile?.notificationsEnabled !== false) {
         syncMedicationReminders(updates.medications).catch(() => { });
+      scheduleWeeklyHelperSummary().catch(() => { });
       }
     } catch {
       // Lock only when the user enabled the PIN and one exists on this device.
@@ -1113,6 +1117,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           addToSyncQueue({ type: 'alert', action: 'insert', data: newAlert, ownerId: stateRef.current.cloudUserId ?? "local" });
         });
         if (level === "critical") {
+          askPatientAreYouOkay(newAlert.message).catch(() => { });
           // Single dispatch path; log screens pass the same eventKey for
           // their modal SOS, so the event alerts caregivers exactly once.
           dispatchCaregiverAlert(
@@ -1190,6 +1195,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           addToSyncQueue({ type: 'alert', action: 'insert', data: newAlert, ownerId: stateRef.current.cloudUserId ?? "local" });
         });
         if (level === "critical") {
+          askPatientAreYouOkay(newAlert.message).catch(() => { });
           dispatchCaregiverAlert(
             newAlert.message, `${reading.systolic}/${reading.diastolic} mmHg`,
             options?.eventKey ?? `bp:${reading.id}`, options?.showDispatchResult ?? true
@@ -1279,7 +1285,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     if (stateRef.current.profile.notificationsEnabled === false) return;
     for (const med of meds) {
       for (const time of med.times) {
-        if (parseValidTime(time)) await scheduleMedicationReminder(med.id, med.name, time);
+        if (parseValidTime(time)) {
+          const r = await scheduleMedicationReminder(med.id, med.name, time);
+          if (!r.ok && r.reason === 'no_permission') {
+            const { Alert } = require("react-native");
+            Alert.alert("Medicine reminders are OFF", r.message);
+            return;
+          }
+        }
       }
     }
     const condition = stateRef.current.condition;

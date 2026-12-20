@@ -19,6 +19,7 @@ import { useApp } from "@/context/AppContext";
 import { localDateKey } from "@/lib/clinical";
 import { useColors } from "@/hooks/useColors";
 import { tabScrollPaddingBottom } from "@/constants/layout";
+import { TimeWheelPicker, formatTimePlain } from "@/components/TimeWheelPicker";
 import { checkDrugInteractions, DrugInteractionResult, INTERACTION_DISCLAIMER } from "@/services/drugInteractionService";
 
 export default function MedicationScreen() {
@@ -30,6 +31,7 @@ export default function MedicationScreen() {
   const [newMedDosage, setNewMedDosage] = useState("");
   // ISSUE-014: Support multiple dose times
   const [newMedTimes, setNewMedTimes] = useState(["08:00"]);
+  const [pickingTime, setPickingTime] = useState<number | null>(null);
   const [newMedFrequency, setNewMedFrequency] = useState("Once daily");
   const [interactionResult, setInteractionResult] = useState<DrugInteractionResult | null>(null);
   const [checkingInteractions, setCheckingInteractions] = useState(false);
@@ -301,7 +303,7 @@ export default function MedicationScreen() {
                           {taken && <Ionicons name="checkmark" size={14} color="#fff" />}
                         </View>
                         <Ionicons name="time" size={16} color={colors.mutedForeground} />
-                        <Text style={[styles.doseTime, { color: colors.foreground }]}>{time}</Text>
+                        <Text style={[styles.doseTime, { color: colors.foreground }]}>{formatTimePlain(time)}</Text>
                         <Text style={[styles.doseStatus, { color: taken ? colors.success : colors.mutedForeground }]}>
                           {taken ? "Taken" : isFuture ? "Not yet due" : "Due"}
                         </Text>
@@ -388,41 +390,38 @@ export default function MedicationScreen() {
                 </View>
               </View>
 
-              {/* Individual dose time inputs */}
+              {/* Dose times: big wheel picker, no typing */}
               <View style={styles.formField}>
-                <Text style={[styles.fieldLabel, { color: colors.mutedForeground }]}>Dose Times</Text>
+                <Text style={[styles.fieldLabel, { color: colors.mutedForeground }]}>What time do you take it?</Text>
                 {newMedTimes.map((t, i) => (
-                  <View key={i} style={{ flexDirection: "row", alignItems: "center", gap: 8, marginBottom: 8 }}>
-                    <TextInput
-                      style={[styles.fieldInput, { flex: 1, backgroundColor: colors.muted, borderColor: colors.border, color: colors.foreground }]}
-                      value={t}
-                      onChangeText={(v) => {
-                        const next = [...newMedTimes];
-                        next[i] = v;
-                        setNewMedTimes(next);
-                      }}
-                      placeholder="HH:MM"
-                      accessibilityLabel={`Dose time ${i + 1}, 24-hour format`}
-                      placeholderTextColor={colors.mutedForeground}
-                      keyboardType="numbers-and-punctuation"
-                    />
+                  <View key={i} style={{ flexDirection: "row", alignItems: "center", gap: 8, marginBottom: 10 }}>
+                    <TouchableOpacity
+                      style={{ flex: 1, minHeight: 64, borderRadius: 14, borderWidth: 2, borderColor: colors.primary, backgroundColor: colors.muted, alignItems: "center", justifyContent: "center" }}
+                      onPress={() => setPickingTime(i)}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Dose time ${i + 1}: ${formatTimePlain(t)}. Tap to change.`}
+                    >
+                      <Text style={{ fontSize: 26, fontFamily: "Inter_800ExtraBold", color: colors.foreground }}>{formatTimePlain(t)}</Text>
+                      <Text style={{ fontSize: 14, fontFamily: "Inter_400Regular", color: colors.mutedForeground }}>Tap to change time</Text>
+                    </TouchableOpacity>
                     {newMedTimes.length > 1 && (
                       <TouchableOpacity
                         onPress={() => setNewMedTimes(newMedTimes.filter((_, j) => j !== i))}
                         accessibilityLabel={`Remove dose time ${i + 1}`}
+                        style={{ minWidth: 48, minHeight: 48, alignItems: "center", justifyContent: "center" }}
                       >
-                        <Ionicons name="remove-circle" size={22} color={colors.destructive} />
+                        <Ionicons name="remove-circle" size={28} color={colors.destructive} />
                       </TouchableOpacity>
                     )}
                   </View>
                 ))}
                 <TouchableOpacity
-                  style={{ flexDirection: "row", alignItems: "center", gap: 6, marginTop: 4 }}
+                  style={{ flexDirection: "row", alignItems: "center", gap: 6, minHeight: 52 }}
                   onPress={() => setNewMedTimes([...newMedTimes, "12:00"])}
                   accessibilityLabel="Add another dose time"
                 >
-                  <Ionicons name="add-circle-outline" size={18} color={colors.primary} />
-                  <Text style={{ color: colors.primary, fontSize: 13, fontFamily: "Inter_500Medium" }}>Add another time</Text>
+                  <Ionicons name="add-circle-outline" size={24} color={colors.primary} />
+                  <Text style={{ color: colors.primary, fontSize: 17, fontFamily: "Inter_600SemiBold" }}>Add another time</Text>
                 </TouchableOpacity>
               </View>
 
@@ -438,7 +437,18 @@ export default function MedicationScreen() {
               </TouchableOpacity>
             </ScrollView>
           </View>
-        </KeyboardAvoidingView>
+        <TimeWheelPicker
+        visible={pickingTime !== null}
+        value={pickingTime !== null ? newMedTimes[pickingTime] : "08:00"}
+        onCancel={() => setPickingTime(null)}
+        onDone={(hhmm) => {
+          if (pickingTime !== null) {
+            const next = [...newMedTimes]; next[pickingTime] = hhmm; setNewMedTimes(next);
+          }
+          setPickingTime(null);
+        }}
+      />
+      </KeyboardAvoidingView>
       </Modal>
 
       {/* Drug Interaction Result Modal */}
