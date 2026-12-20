@@ -245,6 +245,8 @@ export interface AppState {
   isPro: boolean;
   /** Promo-code unlock for the signed-in account (separate from store PRO). */
   promoPro: boolean;
+  /** A local (on-phone) promo code has been created on this phone. */
+  localPromoSet: boolean;
   /** True only with a signed-in account: automatic caregiver alerts can send. */
   automaticAlertsAvailable: boolean;
   /** Plain warning for local-mode users, for caregiver/settings screens. */
@@ -360,6 +362,8 @@ interface AppContextType extends AppState {
   restorePro: () => Promise<PurchaseOutcome>;
   /** Redeem a developer promo code; unlocks PRO for this account. */
   redeemPromoCode: (code: string) => Promise<{ ok: boolean; message: string }> ;
+  /** Create/change the local promo code. Change needs the current code. */
+  setLocalPromoCode: (code: string, currentCode?: string) => Promise<{ ok: boolean; message: string }>;
   setGlucoseUnit: (unit: GlucoseUnit) => void;
   setEnvMode: (mode: EnvMode) => void;
   exportDataAsCSV: () => Promise<void>;
@@ -429,6 +433,7 @@ const defaultState: AppState = {
   syncEnabled: true,
   isPro: false,
   promoPro: false,
+  localPromoSet: false,
   automaticAlertsAvailable: false,
   automaticAlertsWarning:
     "Automatic caregiver alerts need a HEEDKEA account. Without one, HEEDKEA prepares a WhatsApp/SMS message for you to press Send yourself — nobody is alerted until you do.",
@@ -607,7 +612,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         "isOnboarded", "isAuthenticated", "condition", "phoneNumber", "profile",
         "glucoseReadings", "healthEvents", "bpReadings", "symptomEntries", "medications", "alerts",
         "apiMode", "apiKey", "tourCompleted", "userRole", "agents",
-        "authMode", "cloudUserId", "lastSyncedAt", "syncEnabled", "isPro", "promoProAccountId", "envMode", EMERGENCY_COUNTRY_STORAGE_KEY, BACKUP_LAST_EXPORT_KEY,
+        "authMode", "cloudUserId", "lastSyncedAt", "syncEnabled", "isPro", "promoProAccountId", "localPromoCodeHash", "localPromoPro", "envMode", EMERGENCY_COUNTRY_STORAGE_KEY, BACKUP_LAST_EXPORT_KEY,
       ];
       // Load local cache + check Supabase session in parallel
       const [results, { data: sessionData }] = await Promise.all([
@@ -683,7 +688,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       updates.isPro = safeParse(data.isPro, false);
       // Promo unlock is tied to the account that redeemed it.
       const sessionUserId = sessionData.session?.user?.id ?? null;
-      updates.promoPro = Boolean(data.promoProAccountId && sessionUserId && data.promoProAccountId === sessionUserId);
+      updates.localPromoSet = Boolean(data.localPromoCodeHash);
+      updates.promoPro = Boolean(data.localPromoPro === "1") ||
+        Boolean(data.promoProAccountId && sessionUserId && data.promoProAccountId === sessionUserId);
       if (updates.promoPro) updates.isPro = true;
       // Emergency country: the user's saved choice wins; otherwise
       // derive from device locale/region, then timezone. Never from
@@ -1749,7 +1756,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       await AsyncStorage.multiRemove(["isAuthenticated", "cloudUserId", "syncEnabled", "authMode", "lastSyncedAt", "expoPushToken"]).catch(() => { });
       setState((p) => ({
         ...p, isAuthenticated: false, authMode: "local", syncEnabled: false,
-        cloudUserId: null, automaticAlertsAvailable: false, promoPro: false, isPro: p.promoPro ? false : p.isPro,
+        cloudUserId: null, automaticAlertsAvailable: false, promoPro: p.localPromoSet ? p.promoPro : false, isPro: p.localPromoSet ? p.isPro : (p.promoPro ? false : p.isPro),
         automaticAlertsWarning: defaultState.automaticAlertsWarning,
         localBackupWarning: defaultState.localBackupWarning,
       }));
@@ -1788,7 +1795,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       "isAuthenticated", "isOnboarded", "condition", "cloudUserId", "phoneNumber",
       "syncEnabled", "lastSyncedAt", "authMode", "profile", "glucoseReadings",
       "healthEvents", "bpReadings", "symptomEntries", "medications", "alerts",
-      "latestA1C", "isPro", "promoProAccountId", "tourCompleted", "userRole", "agents", "emergencyIncidents",
+      "latestA1C", "isPro", "promoProAccountId", "localPromoCodeHash", "localPromoPro", "localPromoAttempts", "tourCompleted", "userRole", "agents", "emergencyIncidents",
       "pinAttempts", "pinLockoutUntil", "heedkea_tombstones", "emergencyDispatchDedupeV1", EMERGENCY_COUNTRY_STORAGE_KEY,
       "healthkitImportedSampleIds", "biometricsEnabled", "hydrationEntries",
       "labResultsHistory", "burnoutEntries", "expoPushToken", "passwordResetPendingV1",
@@ -2084,10 +2091,29 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const redeemPromoCode = useCallback(async (code: string): Promise<{ ok: boolean; message: string }> => {
     const { normalizePromoCode, promoErrorMessage, PROMO_PRO_STORAGE_KEY } = require("@/lib/promoCode");
     const normalized = normalizePromoCode(code);
-    if (!normalized) return { ok: false, message: "That promo code is not valid. Check it and try again." };
+    if (!normalized) return { ok: false, message: "That code is not right. Check it and try again." };
+    // Local code first: works offline, no account needed.
+    const lp = require("@/lib/localPromo");
+    const localHash = await AsyncStorage.getItem(lp.LOCAL_PROMO_HASH_KEY).catch(() => null);
+    if (localHash) {
+      const rawAttempts = await AsyncStorage.getItem(lp.LOCAL_PROMO_ATTEMPTS_KEY).catch(() => null);
+      let attempts = null;
+      try { attempts = rawAttempts ? JSON.parse(rawAttempts) : null; } catch { attempts = null; }
+      if (lp.isLocked(attempts, Date.now())) {
+        return { ok: false, message: "Too many wrong tries. Wait 15 minutes, then try again." };
+      }
+      const okLocal = lp.verifyLocalPromoCode(normalized, localHash);
+      await AsyncStorage.setItem(lp.LOCAL_PROMO_ATTEMPTS_KEY, JSON.stringify(lp.nextAttempts(attempts, okLocal, Date.now()))).catch(() => {});
+      if (okLocal) {
+        await AsyncStorage.setItem(lp.LOCAL_PROMO_PRO_KEY, "1").catch(() => {});
+        setState((p) => ({ ...p, promoPro: true, isPro: true }));
+        return { ok: true, message: "PRO is now open on this phone." };
+      }
+      // Wrong local code: fall through to server check if signed in.
+    }
     const { data: sess } = await supabase.auth.getSession().catch(() => ({ data: { session: null } }));
     if (!sess.session?.access_token) {
-      return { ok: false, message: "Sign in first, then enter your promo code. Promo PRO is tied to your HEEDKEA account." };
+      return { ok: false, message: localHash ? "That code is not right. Check it and try again." : "No code is set on this phone yet. Create your code first, below." };
     }
     const { getApiUrl } = require("@/lib/aiClient");
     const apiUrl = getApiUrl();
@@ -2108,6 +2134,21 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     } catch {
       return { ok: false, message: "Promo code could not be checked right now. Check your connection and try again." };
     }
+  }, []);
+
+
+  const setLocalPromoCode = useCallback(async (code: string, currentCode?: string): Promise<{ ok: boolean; message: string }> => {
+    const lp = require("@/lib/localPromo");
+    const existing = await AsyncStorage.getItem(lp.LOCAL_PROMO_HASH_KEY).catch(() => null);
+    if (existing && !lp.verifyLocalPromoCode(currentCode ?? "", existing)) {
+      return { ok: false, message: "Type your old code first to change it." };
+    }
+    const hash = lp.hashLocalPromoCode(code);
+    if (!hash) return { ok: false, message: "Make the code at least 8 letters or numbers." };
+    await AsyncStorage.setItem(lp.LOCAL_PROMO_HASH_KEY, hash);
+    await AsyncStorage.setItem(lp.LOCAL_PROMO_PRO_KEY, "1").catch(() => {});
+    setState((p) => ({ ...p, localPromoSet: true, promoPro: true, isPro: true }));
+    return { ok: true, message: "Your code is saved on this phone. PRO is open." };
   }, []);
 
   const exportDataAsCSV = useCallback(async () => {
@@ -2450,7 +2491,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setAuthMode, setPin, lock, unlock,
     setCloudUserId, setSyncEnabled, syncToCloud, restoreFromCloud,
     completeAccountSignIn, clearPasswordReset, clearAuthLinkError, dismissPinSetup,
-    setIsPro, purchasePro, restorePro, redeemPromoCode, setGlucoseUnit, setEnvMode,
+    setIsPro, purchasePro, restorePro, redeemPromoCode, setLocalPromoCode, setGlucoseUnit, setEnvMode,
     exportDataAsCSV, exportBackup, importBackup, processVoiceCommand, broadcastEmergency,
     syncHealthData, getForecast, analyzeDocument,
   };

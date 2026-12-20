@@ -111,9 +111,9 @@ export const CONDITIONS: ConditionConfig[] = [
     ],
     alertThresholds: { glucoseLow: 70, glucoseHigh: 180 },
     quickActions: [
-      { label: "Log Glucose", icon: "water", route: "/log-glucose", color: "#0EA5E9", featureKey: "glucoseTracking" },
-      { label: "Log Insulin", icon: "medical", route: "/log-insulin", color: "#6366F1", featureKey: "insulinTracking" },
-      { label: "AI Vision", icon: "camera", route: "vision", color: "#8B5CF6", featureKey: "carbCounting" },
+      { label: "Sugar", icon: "water", route: "/log-glucose", color: "#0EA5E9", featureKey: "glucoseTracking" },
+      { label: "Insulin", icon: "medical", route: "/log-insulin", color: "#6366F1", featureKey: "insulinTracking" },
+      { label: "Scan photo", icon: "camera", route: "vision", color: "#8B5CF6", featureKey: "carbCounting" },
     ],
     setupQuestions: [
       {
@@ -203,9 +203,9 @@ export const CONDITIONS: ConditionConfig[] = [
     ],
     alertThresholds: { glucoseLow: 70, glucoseHigh: 200 },
     quickActions: [
-      { label: "Log Glucose", icon: "water", route: "/log-glucose", color: "#10B981", featureKey: "glucoseTracking" },
-      { label: "AI Vision", icon: "camera", route: "vision", color: "#8B5CF6" },
-      { label: "Medication", icon: "medkit", route: "/(tabs)/medication", color: "#14B8A6" },
+      { label: "Sugar", icon: "water", route: "/log-glucose", color: "#10B981", featureKey: "glucoseTracking" },
+      { label: "Scan photo", icon: "camera", route: "vision", color: "#8B5CF6" },
+      { label: "My medicine", icon: "medkit", route: "/(tabs)/medication", color: "#14B8A6" },
     ],
     setupQuestions: [
       {
@@ -311,9 +311,9 @@ export const CONDITIONS: ConditionConfig[] = [
       bpDiastolicLow: 60,
     },
     quickActions: [
-      { label: "Log BP", icon: "heart", route: "/log-bp", color: "#EF4444", featureKey: "bpTracking" },
-      { label: "AI Vision", icon: "camera", route: "vision", color: "#8B5CF6" },
-      { label: "Medication", icon: "medkit", route: "/(tabs)/medication", color: "#10B981" },
+      { label: "Blood pressure", icon: "heart", route: "/log-bp", color: "#EF4444", featureKey: "bpTracking" },
+      { label: "Scan photo", icon: "camera", route: "vision", color: "#8B5CF6" },
+      { label: "My medicine", icon: "medkit", route: "/(tabs)/medication", color: "#10B981" },
     ],
     setupQuestions: [
       {
@@ -406,9 +406,9 @@ export const CONDITIONS: ConditionConfig[] = [
       bpDiastolicLow: 60,
     },
     quickActions: [
-      { label: "Log BP", icon: "heart", route: "/log-bp", color: "#8B5CF6", featureKey: "bpTracking" },
-      { label: "AI Vision", icon: "camera", route: "vision", color: "#6366F1" },
-      { label: "Hydration", icon: "water", route: "/log-hydration", color: "#10B981" },
+      { label: "Blood pressure", icon: "heart", route: "/log-bp", color: "#8B5CF6", featureKey: "bpTracking" },
+      { label: "Scan photo", icon: "camera", route: "vision", color: "#6366F1" },
+      { label: "Water", icon: "water", route: "/log-hydration", color: "#10B981" },
     ],
     setupQuestions: [
       {
@@ -484,9 +484,9 @@ export const CONDITIONS: ConditionConfig[] = [
     ],
     alertThresholds: {},
     quickActions: [
-      { label: "Symptom Check", icon: "body", route: "/log-symptoms", color: "#8B5CF6" },
-      { label: "Medication", icon: "medkit", route: "/(tabs)/medication", color: "#10B981" },
-      { label: "Hydration", icon: "water", route: "/log-hydration", color: "#06B6D4" },
+      { label: "How I feel", icon: "body", route: "/log-symptoms", color: "#8B5CF6" },
+      { label: "My medicine", icon: "medkit", route: "/(tabs)/medication", color: "#10B981" },
+      { label: "Water", icon: "water", route: "/log-hydration", color: "#06B6D4" },
     ],
     setupQuestions: [
       {

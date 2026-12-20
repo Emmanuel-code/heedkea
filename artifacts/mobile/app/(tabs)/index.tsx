@@ -25,7 +25,6 @@ import { RiskGauge } from "@/components/RiskGauge";
 import { TrendArrow } from "@/components/TrendArrow";
 import { useApp } from "@/context/AppContext";
 import { useColors } from "@/hooks/useColors";
-import { AIInsightCard } from "@/components/AIInsightCard";
 import { PremiumModal } from "@/components/PremiumModal";
 import { VoiceLogModal } from "@/components/VoiceLogModal";
 import { homeDockBottom, homeScrollPaddingBottom } from "@/constants/layout";
@@ -1287,51 +1286,6 @@ export default function DashboardScreen() {
             <Text style={[styles.name, { color: colors.foreground }]}>{profile.name || "there"}</Text>
           </View>
           <View style={styles.headerRight}>
-            {streakData && (
-              <TouchableOpacity
-                style={[
-                  styles.streakHeaderPill,
-                  {
-                    backgroundColor:
-                      streakData.currentStreak >= 3 ? "#B4530918" : colors.primary + "15",
-                    borderColor:
-                      streakData.currentStreak >= 3 ? "#B4530940" : colors.primary + "30",
-                  },
-                ]}
-                onPress={() => {
-                  Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-                  router.push("/(tabs)/streaks" as any);
-                }}
-                accessibilityLabel={`${streakData.currentStreak} day streak. Tap to view streaks and badges.`}
-              >
-                <Ionicons
-                  name="flame"
-                  size={14}
-                  color={streakData.currentStreak >= 3 ? "#B45309" : colors.primary}
-                />
-                <Text
-                  style={[
-                    styles.streakHeaderPillText,
-                    {
-                      color:
-                        streakData.currentStreak >= 3 ? "#B45309" : colors.primary,
-                    },
-                  ]}
-                >
-                  {streakData.currentStreak}
-                </Text>
-              </TouchableOpacity>
-            )}
-            <View style={[styles.conditionPill, { backgroundColor: accentColor + "18" }]}>
-              <Ionicons name={condConfig.icon as any} size={13} color={accentColor} />
-              <Text style={[styles.conditionPillText, { color: accentColor }]}>{condConfig.shortLabel}</Text>
-            </View>
-            <View style={[styles.conditionPill, { backgroundColor: colors.muted }]}>
-              <Ionicons name={authMode === "account" ? "cloud-done" : "phone-portrait"} size={13} color={colors.mutedForeground} />
-              <Text style={[styles.conditionPillText, { color: colors.mutedForeground }]}>
-                {authMode === "account" ? "Account" : "Private"}
-              </Text>
-            </View>
             <TouchableOpacity
               onPress={() => router.push("/(tabs)/alerts")}
               accessibilityRole="button"
@@ -1358,11 +1312,6 @@ export default function DashboardScreen() {
 
         <Text style={[styles.dateText, { color: colors.mutedForeground }]}>{today}</Text>
 
-        {/* Home trend summary is local/free for everyone (no AI call);
-            AI companion chat is the PRO surface. */}
-        <View style={{ marginTop: 8 }}>
-          <AIInsightCard />
-        </View>
 
         {unreadAlerts.slice(0, 1).map((alert) => (
           <AlertBanner
@@ -1418,7 +1367,7 @@ export default function DashboardScreen() {
 
         {/* ── Quick Actions ── */}
         <View style={styles.quickGrid}>
-          {activeQuickActions.map((action) => (
+          {activeQuickActions.slice(0, 4).map((action) => (
             <TouchableOpacity
               key={action.label}
               style={[styles.quickCard, { backgroundColor: colors.card, borderColor: colors.border }]}
@@ -1451,96 +1400,27 @@ export default function DashboardScreen() {
           ))}
         </View>
 
-        {/* ── Condition-specific cards stacked vertically for responsiveness ── */}
+        {/* Home stays simple: only today's medicine/insulin. Everything
+            else lives in History, Meds and Settings tabs. */}
         <View style={{ gap: 16 }}>
-          {cards.includes("trend_summary") && (
-            <RiskCard condition={condition ?? "other"} riskLevel={riskLevel} accentColor={accentColor} />
-          )}
-          {cards.includes("insulin_reminder") && (
+          {cards.includes("insulin_reminder") && profile.conditionAnswers?.["uses_insulin"] === "yes" && (
             <InsulinReminderCard accentColor={accentColor} />
           )}
           {cards.includes("medication_adherence") && (
             <MedicationCard adherence={adherence} accentColor={accentColor} />
           )}
-          {cards.includes("symptom_log") && (
-            <SymptomLogCard condition={condition ?? "other"} accentColor={accentColor} />
-          )}
-          {cards.includes("hydration") && (
-            <HydrationCard accentColor={accentColor} />
-          )}
-          {cards.includes("mindfulness") && (
-            <MindfulnessCard />
-          )}
-          {cards.includes("a1c_tracker") && (
-            <A1CTrackerCard condition={condition ?? "other"} accentColor={accentColor} />
-          )}
-          {cards.includes("daily_stats") && (
-            <DailyStatsCard
-              condition={condition ?? "other"}
-              accentColor={accentColor}
-              inRangePct={inRangePct}
-              avgGlucose={avgGlucose}
-              inBPPct={inBPPct}
-              avgSystolic={avgSystolic}
-              avgDiastolic={avgDiastolic}
-              adherence={adherence}
-              glucoseReadings={glucoseReadings}
-              bpReadings={bpReadings}
-            />
-          )}
         </View>
 
-        {/* ── Feature Widgets ── */}
-        {streakData && (
-          <TouchableOpacity onPress={() => router.push("/(tabs)/streaks" as any)} style={{ marginTop: 8 }}>
-            <GradientCard padding={16}>
-              <View style={{ flexDirection: "row", alignItems: "center", gap: 14 }}>
-                <View style={{ width: 48, height: 48, borderRadius: 24, backgroundColor: streakData.currentStreak >= 3 ? "#B4530920" : colors.primary + "20", alignItems: "center", justifyContent: "center" }}>
-                  <Ionicons name="flame" size={24} color={streakData.currentStreak >= 3 ? "#B45309" : colors.primary} />
-                </View>
-                <View style={{ flex: 1 }}>
-                  <Text style={{ fontSize: 16, fontFamily: "Inter_700Bold", color: colors.foreground }}>
-                    {streakData.currentStreak} Day Streak
-                  </Text>
-                  <Text style={{ fontSize: 13, fontFamily: "Inter_400Regular", color: colors.mutedForeground }}>
-                    Total days logged: {streakData.totalLogDays}
-                  </Text>
-                </View>
-                <Ionicons name="chevron-forward" size={20} color={colors.mutedForeground} />
-              </View>
-            </GradientCard>
-          </TouchableOpacity>
-        )}
-
-        {dawnResult?.detected && (
-          <View style={{ marginTop: 8 }}>
-            <GradientCard padding={16} style={{ borderColor: "#B4530940", borderWidth: 1 }}>
-              <View style={{ flexDirection: "row", alignItems: "center", gap: 10, marginBottom: 8 }}>
-                <Ionicons name="partly-sunny" size={22} color="#B45309" />
-                <Text style={{ fontSize: 16, fontFamily: "Inter_700Bold", color: colors.foreground }}>Dawn Phenomenon</Text>
-              </View>
-              <Text style={{ fontSize: 14, fontFamily: "Inter_400Regular", color: colors.foreground, marginBottom: 8 }}>
-                {dawnResult.explanation}
-              </Text>
-              <View style={{ backgroundColor: "#B4530915", padding: 12, borderRadius: 10 }}>
-                <Text style={{ fontSize: 13, fontFamily: "Inter_500Medium", color: "#B45309", marginBottom: 4 }}>Recommendation:</Text>
-                <Text style={{ fontSize: 13, fontFamily: "Inter_400Regular", color: colors.foreground, lineHeight: 18 }}>
-                  {dawnResult.actionTips[0]}
-                </Text>
-              </View>
-            </GradientCard>
-          </View>
-        )}
-
-        {cards.includes("recent_readings") && (
-          <RecentReadingsCard
-            condition={condition ?? "other"}
-            bpReadings={bpReadings}
-            glucoseReadings={glucoseReadings}
-            profile={profile}
-            accentColor={accentColor}
-          />
-        )}
+        <TouchableOpacity
+          onPress={() => router.push("/(tabs)/history" as any)}
+          accessibilityRole="button"
+          accessibilityLabel="See past readings"
+          style={{ marginTop: 8, minHeight: 64, borderRadius: 16, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.card, flexDirection: "row", alignItems: "center", paddingHorizontal: 18, gap: 12 }}
+        >
+          <Ionicons name="list-outline" size={26} color={accentColor} />
+          <Text style={{ flex: 1, fontSize: 18, fontFamily: "Inter_600SemiBold", color: colors.foreground }}>See past readings</Text>
+          <Ionicons name="chevron-forward" size={22} color={colors.mutedForeground} />
+        </TouchableOpacity>
       </ScrollView>
 
       <PremiumModal visible={showPremium} onClose={() => setShowPremium(false)} />
@@ -1557,10 +1437,10 @@ export default function DashboardScreen() {
             setShowLogSheet(true);
           }}
           accessibilityRole="button"
-          accessibilityLabel="Log data — choose what to log"
+          accessibilityLabel="Add a reading"
         >
           <Ionicons name="add" size={24} color="#fff" />
-          <Text style={styles.logDockText}>Log Data</Text>
+          <Text style={styles.logDockText}>Add reading</Text>
         </TouchableOpacity>
         <TouchableOpacity
           style={[styles.sosFloatBtn, { position: "relative", right: 0, width: 96, borderRadius: 28, flexDirection: "row", gap: 6 }]}
@@ -1578,13 +1458,13 @@ export default function DashboardScreen() {
           <View style={{ backgroundColor: colors.card, borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: 20, paddingBottom: insets.bottom + 20, gap: 4 }}>
             <Text style={{ fontSize: 18, fontFamily: "Inter_700Bold", color: colors.foreground, marginBottom: 8 }}>What do you want to log?</Text>
             {[
-              { label: "Glucose reading", icon: "water", route: "/log-glucose" },
+              { label: "Sugar reading", icon: "water", route: "/log-glucose" },
               { label: "Blood pressure", icon: "heart", route: "/log-bp" },
-              { label: "Meal (manual, free)", icon: "restaurant", route: "/log-meal" },
+              { label: "Food I ate", icon: "restaurant", route: "/log-meal" },
               { label: "Insulin dose", icon: "medical", route: "/log-insulin" },
-              { label: "HbA1c result", icon: "flask", route: "/log-a1c" },
-              { label: "Hydration", icon: "cafe", route: "/log-hydration" },
-              { label: "Symptoms", icon: "pulse", route: "/log-symptoms" },
+              { label: "Long-term sugar result", icon: "flask", route: "/log-a1c" },
+              { label: "Water I drank", icon: "cafe", route: "/log-hydration" },
+              { label: "How I feel", icon: "pulse", route: "/log-symptoms" },
             ].map((item) => (
               <TouchableOpacity
                 key={item.route}

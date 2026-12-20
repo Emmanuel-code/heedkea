@@ -30,7 +30,7 @@ const PERSONAL_QUESTIONS: SetupQuestion[] = [
   {
     id: "name",
     question: "What should we call you?",
-    subtitle: "Used in alerts, reports, and your profile",
+    subtitle: "We will use this name in the app",
     type: "text_input",
     key: "name",
     placeholder: "Your first name",
@@ -50,8 +50,8 @@ const PERSONAL_QUESTIONS: SetupQuestion[] = [
   },
   {
     id: "caregiver_name",
-    question: "Who should we contact in an emergency?",
-    subtitle: "Optional. Only add someone who has agreed to receive alerts about your readings.",
+    question: "Who can we call if you need help?",
+    subtitle: "You can skip this. Add family or a friend who agreed.",
     type: "text_input",
     key: "caregiverName",
     placeholder: "Their name (optional)",
@@ -59,18 +59,10 @@ const PERSONAL_QUESTIONS: SetupQuestion[] = [
   {
     id: "caregiver_phone",
     question: "Their phone number",
-    subtitle: "Critical alerts may include your reading, and SOS may include your location. Optional but recommended.",
+    subtitle: "You can skip this. We may send them your reading if it is dangerous.",
     type: "text_input",
     key: "caregiverPhone",
     placeholder: "+233 24 000 0000 (optional)",
-  },
-  {
-    id: "caregiver_email",
-    question: "Their email (for automatic alerts)",
-    subtitle: "Automatic in-app/email alerts need your caregiver's email. Optional — you can add or invite them later in Circle of Care.",
-    type: "text_input",
-    key: "caregiverEmail",
-    placeholder: "caregiver@example.com (optional)",
   },
 ];
 
@@ -90,8 +82,47 @@ const GLUCOSE_UNIT_QUESTION: SetupQuestion = {
   type: "single_choice",
   key: "glucoseUnit",
   options: [
-    { value: "mmol/L", label: "mmol/L", subtitle: "Common in Ghana (e.g. 5.5)", icon: "water" },
-    { value: "mg/dL", label: "mg/dL", subtitle: "Common on some meters (e.g. 99)", icon: "water-outline" },
+    { value: "mmol/L", label: "mmol/L — like 5.5", subtitle: "Common in Ghana", icon: "water" },
+    { value: "mg/dL", label: "mg/dL — like 99", subtitle: "Some machines use this", icon: "water-outline" },
+  ],
+};
+
+
+// Plain-word select questions (elderly-first: tap, don't type).
+const SYMPTOMS_QUESTION: SetupQuestion = {
+  id: "symptoms", question: "How do you feel these days?",
+  subtitle: "Tap all that happen to you. You can skip.",
+  type: "multiple_choice", key: "symptoms",
+  options: [
+    { value: "headache", label: "Headache", icon: "sad-outline" },
+    { value: "dizzy", label: "Dizzy", icon: "refresh-circle-outline" },
+    { value: "very_thirsty", label: "Very thirsty", icon: "water-outline" },
+    { value: "urine_often", label: "Passing urine often", icon: "moon-outline" },
+    { value: "tired", label: "Tired a lot", icon: "bed-outline" },
+    { value: "blurred_sight", label: "Sight not clear", icon: "eye-outline" },
+    { value: "chest_pain", label: "Chest pain", icon: "heart-outline" },
+    { value: "none", label: "None of these", icon: "checkmark-circle-outline" },
+  ],
+};
+const MEDICINE_QUESTION: SetupQuestion = {
+  id: "medicine", question: "Do you take medicine every day?",
+  subtitle: "Tap one. You can skip.",
+  type: "single_choice", key: "takes_medicine",
+  options: [
+    { value: "yes", label: "Yes, every day", icon: "medkit-outline" },
+    { value: "sometimes", label: "Sometimes", icon: "time-outline" },
+    { value: "no", label: "No medicine", icon: "close-circle-outline" },
+    { value: "not_sure", label: "I am not sure", icon: "help-circle-outline" },
+  ],
+};
+const INSULIN_QUESTION: SetupQuestion = {
+  id: "insulin", question: "Do you use insulin?",
+  subtitle: "Insulin is the injection for sugar. Tap one.",
+  type: "single_choice", key: "uses_insulin",
+  options: [
+    { value: "yes", label: "Yes, I use insulin", icon: "medical-outline" },
+    { value: "no", label: "No insulin", icon: "close-circle-outline" },
+    { value: "not_sure", label: "I am not sure", icon: "help-circle-outline" },
   ],
 };
 
@@ -108,7 +139,9 @@ export default function SetupScreen() {
   const allQuestions = [
     ...PERSONAL_QUESTIONS.slice(0, 2),
     COUNTRY_QUESTION,
-    ...(isDiabetes ? [GLUCOSE_UNIT_QUESTION] : []),
+    ...(isDiabetes ? [GLUCOSE_UNIT_QUESTION, INSULIN_QUESTION] : []),
+    SYMPTOMS_QUESTION,
+    MEDICINE_QUESTION,
     ...config.setupQuestions.filter((q) => USED_CONDITION_KEYS.has(q.key)),
     ...PERSONAL_QUESTIONS.slice(2),
   ];
@@ -544,7 +577,7 @@ export default function SetupScreen() {
             activeOpacity={0.85}
           >
             <Text style={[styles.nextBtnText, { color: canProceed() ? "#fff" : colors.mutedForeground }]}>
-              {isLast ? "Get started" : "Continue"}
+              {isLast ? "Finish" : "Next"}
             </Text>
             <Ionicons name={isLast ? "checkmark" : "arrow-forward"} size={20} color={canProceed() ? "#fff" : colors.mutedForeground} />
           </TouchableOpacity>
@@ -567,20 +600,20 @@ const styles = StyleSheet.create({
   stepPill: { paddingHorizontal: 16, paddingVertical: 8, borderRadius: 20 },
   stepPillText: { fontSize: 13, fontFamily: "Inter_600SemiBold" },
   skipBtn: { width: 44, alignItems: "flex-end", justifyContent: "center" },
-  skipText: { fontSize: 14, fontFamily: "Inter_400Regular" },
+  skipText: { fontSize: 17, fontFamily: "Inter_400Regular" },
   progressTrack: { height: 4, borderRadius: 2, overflow: "hidden" },
   progressFill: { height: "100%", borderRadius: 2 },
   content: { paddingHorizontal: 20, paddingTop: 24 },
   slide: { gap: 20 },
   conditionBadge: { flexDirection: "row", alignItems: "center", gap: 6, alignSelf: "flex-start", paddingHorizontal: 12, paddingVertical: 6, borderRadius: 20 },
   conditionBadgeText: { fontSize: 12, fontFamily: "Inter_600SemiBold" },
-  question: { fontSize: 28, fontFamily: "Inter_700Bold", lineHeight: 36 },
-  subtitle: { fontSize: 15, fontFamily: "Inter_400Regular", lineHeight: 22, marginTop: -8 },
+  question: { fontSize: 30, fontFamily: "Inter_700Bold", lineHeight: 36 },
+  subtitle: { fontSize: 17, fontFamily: "Inter_400Regular", lineHeight: 22, marginTop: -8 },
   options: { gap: 10 },
-  optCard: { flexDirection: "row", alignItems: "center", gap: 14, padding: 16, borderRadius: 14 },
+  optCard: { flexDirection: "row", alignItems: "center", gap: 14, padding: 18, borderRadius: 14, minHeight: 68 },
   optIcon: { width: 38, height: 38, borderRadius: 10, alignItems: "center", justifyContent: "center" },
-  optLabel: { fontSize: 15, fontFamily: "Inter_600SemiBold" },
-  optSub: { fontSize: 12, fontFamily: "Inter_400Regular", marginTop: 2 },
+  optLabel: { fontSize: 18, fontFamily: "Inter_600SemiBold" },
+  optSub: { fontSize: 14, fontFamily: "Inter_400Regular", marginTop: 2 },
   checkCircle: { width: 22, height: 22, borderRadius: 11, alignItems: "center", justifyContent: "center" },
   checkbox: { width: 22, height: 22, borderRadius: 6, borderWidth: 2, alignItems: "center", justifyContent: "center" },
   inputWrap: { borderWidth: 2, borderRadius: 14, paddingHorizontal: 18, paddingVertical: 16 },
@@ -599,6 +632,6 @@ const styles = StyleSheet.create({
   yearChipText: { fontSize: 14, fontFamily: "Inter_600SemiBold" },
   footer: { position: "absolute", bottom: 0, left: 0, right: 0, paddingHorizontal: 20, paddingTop: 16, borderTopWidth: 1, gap: 8 },
   nextBtn: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 10, paddingVertical: 18, borderRadius: 16 },
-  nextBtnText: { fontSize: 17, fontFamily: "Inter_600SemiBold" },
+  nextBtnText: { fontSize: 19, fontFamily: "Inter_600SemiBold" },
   multiCount: { fontSize: 13, fontFamily: "Inter_400Regular", textAlign: "center" },
 });

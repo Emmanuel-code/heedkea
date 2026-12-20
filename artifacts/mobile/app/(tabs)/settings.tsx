@@ -109,7 +109,7 @@ export default function SettingsScreen() {
     resetTour, userRole, setUserRole, agents,
     authMode, cloudUserId, lastSyncedAt, syncEnabled, isSyncing,
     setPin, setSyncEnabled, syncToCloud, lock,
-    isPro, promoPro, restorePro, redeemPromoCode, setGlucoseUnit, glucoseReadings, bpReadings, symptomEntries, clearAllData, deleteAccount,
+    isPro, promoPro, localPromoSet, restorePro, redeemPromoCode, setLocalPromoCode, setGlucoseUnit, glucoseReadings, bpReadings, symptomEntries, clearAllData, deleteAccount,
     syncHealthData, emergencyCountry, emergencyNumber, setEmergencyCountry, lastBackupExportAt,
     apiKey, setApiKey,
   } = app;
@@ -154,6 +154,9 @@ export default function SettingsScreen() {
   const [showPromo, setShowPromo] = useState(false);
   const [promoInput, setPromoInput] = useState("");
   const [promoBusy, setPromoBusy] = useState(false);
+  const [promoConfirm, setPromoConfirm] = useState("");
+  const [promoOld, setPromoOld] = useState("");
+  const [promoMode, setPromoMode] = useState<"enter" | "create">("enter");
   const [healthSyncing, setHealthSyncing] = useState(false);
   const [healthSyncStatus, setHealthSyncStatus] = useState<string | null>(null);
   const [showCountryPicker, setShowCountryPicker] = useState(false);
@@ -282,6 +285,19 @@ export default function SettingsScreen() {
     if (promoBusy) return;
     setPromoBusy(true);
     try {
+      if (promoMode === "create") {
+        if (promoInput.trim().toUpperCase() !== promoConfirm.trim().toUpperCase()) {
+          Alert.alert("Promo code", "The two codes are not the same. Type them again.");
+          return;
+        }
+        const created = await setLocalPromoCode(promoInput, localPromoSet ? promoOld : undefined);
+        if (created.ok) {
+          setPromoInput(""); setPromoConfirm(""); setShowPromo(false);
+          Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+          Alert.alert("Code saved", created.message);
+        } else Alert.alert("Promo code", created.message);
+        return;
+      }
       const result = await redeemPromoCode(promoInput);
       if (result.ok) {
         setPromoInput("");
@@ -921,10 +937,10 @@ export default function SettingsScreen() {
         },
         {
           label: "Promo Code",
-          value: promoPro ? "Promo PRO active on this account" : "Have a code? Unlock PRO",
+          value: promoPro ? "PRO is open on this phone" : localPromoSet ? "Type your code to open PRO" : "Create your code on this phone",
           icon: "gift",
           iconColor: colors.primary,
-          onPress: () => { setPromoInput(""); setShowPromo(true); },
+          onPress: () => { setPromoInput(""); setPromoConfirm(""); setPromoMode(localPromoSet ? "enter" : "create"); setShowPromo(true); },
         },
         {
           label: restoring ? "Restoring…" : "Restore Purchases",
@@ -1523,21 +1539,47 @@ export default function SettingsScreen() {
             <View style={styles.modalHeaderSpacer} />
           </View>
           <Text style={[styles.modalSubtitle, { color: colors.mutedForeground }]}>
-            {promoPro
-              ? "Promo PRO is already active on this account. You can enter another code, but it will not change your plan."
-              : "Enter your promo code to unlock HEEDKEA PRO on this account. You must be signed in — promo PRO stays with your account, not this phone."}
+            {promoMode === "create"
+              ? "Make your own code for this phone. At least 8 letters or numbers. Write it down somewhere safe. No internet or account needed."
+              : promoPro
+              ? "PRO is already open on this phone."
+              : "Type your code to open PRO on this phone. No internet needed."}
           </Text>
           <TextInput
             style={[styles.editInput, { backgroundColor: colors.muted, borderColor: colors.border, color: colors.foreground, marginVertical: 16 }]}
             value={promoInput}
             onChangeText={setPromoInput}
-            placeholder="Enter promo code"
+            placeholder={promoMode === "create" ? "Make a code (8+ letters/numbers)" : "Type your code"}
             placeholderTextColor={colors.mutedForeground}
             accessibilityLabel="Promo code"
             autoCapitalize="characters"
             autoCorrect={false}
             autoFocus
           />
+          {promoMode === "create" && localPromoSet && (
+            <TextInput
+              style={[styles.editInput, { backgroundColor: colors.muted, borderColor: colors.border, color: colors.foreground, marginBottom: 16 }]}
+              value={promoOld}
+              onChangeText={setPromoOld}
+              placeholder="Type your old code"
+              placeholderTextColor={colors.mutedForeground}
+              accessibilityLabel="Type your old code"
+              autoCapitalize="characters"
+              autoCorrect={false}
+            />
+          )}
+          {promoMode === "create" && (
+            <TextInput
+              style={[styles.editInput, { backgroundColor: colors.muted, borderColor: colors.border, color: colors.foreground, marginBottom: 16 }]}
+              value={promoConfirm}
+              onChangeText={setPromoConfirm}
+              placeholder="Type the code again"
+              placeholderTextColor={colors.mutedForeground}
+              accessibilityLabel="Type the code again"
+              autoCapitalize="characters"
+              autoCorrect={false}
+            />
+          )}
           <TouchableOpacity
             style={[styles.modalBtn, { backgroundColor: colors.primary, opacity: promoBusy || !promoInput.trim() ? 0.5 : 1 }]}
             onPress={handleRedeemPromo}
@@ -1547,8 +1589,13 @@ export default function SettingsScreen() {
           >
             {promoBusy
               ? <ActivityIndicator color="#fff" />
-              : <Text style={[styles.modalBtnText, { color: "#fff" }]}>Unlock PRO</Text>}
+               : <Text style={[styles.modalBtnText, { color: "#fff" }]}>{promoMode === "create" ? "Save my code" : "Open PRO"}</Text>}
           </TouchableOpacity>
+          {promoMode === "enter" && localPromoSet && (
+            <TouchableOpacity onPress={() => { setPromoMode("create"); setPromoInput(""); setPromoConfirm(""); }} accessibilityRole="button" style={{ minHeight: 52, alignItems: "center", justifyContent: "center" }}>
+              <Text style={{ fontSize: 16, fontFamily: "Inter_600SemiBold", color: colors.primary }}>Change my code</Text>
+            </TouchableOpacity>
+          )}
         </View>
       </Modal>
 
