@@ -65,7 +65,7 @@ function TimeAgo({ timestamp }: { timestamp: number }) {
 function getBPCategory(systolic: number, diastolic: number) {
   // One critical definition, matching lib/clinical bpAlertLevel:
   // >=180/120 or <80/<50 is critical for every condition.
-  if (systolic >= 180 || diastolic >= 120) return { label: "Critical — Hypertensive Crisis", color: "#DC2626", emoji: "🚨" };
+  if (systolic >= 180 || diastolic >= 120) return { label: "Danger — pressure very high. Get help now", color: "#DC2626", emoji: "🚨" };
   if (systolic < 80 || diastolic < 50) return { label: "Critical — Very Low BP", color: "#7C3AED", emoji: "🚨" };
   if (systolic >= 140 || diastolic >= 90) return { label: "Stage 2 High", color: "#B91C1C", emoji: "⚠️" };
   if (systolic >= 130 || diastolic >= 80) return { label: "Stage 1 High", color: "#F97316", emoji: "⬆️" };

@@ -554,7 +554,7 @@ export default function SettingsScreen() {
       ],
     },
     {
-      title: "Caregiver & Circle",
+      title: "My Helper",
       items: [
         {
           label: "Caregiver Name",

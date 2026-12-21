@@ -127,9 +127,9 @@ function detectDefaultCountryCode(): string {
 export default function AuthScreen() {
   const colors = useColors();
   const insets = useSafeAreaInsets();
-  const { width } = useWindowDimensions();
+  const { width, height } = useWindowDimensions();
   // 360-wide phones get tighter spacing so cards/keypad/OTP fit comfortably.
-  const compact = width <= 380;
+  const compact = width <= 420 || height <= 850;
   const { setAuthenticated, setPhoneNumber, setAuthMode, setPin, completeAccountSignIn, passwordResetPending, clearPasswordReset, authLinkError, clearAuthLinkError } = useApp();
 
   const [step, setStep] = useState<Step>("choose");
@@ -559,17 +559,17 @@ export default function AuthScreen() {
             {/* ── Choose mode ── */}
             {step === "choose" && (
               <View style={[styles.formArea, compact && styles.formAreaCompact]}>
-                <Text style={[styles.stepTitle, compact && styles.stepTitleCompact, { color: colors.foreground }]}>How do you want to use HEEDKEA?</Text>
+                <Text style={[styles.stepTitle, compact && styles.stepTitleCompact, { color: colors.foreground }]}>Welcome to HEEDKEA</Text>
                 <Text style={[styles.stepSubtitle, { color: colors.mutedForeground }]}>
-                  Your health data is private. Choose what works best for you.
+                  Choose one. You can change later.
                 </Text>
 
                 {!isSupabaseConfigured && (
                   <Text style={[styles.errorText, { color: colors.destructive }]}>
-                    Accounts are not available in this build yet — use “Keep it private” below. Your data stays on this phone and you can add an account later.
+                    Email sign-in is not ready in this test build. Use “Keep it private” — everything stays on this phone.
                   </Text>
                 )}
-                <TouchableOpacity
+                {isSupabaseConfigured && (<TouchableOpacity
                   style={[styles.modeCard, { backgroundColor: colors.card, borderColor: colors.accent, borderWidth: 2, opacity: isSupabaseConfigured ? 1 : 0.5 }]}
                   onPress={() => isSupabaseConfigured && chooseMode("account")} activeOpacity={0.85}
                   disabled={!isSupabaseConfigured}
@@ -581,12 +581,12 @@ export default function AuthScreen() {
                       <Ionicons name="mail" size={28} color={colors.accent} />
                     </View>
                     <View style={{ flex: 1 }}>
-                      <Text style={[styles.modeTitle, { color: colors.foreground }]}>Email account · Recommended</Text>
+                      <Text style={[styles.modeTitle, { color: colors.foreground }]}>Use my email</Text>
                       <Text style={[styles.modeSubtitle, { color: colors.mutedForeground }]}>
-                        Sign up or sign in with email and password. Your records sync to the cloud, so a new phone restores your readings, medications, caregivers and profile.
+                        Saves your readings safely. If you change phone, sign in and they come back.
                       </Text>
                       <View style={styles.modeBullets}>
-                        {["Cloud backup of your records", "Sign in on another device", "Automatic caregiver alerts"].map((b) => (
+                        {["Safe backup", "Helper can get danger alerts"].map((b) => (
                           <View key={b} style={styles.modeBulletRow}>
                             <Ionicons name="checkmark-circle" size={14} color={colors.accent} />
                             <Text style={[styles.modeBulletText, { color: colors.mutedForeground }]}>{b}</Text>
@@ -595,27 +595,7 @@ export default function AuthScreen() {
                       </View>
                     </View>
                   </LinearGradient>
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                  style={[styles.modeCard, { backgroundColor: colors.card, borderColor: colors.border, borderWidth: 1.5, opacity: isSupabaseConfigured ? 1 : 0.5 }]}
-                  onPress={() => isSupabaseConfigured && choosePhone()} activeOpacity={0.85}
-                  disabled={!isSupabaseConfigured}
-                  accessibilityLabel="Use a phone number account with cloud sync"
-                  accessibilityRole="button"
-                >
-                  <View style={[styles.modeGrad, compact && styles.modeGradCompact]}>
-                    <View style={[styles.modeIcon, { backgroundColor: colors.muted }]}>
-                      <Ionicons name="call" size={26} color={colors.foreground} />
-                    </View>
-                    <View style={{ flex: 1 }}>
-                      <Text style={[styles.modeTitle, { color: colors.foreground }]}>Phone number</Text>
-                      <Text style={[styles.modeSubtitle, { color: colors.mutedForeground }]}>
-                        Same cloud account, verified with an SMS code instead of a password. Your PIN stays per-phone either way: set a new one on a new phone.
-                      </Text>
-                    </View>
-                  </View>
-                </TouchableOpacity>
+                </TouchableOpacity>)}
 
                 <TouchableOpacity
                   style={[styles.modeCard, { backgroundColor: colors.card, borderColor: colors.border, borderWidth: 1.5 }]}
@@ -628,10 +608,10 @@ export default function AuthScreen() {
                     <View style={{ flex: 1 }}>
                       <Text style={[styles.modeTitle, { color: colors.foreground }]}>Keep it private</Text>
                       <Text style={[styles.modeSubtitle, { color: colors.mutedForeground }]}>
-                        No account needed. Your readings stay only on this phone — if the phone is lost or replaced, they are gone unless you export a backup file. Automatic caregiver alerts need an account; without one you press Send yourself.
+                        No sign-up. Readings stay only on this phone.
                       </Text>
                       <View style={styles.modeBullets}>
-                        {["No sign-up required", "Core tracking works offline", "Optional PIN lock", "Add cloud sync later"].map((b) => (
+                        {["Works without internet", "Add email later"].map((b) => (
                           <View key={b} style={styles.modeBulletRow}>
                             <Ionicons name="checkmark-circle" size={14} color={colors.primary} />
                             <Text style={[styles.modeBulletText, { color: colors.mutedForeground }]}>{b}</Text>
